@@ -19,12 +19,15 @@ import (
 
 // DNS provider drivers (CONCORD_DNS_PROVIDERS).
 const (
-	dnsCloudflare = "cloudflare"
-	dnsHetzner    = "hetzner"
+	dnsCloudflare   = "cloudflare"
+	dnsHetzner      = "hetzner"
+	dnsRoute53      = "route53"
+	dnsDigitalOcean = "digitalocean"
+	dnsAzure        = "azure"
 )
 
 // dnsProviderNames are the provider drivers CONCORD_DNS_PROVIDERS accepts.
-var dnsProviderNames = []string{dnsCloudflare, dnsHetzner, dnszonememory.Name}
+var dnsProviderNames = []string{dnsCloudflare, dnsHetzner, dnsRoute53, dnsDigitalOcean, dnsAzure, dnszonememory.Name}
 
 // Bounds of CONCORD_DNS_PROVIDER_TIMEOUT. The timeout bounds the read,
 // delete and append of one apply together; the upper bound keeps an apply
@@ -94,6 +97,12 @@ func buildDNSProviders(cfg Config) (ports.DNSProviders, error) {
 			factories = append(factories, libdnszone.Cloudflare())
 		case dnsHetzner:
 			factories = append(factories, libdnszone.Hetzner())
+		case dnsRoute53:
+			factories = append(factories, libdnszone.Route53())
+		case dnsDigitalOcean:
+			factories = append(factories, libdnszone.DigitalOcean())
+		case dnsAzure:
+			factories = append(factories, libdnszone.Azure())
 		default:
 			return nil, fmt.Errorf("CONCORD_DNS_PROVIDERS=%q: unknown provider", n)
 		}

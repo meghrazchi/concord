@@ -36,3 +36,10 @@ edge:
       - autoconfig.concord.example
   ingress:
     enabled: true
+  customerTLS:
+    enabled: true
+    acmeEmail: ops@concord.example
+    acmeEgress:
+      - cidr: 203.0.113.0/24
+    platformHosts:
+      - links.concord.example

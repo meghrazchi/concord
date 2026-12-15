@@ -173,6 +173,10 @@ const (
 	// CNAME links.<domain> to the platform's click and open tracking host
 	// (optional; needed only to turn tracking on).
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_TRACKING DNSRecordPurpose = 10
+	// BIMI record default._bimi.<domain> (optional). It is in the plan only
+	// while the domain's DMARC policy is enforced (quarantine or reject at
+	// pct=100) and the customer set a BIMI logo URL.
+	DNSRecordPurpose_DNS_RECORD_PURPOSE_BIMI DNSRecordPurpose = 11
 )
 
 // Enum value maps for DNSRecordPurpose.
@@ -189,6 +193,7 @@ var (
 		8:  "DNS_RECORD_PURPOSE_TLS_RPT",
 		9:  "DNS_RECORD_PURPOSE_CLIENT_CONFIG",
 		10: "DNS_RECORD_PURPOSE_TRACKING",
+		11: "DNS_RECORD_PURPOSE_BIMI",
 	}
 	DNSRecordPurpose_value = map[string]int32{
 		"DNS_RECORD_PURPOSE_UNSPECIFIED":   0,
@@ -202,6 +207,7 @@ var (
 		"DNS_RECORD_PURPOSE_TLS_RPT":       8,
 		"DNS_RECORD_PURPOSE_CLIENT_CONFIG": 9,
 		"DNS_RECORD_PURPOSE_TRACKING":      10,
+		"DNS_RECORD_PURPOSE_BIMI":          11,
 	}
 )
 
@@ -435,8 +441,12 @@ type Domain struct {
 	// Whether a certificate for links.<domain> is installed. Platform staff
 	// set it; tracking cannot be turned on without it.
 	TrackingCertificateReady bool `protobuf:"varint,8,opt,name=tracking_certificate_ready,json=trackingCertificateReady,proto3" json:"tracking_certificate_ready,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is set.
+	BimiLogoUrl string `protobuf:"bytes,9,opt,name=bimi_logo_url,json=bimiLogoUrl,proto3" json:"bimi_logo_url,omitempty"`
+	// HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set.
+	BimiCertificateUrl string `protobuf:"bytes,10,opt,name=bimi_certificate_url,json=bimiCertificateUrl,proto3" json:"bimi_certificate_url,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Domain) Reset() {
@@ -523,6 +533,20 @@ func (x *Domain) GetTrackingCertificateReady() bool {
 		return x.TrackingCertificateReady
 	}
 	return false
+}
+
+func (x *Domain) GetBimiLogoUrl() string {
+	if x != nil {
+		return x.BimiLogoUrl
+	}
+	return ""
+}
+
+func (x *Domain) GetBimiCertificateUrl() string {
+	if x != nil {
+		return x.BimiCertificateUrl
+	}
+	return ""
 }
 
 // DNSRecord is one record the customer must publish.
@@ -1064,7 +1088,10 @@ type GetDNSPlanResponse struct {
 	// The domain.
 	Domain *Domain `protobuf:"bytes,1,opt,name=domain,proto3" json:"domain,omitempty"`
 	// Records, in a stable order.
-	Records       []*DNSRecord `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	Records []*DNSRecord `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	// Why the BIMI record is not in the records although the domain has a BIMI
+	// logo URL (DMARC is not enforced yet, or not observed); empty otherwise.
+	BimiNotice    string `protobuf:"bytes,3,opt,name=bimi_notice,json=bimiNotice,proto3" json:"bimi_notice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1111,6 +1138,13 @@ func (x *GetDNSPlanResponse) GetRecords() []*DNSRecord {
 		return x.Records
 	}
 	return nil
+}
+
+func (x *GetDNSPlanResponse) GetBimiNotice() string {
+	if x != nil {
+		return x.BimiNotice
+	}
+	return ""
 }
 
 // VerifyDomainRequest identifies the domain to check.
@@ -1242,8 +1276,16 @@ type UpdateDomainRequest struct {
 	// TRACKING_HOST_NOT_VERIFIED or TRACKING_CERTIFICATE_NOT_READY) and a
 	// platform that offers tracking (INVALID_ARGUMENT otherwise).
 	TrackingEnabled *bool `protobuf:"varint,4,opt,name=tracking_enabled,json=trackingEnabled,proto3,oneof" json:"tracking_enabled,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Sets the BIMI logo URL (HTTPS, at most 1024 bytes, no quotes or
+	// semicolons, a public host name); an empty string removes it, and with
+	// it the certificate URL. Unset leaves it. The core does not fetch it.
+	// INVALID_ARGUMENT for a URL that does not meet these rules.
+	BimiLogoUrl *string `protobuf:"bytes,5,opt,name=bimi_logo_url,json=bimiLogoUrl,proto3,oneof" json:"bimi_logo_url,omitempty"`
+	// Sets the BIMI VMC or CMC certificate URL under the same rules; an empty
+	// string removes it. It needs a logo URL (set or sent together).
+	BimiCertificateUrl *string `protobuf:"bytes,6,opt,name=bimi_certificate_url,json=bimiCertificateUrl,proto3,oneof" json:"bimi_certificate_url,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *UpdateDomainRequest) Reset() {
@@ -1302,6 +1344,20 @@ func (x *UpdateDomainRequest) GetTrackingEnabled() bool {
 		return *x.TrackingEnabled
 	}
 	return false
+}
+
+func (x *UpdateDomainRequest) GetBimiLogoUrl() string {
+	if x != nil && x.BimiLogoUrl != nil {
+		return *x.BimiLogoUrl
+	}
+	return ""
+}
+
+func (x *UpdateDomainRequest) GetBimiCertificateUrl() string {
+	if x != nil && x.BimiCertificateUrl != nil {
+		return *x.BimiCertificateUrl
+	}
+	return ""
 }
 
 // UpdateDomainResponse returns the domain after the change.
@@ -1648,7 +1704,7 @@ var File_concord_core_v1_domain_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\n" +
-	"\x1cconcord/core/v1/domain.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfe\x02\n" +
+	"\x1cconcord/core/v1/domain.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd4\x03\n" +
 	"\x06Domain\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x125\n" +
@@ -1659,7 +1715,10 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"verifyTime\x126\n" +
 	"\tdkim_mode\x18\x06 \x01(\x0e2\x19.concord.core.v1.DKIMModeR\bdkimMode\x12)\n" +
 	"\x10tracking_enabled\x18\a \x01(\bR\x0ftrackingEnabled\x12<\n" +
-	"\x1atracking_certificate_ready\x18\b \x01(\bR\x18trackingCertificateReady\"\xf0\x01\n" +
+	"\x1atracking_certificate_ready\x18\b \x01(\bR\x18trackingCertificateReady\x12\"\n" +
+	"\rbimi_logo_url\x18\t \x01(\tR\vbimiLogoUrl\x120\n" +
+	"\x14bimi_certificate_url\x18\n" +
+	" \x01(\tR\x12bimiCertificateUrl\"\xf0\x01\n" +
 	"\tDNSRecord\x12;\n" +
 	"\apurpose\x18\x01 \x01(\x0e2!.concord.core.v1.DNSRecordPurposeR\apurpose\x122\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1e.concord.core.v1.DNSRecordTypeR\x04type\x12\x12\n" +
@@ -1691,25 +1750,31 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\adomains\x18\x01 \x03(\v2\x17.concord.core.v1.DomainR\adomains\x121\n" +
 	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page\"0\n" +
 	"\x11GetDNSPlanRequest\x12\x1b\n" +
-	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\"{\n" +
+	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\"\x9c\x01\n" +
 	"\x12GetDNSPlanResponse\x12/\n" +
 	"\x06domain\x18\x01 \x01(\v2\x17.concord.core.v1.DomainR\x06domain\x124\n" +
-	"\arecords\x18\x02 \x03(\v2\x1a.concord.core.v1.DNSRecordR\arecords\"[\n" +
+	"\arecords\x18\x02 \x03(\v2\x1a.concord.core.v1.DNSRecordR\arecords\x12\x1f\n" +
+	"\vbimi_notice\x18\x03 \x01(\tR\n" +
+	"bimiNotice\"[\n" +
 	"\x13VerifyDomainRequest\x12\x1b\n" +
 	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"\x80\x01\n" +
 	"\x14VerifyDomainResponse\x12/\n" +
 	"\x06domain\x18\x01 \x01(\v2\x17.concord.core.v1.DomainR\x06domain\x127\n" +
-	"\x06checks\x18\x02 \x03(\v2\x1f.concord.core.v1.DNSRecordCheckR\x06checks\"\xea\x01\n" +
+	"\x06checks\x18\x02 \x03(\v2\x1f.concord.core.v1.DNSRecordCheckR\x06checks\"\xf5\x02\n" +
 	"\x13UpdateDomainRequest\x12\x1b\n" +
 	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12\x1b\n" +
 	"\x06paused\x18\x02 \x01(\bH\x00R\x06paused\x88\x01\x01\x12;\n" +
 	"\tdkim_mode\x18\x03 \x01(\x0e2\x19.concord.core.v1.DKIMModeH\x01R\bdkimMode\x88\x01\x01\x12.\n" +
-	"\x10tracking_enabled\x18\x04 \x01(\bH\x02R\x0ftrackingEnabled\x88\x01\x01B\t\n" +
+	"\x10tracking_enabled\x18\x04 \x01(\bH\x02R\x0ftrackingEnabled\x88\x01\x01\x12'\n" +
+	"\rbimi_logo_url\x18\x05 \x01(\tH\x03R\vbimiLogoUrl\x88\x01\x01\x125\n" +
+	"\x14bimi_certificate_url\x18\x06 \x01(\tH\x04R\x12bimiCertificateUrl\x88\x01\x01B\t\n" +
 	"\a_pausedB\f\n" +
 	"\n" +
 	"_dkim_modeB\x13\n" +
-	"\x11_tracking_enabled\"G\n" +
+	"\x11_tracking_enabledB\x10\n" +
+	"\x0e_bimi_logo_urlB\x17\n" +
+	"\x15_bimi_certificate_url\"G\n" +
 	"\x14UpdateDomainResponse\x12/\n" +
 	"\x06domain\x18\x01 \x01(\v2\x17.concord.core.v1.DomainR\x06domain\"2\n" +
 	"\x13DeleteDomainRequest\x12\x1b\n" +
@@ -1742,7 +1807,7 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\x14DOMAIN_STATUS_ACTIVE\x10\x02\x12\x1e\n" +
 	"\x1aDOMAIN_STATUS_DEGRADED_DNS\x10\x03\x12\x18\n" +
 	"\x14DOMAIN_STATUS_PAUSED\x10\x04\x12\x1b\n" +
-	"\x17DOMAIN_STATUS_SUSPENDED\x10\x05*\xf5\x02\n" +
+	"\x17DOMAIN_STATUS_SUSPENDED\x10\x05*\x92\x03\n" +
 	"\x10DNSRecordPurpose\x12\"\n" +
 	"\x1eDNS_RECORD_PURPOSE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cDNS_RECORD_PURPOSE_OWNERSHIP\x10\x01\x12\x1a\n" +
@@ -1755,7 +1820,8 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\x1aDNS_RECORD_PURPOSE_TLS_RPT\x10\b\x12$\n" +
 	" DNS_RECORD_PURPOSE_CLIENT_CONFIG\x10\t\x12\x1f\n" +
 	"\x1bDNS_RECORD_PURPOSE_TRACKING\x10\n" +
-	"*\x95\x01\n" +
+	"\x12\x1b\n" +
+	"\x17DNS_RECORD_PURPOSE_BIMI\x10\v*\x95\x01\n" +
 	"\rDNSRecordType\x12\x1f\n" +
 	"\x1bDNS_RECORD_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13DNS_RECORD_TYPE_TXT\x10\x01\x12\x19\n" +

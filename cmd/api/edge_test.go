@@ -2,6 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/meghrazchi/concord/internal/edgecert/acmetest"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/health"
 	"github.com/meghrazchi/concord/internal/platform/logging"
@@ -149,4 +156,81 @@ func TestSetupEdge(t *testing.T) {
 		_, err := setupEdge(bad)(context.Background(), service.Deps{Logger: logging.Discard()})
 		assert.Error(t, err, name)
 	}
+}
+
+// testACMEAccountKey returns a fresh ECDSA account key in PEM.
+func testACMEAccountKey(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func TestEdgeTLSConfig(t *testing.T) {
+	t.Parallel()
+	accountKey := testACMEAccountKey(t)
+	base := func(kv ...string) map[string]string {
+		m := map[string]string{
+			"CONCORD_CORE_URL": "http://core:8080", "CONCORD_EDGE_TOKEN": testEdgeToken, "CONCORD_SERVICE_NAME": "concord-edge",
+			"CONCORD_TLS_ADDR": ":8443", "CONCORD_ACME_DIRECTORY_URL": "https://acme.example/directory", "CONCORD_ACME_ACCOUNT_KEY": accountKey,
+		}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	for name, env := range map[string]map[string]string{
+		"acme without tls":   {"CONCORD_CORE_URL": "http://core:8080", "CONCORD_EDGE_TOKEN": testEdgeToken, "CONCORD_ACME_DIRECTORY_URL": "https://acme.example/directory"},
+		"key without tls":    {"CONCORD_CORE_URL": "http://core:8080", "CONCORD_EDGE_TOKEN": testEdgeToken, "CONCORD_ACME_ACCOUNT_KEY": accountKey},
+		"bad address":        base("CONCORD_TLS_ADDR", "8443"),
+		"no directory":       base("CONCORD_ACME_DIRECTORY_URL", ""),
+		"relative directory": base("CONCORD_ACME_DIRECTORY_URL", "acme.example"),
+		"prod http":          base("CONCORD_ENV", "prod", "CONCORD_TRUSTED_PROXIES", "10.0.0.0/8", "CONCORD_VALKEY_URL", "valkeys://:"+testValkeyPassword+"@v:1", "CONCORD_ACME_DIRECTORY_URL", "http://acme.example/d"),
+		"no key":             base("CONCORD_ACME_ACCOUNT_KEY", ""),
+		"junk key":           base("CONCORD_ACME_ACCOUNT_KEY", "-----BEGIN PRIVATE KEY-----\nnot a key"),
+	} {
+		var cfg edgeConfig
+		err := config.Load(&cfg, config.WithEnvironment(env))
+		require.ErrorIs(t, err, config.ErrInvalid, name)
+		assert.NotContains(t, err.Error(), "BEGIN", "%s: the account key is never echoed", name)
+	}
+	var cfg edgeConfig
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(base())))
+	assert.Equal(t, ":8443", cfg.TLSAddr)
+}
+
+func TestSetupEdgeWithCustomerTLS(t *testing.T) {
+	t.Parallel()
+	acme := acmetest.New(t)
+	var hooks []server.Hook
+	cfg := edgeConfig{
+		CoreURL: "http://127.0.0.1:1", EdgeToken: testEdgeToken, TLSAddr: "127.0.0.1:0", ACMEDirectoryURL: acme.URL, ACMEAccountKey: testACMEAccountKey(t),
+	}
+	h, err := setupEdge(cfg)(t.Context(), service.Deps{Logger: logging.Discard(), OnShutdown: func(f server.Hook) { hooks = append(hooks, f) }})
+	require.NoError(t, err)
+
+	// The core is unreachable, so no host is authorized: the challenge path
+	// answers nothing, and other paths reach the edge's own 404.
+	for _, path := range []string{"/.well-known/acme-challenge/token", "/anything"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody)
+		r.Host = "links.acme.example"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusNotFound, w.Code, path)
+	}
+	require.Len(t, hooks, 1)
+	require.NoError(t, hooks[0](t.Context()))
+
+	busy, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = busy.Close() })
+	cfg.TLSAddr = busy.Addr().String()
+	_, err = setupEdge(cfg)(t.Context(), service.Deps{Logger: logging.Discard()})
+	require.Error(t, err, "an address in use is a start-up error")
+
+	cfg.TLSAddr, cfg.ACMEAccountKey = "127.0.0.1:0", "junk"
+	_, err = setupEdge(cfg)(t.Context(), service.Deps{Logger: logging.Discard()})
+	require.Error(t, err)
 }

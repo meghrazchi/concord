@@ -85,9 +85,9 @@ func TestListTools(t *testing.T) {
 		names  []string
 		field  string
 	}{
-		{"", []string{"domains_get_dns_plan", "domains_verify_dns"}, "name"},
-		{"anthropic", []string{"domains_get_dns_plan", "domains_verify_dns"}, "name"},
-		{"jsonschema", []string{"domains.get_dns_plan", "domains.verify_dns"}, "name"},
+		{"", []string{"domains_get", "domains_get_dns_plan", "domains_verify_dns"}, "name"},
+		{"anthropic", []string{"domains_get", "domains_get_dns_plan", "domains_verify_dns"}, "name"},
+		{"jsonschema", []string{"domains.get", "domains.get_dns_plan", "domains.verify_dns"}, "name"},
 	}
 	for _, tc := range cases {
 		r := send(t, env.client, http.MethodGet, env.url+"/v1/tools?format="+tc.format, dnsKey, "", "")
@@ -107,8 +107,8 @@ func TestListTools(t *testing.T) {
 	resp := send(t, env.client, http.MethodGet, env.url+"/v1/tools?format=openai", dnsKey, "", "")
 	var list []map[string]any
 	require.NoError(t, json.Unmarshal(resp.raw, &list))
-	require.Len(t, list, 2)
-	assert.Equal(t, "domains_get_dns_plan", list[0]["function"].(map[string]any)["name"])
+	require.Len(t, list, 3)
+	assert.Equal(t, "domains_get", list[0]["function"].(map[string]any)["name"])
 
 	resp = send(t, env.client, http.MethodGet, env.url+"/v1/tools?format=xml", dnsKey, "", "")
 	assert.Equal(t, http.StatusBadRequest, resp.status)

@@ -326,7 +326,7 @@ func TestOAuthEndToEnd(t *testing.T) {
 	for _, tl := range list.Tools {
 		names = append(names, tl.Name)
 	}
-	assert.ElementsMatch(t, []string{"domains.get_dns_plan", "domains.verify_dns"}, names, "the token sees only its scopes")
+	assert.ElementsMatch(t, []string{"domains.get", "domains.get_dns_plan", "domains.verify_dns"}, names, "the token sees only its scopes")
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "domains.get_dns_plan", Arguments: map[string]any{"domain": "acme.test"}})
 	require.NoError(t, err)
 	assert.False(t, res.IsError, "the tool runs in the consented organization")

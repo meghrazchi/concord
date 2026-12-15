@@ -62,9 +62,11 @@ type AdminServiceClient interface {
 	// ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
 	RestoreOrganization(context.Context, *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error)
 	// SetDomainTrackingCertificate records whether a certificate for the
-	// domain's tracking host (links.<domain>) is installed. Until per-domain
-	// certificate automation exists, staff install the certificate and call
-	// this; customers cannot turn tracking on without it. Marking it not
+	// domain's tracking host (links.<domain>) is installed. It is the staff
+	// override for a platform without certificate automation
+	// (CONCORD_EDGE_CERTIFICATES off); with automation on the core owns the
+	// flag and the call fails with INVALID_ARGUMENT. Customers cannot turn
+	// tracking on without the certificate. Marking it not
 	// ready does not turn tracking off (delivery stops rewriting links at
 	// once, because tracking needs both). The call is audited in the domain's
 	// organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
@@ -153,9 +155,11 @@ type AdminServiceHandler interface {
 	// ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
 	RestoreOrganization(context.Context, *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error)
 	// SetDomainTrackingCertificate records whether a certificate for the
-	// domain's tracking host (links.<domain>) is installed. Until per-domain
-	// certificate automation exists, staff install the certificate and call
-	// this; customers cannot turn tracking on without it. Marking it not
+	// domain's tracking host (links.<domain>) is installed. It is the staff
+	// override for a platform without certificate automation
+	// (CONCORD_EDGE_CERTIFICATES off); with automation on the core owns the
+	// flag and the call fails with INVALID_ARGUMENT. Customers cannot turn
+	// tracking on without the certificate. Marking it not
 	// ready does not turn tracking off (delivery stops rewriting links at
 	// once, because tracking needs both). The call is audited in the domain's
 	// organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT

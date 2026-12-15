@@ -1,0 +1,104 @@
+# promtool unit tests for ../rules/alerts/concord-edge-certificates.yaml.
+rule_files:
+  - ../rules/alerts/concord-edge-certificates.yaml
+evaluation_interval: 1m
+tests:
+  - name: a certificate within 14 days of expiry warns after an hour and clears when renewed
+    interval: 1m
+    input_series:
+      - series: 'concord_edge_certificates_expiring_soon{pod="edge-1"}'
+        values: '0x10 1x90 0x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordEdgeCertificateExpiringSoon
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: ConcordEdgeCertificateExpiringSoon
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: A customer certificate expires within 14 days and renewal keeps failing.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md
+      - eval_time: 125m
+        alertname: ConcordEdgeCertificateExpiringSoon
+        exp_alerts: []
+
+  - name: failing orders warn only when they outnumber successes and reach five
+    interval: 1m
+    input_series:
+      - series: 'concord_edge_certificate_orders_total{kind="issue",outcome="failed",reason="challenge_failed"}'
+        values: '0+1x60'
+      - series: 'concord_edge_certificate_orders_total{kind="issue",outcome="issued",reason="none"}'
+        values: '0+0x60'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ConcordEdgeCertificateOrdersFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ConcordEdgeCertificateOrdersFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Most certificate orders of the edge fail; new customer hosts get no certificate.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md
+
+  - name: failures among many successes do not warn
+    interval: 1m
+    input_series:
+      - series: 'concord_edge_certificate_orders_total{kind="issue",outcome="failed",reason="challenge_failed"}'
+        values: '0+1x60'
+      - series: 'concord_edge_certificate_orders_total{kind="issue",outcome="issued",reason="none"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: ConcordEdgeCertificateOrdersFailing
+        exp_alerts: []
+
+  - name: an ACME rate limit warns after ten minutes
+    interval: 1m
+    input_series:
+      - series: 'concord_edge_acme_rate_limited_total'
+        values: '0 0 0 1+1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordEdgeAcmeRateLimited
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ConcordEdgeAcmeRateLimited
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: The ACME server is rate limiting the edge's certificate orders.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md
+
+  - name: handshake errors warn above five percent; refused names alone do not
+    interval: 1m
+    input_series:
+      - series: 'concord_edge_certificate_handshakes_total{result="served"}'
+        values: '0+90x40'
+      - series: 'concord_edge_certificate_handshakes_total{result="error"}'
+        values: '0+10x40'
+      - series: 'concord_edge_certificate_handshakes_total{result="refused"}'
+        values: '0+500x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordEdgeHandshakeErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: TLS handshakes for customer hosts fail with errors; the edge cannot load certificates.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md
+
+  - name: refused names and a healthy error trickle do not warn
+    interval: 1m
+    input_series:
+      - series: 'concord_edge_certificate_handshakes_total{result="served"}'
+        values: '0+100x40'
+      - series: 'concord_edge_certificate_handshakes_total{result="error"}'
+        values: '0+1x40'
+      - series: 'concord_edge_certificate_handshakes_total{result="refused"}'
+        values: '0+500x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordEdgeHandshakeErrors
+        exp_alerts: []

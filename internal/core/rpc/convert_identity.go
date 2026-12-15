@@ -132,6 +132,7 @@ func identDomain(d *model.Domain) *corev1.Domain {
 		DkimMode:   dkimModes[d.DKIMMode.Effective()],
 
 		TrackingEnabled: d.TrackingEnabled, TrackingCertificateReady: d.TrackingCertificateReady,
+		BimiLogoUrl: d.BIMILogoURL, BimiCertificateUrl: d.BIMICertificateURL,
 	}
 }
 
@@ -146,6 +147,7 @@ var recordPurposes = map[model.DNSRecordPurpose]corev1.DNSRecordPurpose{
 	model.DNSTLSRPT:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT,
 	model.DNSClientConfig: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG,
 	model.DNSTracking:     corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TRACKING,
+	model.DNSBIMI:         corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_BIMI,
 }
 
 var recordTypes = map[model.DNSRecordType]corev1.DNSRecordType{

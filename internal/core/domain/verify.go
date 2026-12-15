@@ -97,6 +97,8 @@ func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck
 		chk = c.checkDirectDKIM(ctx, rec)
 	case rec.Purpose == model.DNSDMARC:
 		chk = c.checkDMARC(ctx, rec)
+	case rec.Purpose == model.DNSBIMI:
+		chk = c.checkTXT(ctx, rec, bimiMatches(rec.Value))
 	case rec.Purpose == model.DNSMTASTS:
 		chk = c.checkTXT(ctx, rec, mtastsMatches(rec.Value))
 	case rec.Purpose == model.DNSTLSRPT:

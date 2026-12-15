@@ -85,6 +85,21 @@ type Deps struct {
 	// Meter records checks, failing records and transitions; optional (nil
 	// records nothing).
 	Meter metric.Meter
+	// Certificates keeps the per-domain TLS certificate rows in step with
+	// the stored DNS checks, and owns the readiness of the tracking
+	// certificate when it is enabled (certificate.Service). Optional.
+	Certificates CertificateAutomation
+}
+
+// CertificateAutomation is what the domain service needs of per-domain
+// certificate automation (implemented by *certificate.Service).
+type CertificateAutomation interface {
+	// Enabled reports whether automation is on; when it is, it owns the
+	// tracking certificate readiness and staff cannot set it.
+	Enabled() bool
+	// Sync reconciles the certificate rows of the domain with its stored
+	// DNS checks inside the transaction that wrote them.
+	Sync(ctx context.Context, tx ports.Stores, domain model.Domain, checks []model.DNSCheck) error
 }
 
 // NoEvents is the ports.DomainEvents that ignores every transition.
@@ -115,6 +130,8 @@ type Service struct {
 	events      ports.DomainEvents
 	metrics     *metrics
 	keyZone     KeyZone
+	// certificates is nil without certificate automation.
+	certificates CertificateAutomation
 	// rotating is set once a DKIM rotator exists (NewRotator): manual
 	// rotations need one to ever switch.
 	rotating atomic.Bool
@@ -140,7 +157,7 @@ func New(deps Deps) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{
-		events: deps.Events, metrics: m, keyZone: deps.KeyZone,
+		events: deps.Events, metrics: m, keyZone: deps.KeyZone, certificates: deps.Certificates,
 		domains: deps.Domains, credentials: deps.Credentials, inbox: deps.Inbox, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
 		audit: deps.Audit, log: deps.Logger, cfg: cfg, keyGen: deps.KeyGen, random: rand.Reader,
 		once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
@@ -149,6 +166,17 @@ func New(deps Deps) (*Service, error) {
 		s.platform = append(s.platform, registrable(host))
 	}
 	return s, nil
+}
+
+// syncCertificates keeps the certificate rows of domain in step with checks.
+func (s *Service) syncCertificates(ctx context.Context, tx ports.Stores, domain model.Domain, checks []model.DNSCheck) error {
+	if s.certificates == nil {
+		return nil
+	}
+	if err := s.certificates.Sync(ctx, tx, domain, checks); err != nil {
+		return fmt.Errorf("domain: certificates: %w", err)
+	}
+	return nil
 }
 
 // Config returns the effective DNS configuration.
@@ -486,6 +514,9 @@ func (s *Service) storeVerification(ctx context.Context, tx ports.Stores, princi
 			return err //nolint:wrapcheck // audit errors are already wrapped
 		})
 		if err != nil {
+			return model.Domain{}, nil, nil, err
+		}
+		if err := s.syncCertificates(ctx, tx, domain, checks); err != nil {
 			return model.Domain{}, nil, nil, err
 		}
 	}

@@ -1,0 +1,35 @@
+{{- if eq (toString (.Values.env.CONCORD_WORKLOAD_IDENTITY | default "")) "enforce" }}
+# Who may mint a token for the concord-operator service account
+# (operator-serviceaccount.yaml): `create` on serviceaccounts/token of that
+# one account, in this namespace, for the staff group
+# (operatorAccess.staffGroup). Nothing else is granted: no read of secrets,
+# no token for any other service account.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: concord-operator-token-minter
+  labels:
+    {{- include "concord-lib.labels" (dict "root" . "name" "concord-operator-token-minter" "component" "operator") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["concord-operator"]
+    verbs: ["create"]
+{{- with .Values.operatorAccess.staffGroup }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: concord-operator-token-minter
+  labels:
+    {{- include "concord-lib.labels" (dict "root" $ "name" "concord-operator-token-minter" "component" "operator") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: concord-operator-token-minter
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+{{- end }}

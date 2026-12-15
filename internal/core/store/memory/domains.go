@@ -178,6 +178,13 @@ func (s *view) SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id mod
 	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) { d.TrackingEnabled = enabled })
 }
 
+// SetBIMI implements ports.DomainStore.
+func (s *view) SetBIMI(ctx context.Context, orgID model.OrgID, id model.DomainID, logoURL, certificateURL string) (model.Domain, error) {
+	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) {
+		d.BIMILogoURL, d.BIMICertificateURL = logoURL, certificateURL
+	})
+}
+
 // SetTrackingCertificateReady implements ports.DomainStore.
 func (s *view) SetTrackingCertificateReady(ctx context.Context, orgID model.OrgID, id model.DomainID, ready bool) (model.Domain, error) {
 	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) { d.TrackingCertificateReady = ready })

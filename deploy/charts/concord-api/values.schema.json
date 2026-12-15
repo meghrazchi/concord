@@ -1571,6 +1571,82 @@
               "minLength": 1
             }
           }
+        },
+        "customerTLS": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "tlsPort": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            },
+            "acmeDirectoryURL": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "acmeEmail": {
+              "type": "string"
+            },
+            "acmeEgress": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "cidr"
+                ],
+                "properties": {
+                  "cidr": {
+                    "type": "string"
+                  },
+                  "except": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "acmeAccountKey": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "remoteKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "property": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "secretName": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "platformHosts": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+              }
+            },
+            "entryPoint": {
+              "type": "string",
+              "minLength": 1
+            },
+            "httpEntryPoint": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },

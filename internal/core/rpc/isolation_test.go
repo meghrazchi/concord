@@ -280,6 +280,7 @@ func newServiceOnlyMux(t *testing.T) *http.ServeMux {
 		Admin:                corev1connect.UnimplementedAdminServiceHandler{},
 		EdgeAuthenticator:    authenticator(rpc.EdgeService),
 		Edge:                 corev1connect.UnimplementedEdgeServiceHandler{},
+		Certificate:          corev1connect.UnimplementedCertificateServiceHandler{},
 		ReportsAuthenticator: authenticator(rpc.ReportsService),
 		FeedbackIngest:       corev1connect.UnimplementedFeedbackIngestServiceHandler{},
 		InboxAuthenticator:   authenticator(rpc.InboxService),

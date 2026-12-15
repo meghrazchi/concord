@@ -158,3 +158,35 @@ func TestSendCarriesTheTrackingChoice(t *testing.T) {
 	recorder := do(t, api, reqSpec{method: "POST", path: "/v1/send/transactional", headers: headers, body: base + `,"tracking":"yes"}`})
 	assert.Equal(t, 400, recorder.Code)
 }
+
+func TestUpdateDomainSetsBIMI(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+
+	recorder := do(t, api, reqSpec{
+		method: "PATCH", path: "/v1/domains/dom_1",
+		body: `{"bimi_logo_url":"https://brand.example.com/logo.svg","bimi_certificate_url":""}`,
+	})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	req := core.last().msg.(*corev1.UpdateDomainRequest)
+	assert.Equal(t, "https://brand.example.com/logo.svg", req.GetBimiLogoUrl())
+	require.NotNil(t, req.BimiCertificateUrl, "an empty string is sent: it removes the certificate")
+	assert.Empty(t, req.GetBimiCertificateUrl())
+	assert.Nil(t, req.Paused, "only BIMI is sent")
+	got := decode(t, recorder)
+	assert.Equal(t, "https://brand.example.com/logo.svg", got["bimi_logo_url"], "the domain carries its BIMI settings")
+	assert.Empty(t, got["bimi_certificate_url"])
+
+	calls := core.callCount()
+	recorder = do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1", body: `{"bimi_logo_url":5}`})
+	assert.Equal(t, 400, recorder.Code)
+	assert.Equal(t, calls, core.callCount(), "invalid requests never reach the core")
+}
+
+func TestDNSPlanExplainsAWithheldBIMIRecord(t *testing.T) {
+	t.Parallel()
+	api, _ := newAPI(t, nil)
+	recorder := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/dns-plan"})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	assert.Equal(t, testBIMINotice, decode(t, recorder)["bimi_notice"])
+}

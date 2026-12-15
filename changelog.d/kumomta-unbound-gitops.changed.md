@@ -1,2 +1,0 @@
-- `deploy/kumomta/init.lua` reads `KUMO_RESOLVER_SERVERS` (DNSSEC-validating resolver), `KUMO_NODE_NAME` and `KUMO_EGRESS_REQUIRE_NODE_FILE` (per-node egress sources) and `KUMO_LOCAL_LOGS`; the defaults leave the compose stack unchanged.
-- The `concord-lib` NetworkPolicy accepts `{port, protocol}` entries in `egressTo`, so a chart can allow UDP (DNS to Unbound).

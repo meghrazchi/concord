@@ -145,6 +145,26 @@ type Domain struct {
 	DkimMode                 string
 	TrackingEnabled          bool
 	TrackingCertificateReady bool
+	BimiLogoUrl              string
+	BimiCertificateUrl       string
+}
+
+type DomainCertificate struct {
+	Host          string
+	OrgID         uuid.UUID
+	DomainID      uuid.UUID
+	Purpose       string
+	ChainPem      *string
+	KeyEnc        []byte
+	NotBefore     *time.Time
+	NotAfter      *time.Time
+	IssuedAt      *time.Time
+	LeaseID       *string
+	LeaseUntil    *time.Time
+	Failures      int64
+	NextAttemptAt *time.Time
+	LastFailure   *string
+	CreatedAt     time.Time
 }
 
 type EgressIp struct {

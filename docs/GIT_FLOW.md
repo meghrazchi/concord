@@ -69,7 +69,7 @@ gh pr create --base main --head release/0.2.0 --title "chore(release): 0.2.0" --
 3. `release.yml` then, automatically:
    - creates the annotated tag `v0.2.0` on the merge commit and the GitHub release with the changelog section;
    - builds, signs, and attests the multi-arch images and the `concordctl` binaries;
-   - opens the back-merge pull request `main → develop` (merge it with a merge commit);
+   - merges `main` back into `develop` with a merge commit and pushes it (`scripts/release-back-merge.sh`); a conflict fails the `back-merge` job, names the files and leaves `develop` untouched, and is then resolved by hand with `git switch develop && git merge --no-ff main`;
    - calls `deploy.yml` for staging and, after approval, production (once `DEPLOY_ENABLED` is set).
 4. Delete the release branch after the back-merge.
 
@@ -92,5 +92,5 @@ These are enforced by GitHub rather than by convention. Apply them in the reposi
 
 - **`main`:** pull request required, 1 approval and code owners, required status checks `ci-ok` and `gitflow`, merge commits only, no force pushes or deletions, signed commits.
 - **`develop`:** pull request required for contributors, required status `ci-ok`, squash or merge commits allowed, no force pushes.
-- **Actions:** allow GitHub Actions to create pull requests (Settings > Actions > General). The release workflow fails its `back-merge` job when it cannot open the back-merge PR, so develop never silently falls behind main.
+- **Actions:** GitHub Actions does not need to create pull requests. The release workflow pushes the back-merge to `develop` itself (`contents: write`); if `develop` is ever protected against direct pushes, let GitHub Actions bypass that rule, or the `back-merge` job fails, so develop never silently falls behind main.
 - **Variables** that switch on environment-dependent jobs once the environment exists: `DELIVERABILITY_ENABLED`, `DEPLOY_ENABLED` (set to `true`).

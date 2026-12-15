@@ -23,7 +23,8 @@ service DomainService {
   // ACTIVE when every required record verifies.
   rpc VerifyDomain(VerifyDomainRequest) returns (VerifyDomainResponse) {}
   // UpdateDomain pauses or resumes sending from a domain, and switches how
-  // its DKIM keys are published (dns:write). Pausing stops sending and the
+  // its DKIM keys are published, turns click and open tracking on or off and
+  // sets its BIMI logo and certificate URLs (dns:write). Pausing stops sending and the
   // scheduled DNS checks; records, keys, mailboxes and credentials stay.
   // Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
   // again when its records are still published. Both are idempotent.
@@ -105,6 +106,10 @@ enum DNSRecordPurpose {
   // CNAME links.<domain> to the platform's click and open tracking host
   // (optional; needed only to turn tracking on).
   DNS_RECORD_PURPOSE_TRACKING = 10;
+  // BIMI record default._bimi.<domain> (optional). It is in the plan only
+  // while the domain's DMARC policy is enforced (quarantine or reject at
+  // pct=100) and the customer set a BIMI logo URL.
+  DNS_RECORD_PURPOSE_BIMI = 11;
 }
 
 // DNSRecordType is the DNS resource record type.
@@ -157,6 +162,10 @@ message Domain {
   // Whether a certificate for links.<domain> is installed. Platform staff
   // set it; tracking cannot be turned on without it.
   bool tracking_certificate_ready = 8;
+  // HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is set.
+  string bimi_logo_url = 9;
+  // HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set.
+  string bimi_certificate_url = 10;
 }
 
 // DKIMMode says where a domain's DKIM key records are published.
@@ -260,6 +269,9 @@ message GetDNSPlanResponse {
   Domain domain = 1;
   // Records, in a stable order.
   repeated DNSRecord records = 2;
+  // Why the BIMI record is not in the records although the domain has a BIMI
+  // logo URL (DMARC is not enforced yet, or not observed); empty otherwise.
+  string bimi_notice = 3;
 }
 
 // VerifyDomainRequest identifies the domain to check.
@@ -296,6 +308,14 @@ message UpdateDomainRequest {
   // TRACKING_HOST_NOT_VERIFIED or TRACKING_CERTIFICATE_NOT_READY) and a
   // platform that offers tracking (INVALID_ARGUMENT otherwise).
   optional bool tracking_enabled = 4;
+  // Sets the BIMI logo URL (HTTPS, at most 1024 bytes, no quotes or
+  // semicolons, a public host name); an empty string removes it, and with
+  // it the certificate URL. Unset leaves it. The core does not fetch it.
+  // INVALID_ARGUMENT for a URL that does not meet these rules.
+  optional string bimi_logo_url = 5;
+  // Sets the BIMI VMC or CMC certificate URL under the same rules; an empty
+  // string removes it. It needs a logo URL (set or sent together).
+  optional string bimi_certificate_url = 6;
 }
 
 // UpdateDomainResponse returns the domain after the change.

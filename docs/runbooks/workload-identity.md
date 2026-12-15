@@ -39,6 +39,7 @@ Calls from the refused workload to the refused procedure fail. A refusal of `Del
 | Issuer mismatch | Set `CONCORD_WORKLOAD_ISSUER` of the core to the cluster's issuer and roll the core |
 | New RPC or new caller not on the allow-list | Add the workload to the procedure in `internal/core/workloadid/allowlist.go`, add the service account to the core chart's `authorizationPolicy.allowedServiceAccounts`, release |
 | API server unreachable from the core | Fix the egress rule or the control plane; see [service-down.md](./service-down.md) |
+| `concordctl` from a workstation is refused (`missing_token`, or `kubectl create token` answers `forbidden`) | The operator must hold a token of `concord-operator` (`kubectl -n concord create token concord-operator --audience concord-core --duration 10m`) and be in the staff group. The chart renders the right as the Role and RoleBinding `concord-operator-token-minter` (`deploy/charts/concord-core/templates/operator-access.yaml`); set `operatorAccess.staffGroup` in `deploy/gitops/envs/<env>/concord-core.values.yaml` to the group your identity provider sends in the `groups` claim, through Git. Never grant `create` on `serviceaccounts/token` more widely or with a ClusterRole |
 | Unexpected service account | Intrusion: isolate the pod, rotate what it could read, then review who may create pods in the `concord` namespace |
 
 ## Verification

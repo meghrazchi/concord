@@ -300,6 +300,14 @@ type Config struct {
 	// edge host that serves /c/{token} and /o/{token}. Empty offers no
 	// tracking.
 	DNSTrackingHost string `env:"DNS_TRACKING_HOST"`
+	// EdgeCertificates turns on automated per-customer-domain TLS
+	// certificates (CONCORD_EDGE_CERTIFICATES, docs/OPERATIONS.md "Edge
+	// certificates"): the edge obtains and renews a certificate for each
+	// verified mta-sts., links., autoconfig. and autodiscover. host of a
+	// customer domain and serves it, and the core owns the tracking
+	// certificate readiness. It needs CONCORD_EDGE_TOKEN and envelope
+	// encryption (the key manager seals the private keys).
+	EdgeCertificates bool `env:"EDGE_CERTIFICATES"`
 	// MTASTSEnforceAfter is how long after verification a domain's MTA-STS
 	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); 0 uses
 	// the default (336h).

@@ -242,7 +242,8 @@ paths:
       summary: UpdateDomain
       description: |-
         UpdateDomain pauses or resumes sending from a domain, and switches how
-         its DKIM keys are published (dns:write). Pausing stops sending and the
+         its DKIM keys are published, turns click and open tracking on or off and
+         sets its BIMI logo and certificate URLs (dns:write). Pausing stops sending and the
          scheduled DNS checks; records, keys, mailboxes and credentials stay.
          Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
          again when its records are still published. Both are idempotent.
@@ -490,6 +491,7 @@ components:
         - DNS_RECORD_PURPOSE_TLS_RPT
         - DNS_RECORD_PURPOSE_CLIENT_CONFIG
         - DNS_RECORD_PURPOSE_TRACKING
+        - DNS_RECORD_PURPOSE_BIMI
       description: DNSRecordPurpose says why a record is required.
     concord.core.v1.DNSRecordType:
       type: string
@@ -555,6 +557,16 @@ components:
           description: |-
             Whether a certificate for links.<domain> is installed. Platform staff
              set it; tracking cannot be turned on without it.
+        bimiLogoUrl:
+          type: string
+          title: bimi_logo_url
+          description: HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is
+            set.
+        bimiCertificateUrl:
+          type: string
+          title: bimi_certificate_url
+          description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
+            is set.
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.
@@ -592,6 +604,12 @@ components:
             $ref: '#/components/schemas/concord.core.v1.DNSRecord'
           title: records
           description: Records, in a stable order.
+        bimiNotice:
+          type: string
+          title: bimi_notice
+          description: |-
+            Why the BIMI record is not in the records although the domain has a BIMI
+             logo URL (DMARC is not enforced yet, or not observed); empty otherwise.
       title: GetDNSPlanResponse
       additionalProperties: false
       description: GetDNSPlanResponse lists the records to publish.
@@ -744,6 +762,24 @@ components:
              certificate installed (otherwise FAILED_PRECONDITION with reason
              TRACKING_HOST_NOT_VERIFIED or TRACKING_CERTIFICATE_NOT_READY) and a
              platform that offers tracking (INVALID_ARGUMENT otherwise).
+        bimiLogoUrl:
+          type:
+            - string
+            - "null"
+          title: bimi_logo_url
+          description: |-
+            Sets the BIMI logo URL (HTTPS, at most 1024 bytes, no quotes or
+             semicolons, a public host name); an empty string removes it, and with
+             it the certificate URL. Unset leaves it. The core does not fetch it.
+             INVALID_ARGUMENT for a URL that does not meet these rules.
+        bimiCertificateUrl:
+          type:
+            - string
+            - "null"
+          title: bimi_certificate_url
+          description: |-
+            Sets the BIMI VMC or CMC certificate URL under the same rules; an empty
+             string removes it. It needs a logo URL (set or sent together).
       title: UpdateDomainRequest
       additionalProperties: false
       description: UpdateDomainRequest changes a domain.

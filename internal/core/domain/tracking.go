@@ -87,17 +87,20 @@ func (s *Service) switchTracking(ctx context.Context, principal model.Principal,
 
 // checkTrackingReady refuses to turn tracking on before its preconditions
 // hold, with a message that says which one is missing.
-func (s *Service) checkTrackingReady(ctx context.Context, tx ports.Stores, d model.Domain) error {
-	checks, err := tx.Domains.ListDNSChecks(ctx, d.OrgID, d.ID)
+func (s *Service) checkTrackingReady(ctx context.Context, tx ports.Stores, dom model.Domain) error {
+	checks, err := tx.Domains.ListDNSChecks(ctx, dom.OrgID, dom.ID)
 	if err != nil {
 		return fmt.Errorf("dns checks: %w", err)
 	}
-	host := trackingLabel + "." + d.Name
+	host := trackingLabel + "." + dom.Name
 	switch {
 	case !trackingHostVerified(checks):
 		return model.Reject(reason.TrackingNotReady, //nolint:wrapcheck // a rejection carries its own reason code.
 			"Publish the CNAME "+host+" -> "+s.cfg.TrackingHost+" and verify the domain, then turn tracking on.")
-	case !d.TrackingCertificateReady:
+	case !dom.TrackingCertificateReady && s.certificates != nil && s.certificates.Enabled():
+		return model.Reject(reason.TrackingNotReady, //nolint:wrapcheck // a rejection carries its own reason code.
+			"The platform is issuing the certificate for "+host+" now; it takes a few minutes after the CNAME verifies. Try again shortly.")
+	case !dom.TrackingCertificateReady:
 		return model.Reject(reason.TrackingNotReady, //nolint:wrapcheck // a rejection carries its own reason code.
 			"The certificate for "+host+" is not installed yet; the platform sets it up per domain. Ask support, then turn tracking on.")
 	default:
@@ -107,12 +110,16 @@ func (s *Service) checkTrackingReady(ctx context.Context, tx ports.Stores, d mod
 
 // SetTrackingCertificate records whether the certificate of the tracking
 // host of the domain named name is installed. It is the platform staff
-// action behind AdminService.SetDomainTrackingCertificate (per-domain
-// certificate automation is not built yet, so staff install the certificate
-// and call this), and it is audited in the domain's organization with
+// action behind AdminService.SetDomainTrackingCertificate, for a platform
+// without certificate automation (staff install the certificate and call
+// this); with automation on (CONCORD_EDGE_CERTIFICATES) the certificate
+// service owns the flag and this refuses with model.ErrInvalid. It is audited in the domain's organization with
 // service as the actor. Errors: model.ErrInvalid for a malformed name;
 // model.ErrNotFound for an unknown domain.
 func (s *Service) SetTrackingCertificate(ctx context.Context, name string, ready bool, service, requestID string) (model.Domain, error) {
+	if s.certificates != nil && s.certificates.Enabled() {
+		return model.Domain{}, fmt.Errorf("domain: %w", model.Invalid("ready", "the certificate of the tracking host is managed automatically on this platform"))
+	}
 	normalized, err := NormalizeName(name)
 	if err != nil || normalized != name {
 		return model.Domain{}, fmt.Errorf("domain: %w", model.Invalid("domain", "must be a lower-case domain name"))

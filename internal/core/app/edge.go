@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
@@ -74,6 +75,9 @@ func (c *Config) validateEdge() []error {
 			break
 		}
 	}
+	if err := c.validateCertificates(); err != nil {
+		errs = append(errs, err)
+	}
 	return append(errs, c.validateMailClientHosts()...)
 }
 
@@ -125,7 +129,7 @@ func (c *Config) validateUnsubscribe() error {
 // one-click unsubscribe use case (when the unsubscribe variables are set
 // too), click and open tracking (when the tracking variables are set) and
 // MTA-STS policies of verified domains.
-func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, codec *unsubscribe.Codec,
+func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, certs *certificate.Service, codec *unsubscribe.Codec,
 	trackingSvc *tracking.Service, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if cfg.EdgeToken == "" {
@@ -151,5 +155,8 @@ func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *d
 		handler.WithTracking(trackingSvc)
 	}
 	services.Edge = handler
+	if certs != nil {
+		services.Certificate = rpc.NewCertificateHandler(certs, log)
+	}
 	return nil
 }

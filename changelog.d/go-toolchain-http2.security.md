@@ -1,1 +1,0 @@
-- Go 1.26.12 and `golang.org/x/net` v0.64.0 fix the HTTP/2 vulnerabilities GO-2026-7051 and GO-2026-7052 in every Concord binary.

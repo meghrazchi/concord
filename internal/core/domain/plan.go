@@ -92,6 +92,10 @@ func DefaultConfig() Config {
 	}
 }
 
+// Effective returns c with the documented defaults filled in, as the
+// service uses it.
+func (c Config) Effective() Config { return c.withDefaults() }
+
 // withDefaults fills empty fields from DefaultConfig.
 func (c Config) withDefaults() Config {
 	defaults := DefaultConfig()

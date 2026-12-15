@@ -72,7 +72,7 @@ var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
 	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations", "usage_daily",
-	"dns_provider_connections", "dns_apply_leases",
+	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
 	"mailbox_data_requests", "mailbox_shares", "templates", "template_versions",
@@ -204,6 +204,7 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	}))
 	require.NoError(t, stores.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
 	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
+	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
 	seedTemplate := model.Template{
 		ID: model.NewTemplateID(uuid7(t)), OrgID: org.ID, Slug: "tpl-" + tag, Name: "Receipt",
 		Stream: model.StreamTransactional, CreatedAt: org.CreatedAt,

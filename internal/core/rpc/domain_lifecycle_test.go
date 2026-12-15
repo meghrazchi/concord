@@ -112,3 +112,32 @@ func TestIdentDomainLifecycleNeedsDNSWrite(t *testing.T) {
 	_, err = stack.domains.DeleteDomain(ctx, identAuthed("", &corev1.DeleteDomainRequest{DomainId: seeded.domainID}))
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 }
+
+func TestIdentUpdateDomainSetsBIMIAndExplainsItsAbsenceFromThePlan(t *testing.T) {
+	t.Parallel()
+	stack := newIdentStack(t)
+	seeded := stack.seedA()
+	ctx := t.Context()
+	logo, certificate := "https://brand.example.com/logo.svg", "https://brand.example.com/vmc.pem"
+
+	updated, err := stack.domains.UpdateDomain(ctx, identAuthed(stack.adminA, &corev1.UpdateDomainRequest{
+		DomainId: seeded.domainID, BimiLogoUrl: &logo, BimiCertificateUrl: &certificate,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, logo, updated.Msg.GetDomain().GetBimiLogoUrl())
+	assert.Equal(t, certificate, updated.Msg.GetDomain().GetBimiCertificateUrl())
+
+	plan, err := stack.domains.GetDNSPlan(ctx, identAuthed(stack.adminA, &corev1.GetDNSPlanRequest{DomainId: seeded.domainID}))
+	require.NoError(t, err)
+	assert.Contains(t, plan.Msg.GetBimiNotice(), "BIMI is withheld", "DMARC is not observed yet")
+	for _, record := range plan.Msg.GetRecords() {
+		assert.NotEqual(t, corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_BIMI, record.GetPurpose())
+	}
+
+	insecure := "http://brand.example.com/logo.svg"
+	_, err = stack.domains.UpdateDomain(ctx, identAuthed(stack.adminA, &corev1.UpdateDomainRequest{DomainId: seeded.domainID, BimiLogoUrl: &insecure}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "only https URLs are accepted")
+
+	_, err = stack.domains.UpdateDomain(ctx, identAuthed(stack.adminB, &corev1.UpdateDomainRequest{DomainId: seeded.domainID, BimiLogoUrl: &logo}))
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "another tenant cannot change it")
+}

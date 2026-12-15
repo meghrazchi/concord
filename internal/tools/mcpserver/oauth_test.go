@@ -51,7 +51,7 @@ func TestOAuthAccessTokenCallsTools(t *testing.T) {
 	testEnv := newOAuthEnv(t)
 	tok := testEnv.fake.AddAccessToken(t, resource, "ogr_test", "dns:read")
 	cs := connectClient(t, testEnv, tok, nil)
-	assert.Equal(t, []string{"domains.get_dns_plan", "domains.verify_dns"}, toolNames(t, cs),
+	assert.Equal(t, []string{"domains.get", "domains.get_dns_plan", "domains.verify_dns"}, toolNames(t, cs),
 		"an OAuth token sees the tools of its scopes, like a key")
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "domains.get_dns_plan", Arguments: map[string]any{"domain": "example.org"}})
 	require.NoError(t, err)

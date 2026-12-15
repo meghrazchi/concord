@@ -28,7 +28,7 @@ func TestConfigDNSProviders(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		"unknown provider":   {map[string]string{"CONCORD_DNS_PROVIDERS": "cloudflare,route53"}, "CONCORD_DNS_PROVIDERS"},
+		"unknown provider":   {map[string]string{"CONCORD_DNS_PROVIDERS": "cloudflare,godaddy"}, "CONCORD_DNS_PROVIDERS"},
 		"duplicate provider": {map[string]string{"CONCORD_DNS_PROVIDERS": "hetzner, hetzner"}, "twice"},
 		"timeout too long":   {map[string]string{"CONCORD_DNS_PROVIDER_TIMEOUT": "2m"}, "CONCORD_DNS_PROVIDER_TIMEOUT"},
 		"timeout too short":  {map[string]string{"CONCORD_DNS_PROVIDER_TIMEOUT": "10ms"}, "CONCORD_DNS_PROVIDER_TIMEOUT"},
@@ -68,10 +68,19 @@ func TestBuildDNSProviders(t *testing.T) {
 	}
 	assert.Equal(t, []string{"cloudflare", "hetzner"}, names)
 
+	cfg.DNSProviders = "cloudflare, hetzner, route53, digitalocean, azure"
+	drivers, err = app.Build(t.Context(), cfg, nil)
+	require.NoError(t, err)
+	names = names[:0]
+	for _, p := range drivers.DNSProviders.Providers() {
+		names = append(names, p.Name)
+	}
+	assert.Equal(t, []string{"azure", "cloudflare", "digitalocean", "hetzner", "route53"}, names, "every driver is selectable by configuration")
+
 	cfg.DNSProviders = "memory,cloudflare"
 	_, err = app.Build(t.Context(), cfg, nil)
 	require.ErrorContains(t, err, "cannot be combined")
-	cfg.DNSProviders = "route53"
+	cfg.DNSProviders = "godaddy"
 	_, err = app.Build(t.Context(), cfg, nil)
 	require.ErrorContains(t, err, "unknown provider")
 	cfg.DNSProviders = ""

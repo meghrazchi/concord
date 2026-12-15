@@ -13,6 +13,15 @@
     "externalSecrets"
   ],
   "properties": {
+    "operatorAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "staffGroup": {
+          "type": "string"
+        }
+      }
+    },
     "replicaCount": {
       "type": "integer",
       "minimum": 1

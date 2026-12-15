@@ -28,10 +28,11 @@
 // proto responses and are covered by the golden files and invoke tests.
 //
 // Tools available (backed by existing RPCs): send.transactional,
-// messages.get_status, messages.lint, domains.get_dns_plan, domains.verify_dns,
-// domains.apply_dns, domains.rotate_dkim, suppressions.check, usage.get and
-// deliverability.health, templates.validate. The rest of the documented
-// catalog (emails.get_thread, emails.create_draft, campaigns.create_draft) is
-// planned and not registered until the Mail Core exposes the RPCs behind them
+// messages.get_status, messages.lint, domains.get, domains.update_settings,
+// domains.get_dns_plan, domains.verify_dns, domains.apply_dns,
+// domains.rotate_dkim, suppressions.check, usage.get, deliverability.health and
+// templates.validate. The rest of the documented catalog (emails.search,
+// emails.get_thread, emails.create_draft, campaigns.create_draft) is planned
+// and not registered until the Mail Core exposes the RPCs behind them
 // (Planned).
 package tools

@@ -21,6 +21,11 @@ type domainJSON struct {
 	// links.<domain> is installed, which tracking needs.
 	TrackingEnabled          bool `json:"tracking_enabled"`
 	TrackingCertificateReady bool `json:"tracking_certificate_ready"`
+	// BIMILogoURL and BIMICertificateURL are the domain's BIMI settings
+	// (empty when not set); the DNS plan carries the record once DMARC is
+	// enforced.
+	BIMILogoURL        string `json:"bimi_logo_url"`
+	BIMICertificateURL string `json:"bimi_certificate_url"`
 }
 
 func toDomain(d *corev1.Domain) domainJSON {
@@ -28,6 +33,7 @@ func toDomain(d *corev1.Domain) domainJSON {
 		ID: d.GetId(), Name: d.GetName(), Status: enumName(d.GetStatus().String(), "DOMAIN_STATUS_"),
 		DKIMMode: enumName(d.GetDkimMode().String(), "DKIM_MODE_"), CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
 		TrackingEnabled: d.GetTrackingEnabled(), TrackingCertificateReady: d.GetTrackingCertificateReady(),
+		BIMILogoURL: d.GetBimiLogoUrl(), BIMICertificateURL: d.GetBimiCertificateUrl(),
 	}
 }
 
@@ -119,6 +125,10 @@ type updateDomainRequest struct {
 	Paused          *bool   `json:"paused"`
 	DKIMMode        *string `json:"dkim_mode"`
 	TrackingEnabled *bool   `json:"tracking_enabled"`
+	// BIMILogoURL and BIMICertificateURL set the BIMI URLs; an empty string
+	// removes one.
+	BIMILogoURL        *string `json:"bimi_logo_url"`
+	BIMICertificateURL *string `json:"bimi_certificate_url"`
 }
 
 // dkimModeEnum maps the JSON dkim_mode values to the wire enum.
@@ -139,11 +149,14 @@ func (a *API) updateDomain(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if in.Paused == nil && in.DKIMMode == nil && in.TrackingEnabled == nil {
-		invalid(w, r, "paused", "send paused (true pauses sending from the domain, false resumes it), dkim_mode (direct or delegated) or tracking_enabled.")
+	if in.Paused == nil && in.DKIMMode == nil && in.TrackingEnabled == nil && in.BIMILogoURL == nil && in.BIMICertificateURL == nil {
+		invalid(w, r, "paused", "send paused (true pauses sending from the domain, false resumes it), dkim_mode (direct or delegated), tracking_enabled, bimi_logo_url or bimi_certificate_url.")
 		return
 	}
-	req := &corev1.UpdateDomainRequest{DomainId: id, Paused: in.Paused, TrackingEnabled: in.TrackingEnabled}
+	req := &corev1.UpdateDomainRequest{
+		DomainId: id, Paused: in.Paused, TrackingEnabled: in.TrackingEnabled,
+		BimiLogoUrl: in.BIMILogoURL, BimiCertificateUrl: in.BIMICertificateURL,
+	}
 	if in.DKIMMode != nil {
 		mode, known := dkimModeEnum[*in.DKIMMode]
 		if !known {
@@ -187,7 +200,10 @@ func (a *API) getDNSPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, r, http.StatusOK, struct {
 		Records []dnsRecordJSON `json:"records"`
-	}{mapSlice(res.GetRecords(), toRecord)})
+		// BIMINotice says why the plan has no BIMI record although the
+		// domain has a BIMI logo URL; empty otherwise.
+		BIMINotice string `json:"bimi_notice"`
+	}{mapSlice(res.GetRecords(), toRecord), res.GetBimiNotice()})
 }
 
 type dnsCheckJSON struct {

@@ -58,6 +58,15 @@ var allowList = map[string][]Workload{
 	// AuditService
 	corev1connect.AuditServiceRecordEventProcedure: {API, MCP},
 
+	// CertificateService: the edge only. The issuance decision, the
+	// encrypted storage and the lease of per-domain TLS certificates.
+	corev1connect.CertificateServiceAuthorizeCertificateHostProcedure:    {APIEdge},
+	corev1connect.CertificateServiceGetCertificateProcedure:              {APIEdge},
+	corev1connect.CertificateServiceBeginCertificateIssuanceProcedure:    {APIEdge},
+	corev1connect.CertificateServiceCompleteCertificateIssuanceProcedure: {APIEdge},
+	corev1connect.CertificateServiceFailCertificateIssuanceProcedure:     {APIEdge},
+	corev1connect.CertificateServiceListCertificateWorkProcedure:         {APIEdge},
+
 	// CredentialService
 	corev1connect.CredentialServiceAuthenticateProcedure:        {API, MCP, SMTP},
 	corev1connect.CredentialServiceAuthenticateMailboxProcedure: {API, SMTP},
