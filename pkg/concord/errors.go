@@ -89,6 +89,7 @@ var (
 	ErrDomainInUse             = &Error{Reason: "DOMAIN_IN_USE"}             // ErrDomainInUse: domain still has mailboxes, aliases or routes.
 	ErrLeaseStale              = &Error{Reason: "LEASE_STALE"}               // ErrLeaseStale: the lease of a scheduled run was replaced.
 	ErrScheduleState           = &Error{Reason: "SCHEDULE_STATE_CONFLICT"}   // ErrScheduleState: the schedule status does not allow the change.
+	ErrCampaignState           = &Error{Reason: "CAMPAIGN_STATE_CONFLICT"}   // ErrCampaignState: the campaign status does not allow the change.
 	ErrTrackingNotReady        = &Error{Reason: "TRACKING_NOT_READY"}        // ErrTrackingNotReady: tracking host not verified or certificate not installed.
 	ErrTemplateInvalid         = &Error{Reason: "TEMPLATE_INVALID"}          // ErrTemplateInvalid: the template does not compile, breaks a limit or renders unsafe HTML.
 	ErrTemplateNotFound        = &Error{Reason: "TEMPLATE_NOT_FOUND"}        // ErrTemplateNotFound: no such template, or no published version.

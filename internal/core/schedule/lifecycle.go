@@ -17,7 +17,7 @@ import (
 // a paused schedule returns it unchanged; a finished one is refused
 // (model.ErrScheduleState).
 func (s *Service) Pause(ctx context.Context, principal model.Principal, rawID string) (model.Schedule, error) {
-	return s.change(ctx, principal, rawID, ActionPause, model.SchedulePaused,
+	return s.change(ctx, principal, model.ScopeSendTx, rawID, ActionPause, model.SchedulePaused,
 		func(ctx context.Context, tx ports.Stores, id model.ScheduleID, now time.Time) (model.Schedule, error) {
 			return tx.Schedules.PauseSchedule(ctx, principal.OrgID, id, now)
 		})
@@ -27,7 +27,7 @@ func (s *Service) Pause(ctx context.Context, principal model.Principal, rawID st
 // Canceling a canceled schedule returns it unchanged; a completed one is
 // refused.
 func (s *Service) Cancel(ctx context.Context, principal model.Principal, rawID string) (model.Schedule, error) {
-	return s.change(ctx, principal, rawID, ActionCancel, model.ScheduleCanceled,
+	return s.change(ctx, principal, model.ScopeSendTx, rawID, ActionCancel, model.ScheduleCanceled,
 		func(ctx context.Context, tx ports.Stores, id model.ScheduleID, now time.Time) (model.Schedule, error) {
 			return tx.Schedules.CancelSchedule(ctx, principal.OrgID, id, now)
 		})
@@ -39,7 +39,7 @@ func (s *Service) Cancel(ctx context.Context, principal model.Principal, rawID s
 // than ResumeGrace ago, because sending an old message late is a surprise.
 // Resuming an active schedule returns it unchanged.
 func (s *Service) Resume(ctx context.Context, principal model.Principal, rawID string) (model.Schedule, error) {
-	return s.change(ctx, principal, rawID, ActionResume, model.ScheduleActive,
+	return s.change(ctx, principal, model.ScopeSendTx, rawID, ActionResume, model.ScheduleActive,
 		func(ctx context.Context, tx ports.Stores, id model.ScheduleID, now time.Time) (model.Schedule, error) {
 			current, err := tx.Schedules.GetSchedule(ctx, principal.OrgID, id)
 			if err != nil {
@@ -92,8 +92,8 @@ type statusChange func(ctx context.Context, tx ports.Stores, id model.ScheduleID
 
 // change runs one status transition with its audit event. A schedule that is
 // already in the wanted status is returned as is, so a retry is harmless.
-func (s *Service) change(ctx context.Context, principal model.Principal, rawID, action string, wanted model.ScheduleStatus, apply statusChange) (model.Schedule, error) {
-	if err := requireScope(principal, model.ScopeSendTx); err != nil {
+func (s *Service) change(ctx context.Context, principal model.Principal, scope model.Scope, rawID, action string, wanted model.ScheduleStatus, apply statusChange) (model.Schedule, error) {
+	if err := requireScope(principal, scope); err != nil {
 		return model.Schedule{}, err
 	}
 	id, err := model.ParseScheduleID(rawID)

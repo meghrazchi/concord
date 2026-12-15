@@ -115,6 +115,15 @@ func (s *Service) Execute(ctx context.Context, orgID model.OrgID, rawID string, 
 		if err := s.closeDueSlots(ctx, run); err != nil {
 			return RunResult{}, err
 		}
+		if run.sched.Payload.CampaignID != "" {
+			if err := s.abandonCampaign(ctx, run); err != nil {
+				return RunResult{}, err
+			}
+		}
+	} else if run.sched.Payload.CampaignID != "" {
+		if err := s.runCampaign(ctx, run); err != nil {
+			return RunResult{}, err
+		}
 	} else if err := s.send(ctx, run); err != nil {
 		return RunResult{}, err
 	}

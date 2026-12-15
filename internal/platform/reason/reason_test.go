@@ -64,6 +64,7 @@ func TestDocumentedMappings(t *testing.T) {
 		{reason.DomainInUse, 409, 554, "5.0.0", connect.CodeFailedPrecondition},
 		{reason.LeaseStale, 409, 554, "5.0.0", connect.CodeAborted},
 		{reason.ScheduleState, 409, 554, "5.0.0", connect.CodeFailedPrecondition},
+		{reason.CampaignState, 409, 554, "5.0.0", connect.CodeFailedPrecondition},
 		{reason.TrackingNotReady, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
 		{reason.TemplateInvalid, 422, 501, "5.5.4", connect.CodeInvalidArgument},
 		{reason.TemplateNotFound, 404, 554, "5.0.0", connect.CodeNotFound},
