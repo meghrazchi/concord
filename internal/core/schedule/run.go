@@ -153,14 +153,6 @@ func (s *Service) send(ctx context.Context, run *runState) error {
 	if err != nil {
 		return fmt.Errorf("schedule: slots: %w", err)
 	}
-	content, err := s.content(ctx, run.sched.OrgID, &run.sched.Payload)
-	if err != nil {
-		if errors.Is(err, model.ErrNotFound) || errors.Is(err, model.ErrInvalid) {
-			run.result = RunResult{Outcome: model.RunFailed, Reason: string(reason.InvalidArgument)}
-			return s.closeDueSlots(ctx, run)
-		}
-		return err
-	}
 	principal := model.Principal{
 		OrgID: run.sched.OrgID, Kind: model.CredentialScheduler, Scopes: []model.Scope{model.ScopeSendTx}, DomainID: run.sched.DomainID,
 	}
@@ -170,7 +162,7 @@ func (s *Service) send(ctx context.Context, run *runState) error {
 			if err := s.renewIfNeeded(ctx, run); err != nil {
 				return err
 			}
-			req := sendRequest(&run.sched.Payload, content, recipient.Email, runKey(run.sched.ID, run.dueAt, group.zone, recipient.Email))
+			req := sendRequest(&run.sched.Payload, recipient.Email, runKey(run.sched.ID, run.dueAt, group.zone, recipient.Email))
 			if err := s.sendOne(ctx, run, principal, &req); err != nil {
 				return err
 			}
