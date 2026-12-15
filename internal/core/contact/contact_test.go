@@ -321,7 +321,7 @@ func TestConfirmRefusals(t *testing.T) {
 
 	_, err = fix.svc.Confirm(ctx, "not-a-token")
 	require.ErrorIs(t, err, contact.ErrInvalidConfirmToken)
-	_, err = fix.svc.Confirm(ctx, issued.Token[:len(issued.Token)-2]+"AA")
+	_, err = fix.svc.Confirm(ctx, tamperToken(issued.Token))
 	require.ErrorIs(t, err, contact.ErrInvalidConfirmToken, "a tampered token")
 
 	fix.suppress(t, fix.orgA, "ada@example.com", model.SuppressUnsubscribed)
@@ -363,4 +363,18 @@ func TestNewServiceRequiresDependencies(t *testing.T) {
 	require.Error(t, err)
 	_, err = contact.NewConfirmCodec(nil)
 	require.Error(t, err)
+}
+
+// tamperToken changes one character inside the HMAC of token, always to a
+// different one. (Overwriting the tail with fixed characters is a no-op
+// whenever the token already ends with them, which made the check flaky.)
+func tamperToken(token string) string {
+	tampered := []byte(token)
+	inHMAC := len(tampered) - 10
+	if tampered[inHMAC] == 'A' {
+		tampered[inHMAC] = 'B'
+	} else {
+		tampered[inHMAC] = 'A'
+	}
+	return string(tampered)
 }
