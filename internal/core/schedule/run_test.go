@@ -469,3 +469,16 @@ func TestClaimsOrderTheOldestDueFirst(t *testing.T) {
 	assert.Equal(t, []model.ScheduleID{sooner.ID, later.ID}, ids)
 	assert.True(t, sort.SliceIsSorted(claims, func(i, j int) bool { return claims[i].DueAt.Before(claims[j].DueAt) }))
 }
+
+func TestExecuteNeedsTheOrganizationOfTheSchedule(t *testing.T) {
+	t.Parallel()
+	env := newFixture(t)
+	env.createOneOff(start, "a@example.org")
+	claim := env.claimOne()
+
+	_, err := env.svc.Execute(t.Context(), orgB, string(claim.ID), claim.Epoch)
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = env.svc.Renew(t.Context(), orgB, string(claim.ID), claim.Epoch)
+	require.ErrorIs(t, err, model.ErrNotFound)
+	assert.Zero(t, env.sender.calls)
+}

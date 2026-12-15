@@ -9,10 +9,12 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
@@ -29,6 +31,7 @@ import (
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
+	"github.com/meghrazchi/concord/internal/core/schedule"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/search"
@@ -50,6 +53,7 @@ type isolationStack struct {
 	realMessages corev1connect.MessageServiceClient
 	inbox        corev1connect.InboxServiceClient
 	feedback     corev1connect.FeedbackServiceClient
+	schedules    corev1connect.ScheduleServiceClient
 
 	orgs [2]isolationOrg // A and B
 }
@@ -73,6 +77,8 @@ type isolationOrg struct {
 	granteeID    string // second mailbox, the grantee of the share
 	aliasID      string
 	routeID      string
+	scheduleID   string
+	scheduleCopy string // subject of the schedule's payload
 	appPassword  string
 	dataRequest  string
 	mailSubject  string // subject of the indexed message in the mailbox
@@ -112,9 +118,16 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	feedbackService, err := feedback.New(feedback.Deps{Tx: ident.store, Domains: stores.Domains, IDs: ids, Clock: clk}, feedback.Config{})
 	require.NoError(t, err)
 
+	scheduleService, err := schedule.New(schedule.Deps{
+		Schedules: stores.Schedules, Domains: stores.Domains, Tx: ident.store, Idempotency: stores.Idempotency, Sender: messages,
+		IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Logger: log,
+	})
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: ident.creds,
+		Schedules:     rpc.NewScheduleHandler(scheduleService, scheduleService, log),
 		Messages:      rpc.NewMessageHandler(messages, log),
 		Inbox:         rpc.NewInboxHandler(inboxService, log),
 		Feedback:      rpc.NewFeedbackHandler(feedbackService, log),
@@ -130,6 +143,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		realMessages: corev1connect.NewMessageServiceClient(server.Client(), server.URL),
 		inbox:        corev1connect.NewInboxServiceClient(server.Client(), server.URL),
 		feedback:     corev1connect.NewFeedbackServiceClient(server.Client(), server.URL),
+		schedules:    corev1connect.NewScheduleServiceClient(server.Client(), server.URL),
 	}
 	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
 	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
@@ -144,7 +158,7 @@ func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handle
 	require.NoError(t, err)
 	front := http.NewServeMux()
 	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	for _, service := range []string{"MessageService", "InboxService", "FeedbackService"} {
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService"} {
 		front.Handle("/concord.core.v1."+service+"/", own)
 	}
 	return front
@@ -184,10 +198,11 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 
 	s.seedInbox(&org)
 	s.seedMail(&org)
+	s.seedSchedule(&org)
 	org.markers = []string{
 		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
-		org.mailSubject, org.mailSender, org.indexedMail,
+		org.mailSubject, org.mailSender, org.indexedMail, org.scheduleID, org.scheduleCopy,
 		"ana@" + domain, "bob@" + domain, "Receipt " + tag,
 	}
 	return org
@@ -278,4 +293,20 @@ func invoke[Req, Res any](ctx context.Context, key string, call func(context.Con
 	}
 	out, _ := any(res.Msg).(proto.Message)
 	return out, nil
+}
+
+// seedSchedule creates a one-off schedule whose subject is a marker.
+func (s *isolationStack) seedSchedule(org *isolationOrg) {
+	s.t.Helper()
+	org.scheduleCopy = "Scheduled secret " + org.label
+	created, err := s.schedules.CreateSchedule(s.t.Context(), identAuthed(org.key, &corev1.CreateScheduleRequest{
+		DomainId: org.domainID, Kind: corev1.ScheduleKind_SCHEDULE_KIND_ONE_OFF, RunTime: timestamppb.New(identEpoch.Add(24 * time.Hour)),
+		Payload: &corev1.SchedulePayload{
+			From: "news@" + org.domainName, Recipients: []*corev1.ScheduleRecipient{{Email: "sched-" + strings.ToLower(org.label) + "@example.org"}},
+			Subject: org.scheduleCopy, Text: "later",
+		},
+		IdempotencyKey: "sched-" + org.label,
+	}))
+	require.NoError(s.t, err)
+	org.scheduleID = created.Msg.GetSchedule().GetId()
 }

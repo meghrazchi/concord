@@ -56,7 +56,7 @@ The library is `github.com/golang-jwt/jwt/v5`, already in the module graph and m
 - The core needs read access to the API server's discovery documents (every service account has it by default) and a NetworkPolicy egress rule to the control plane.
 - Service tokens (`CONCORD_WORKER_TOKEN` and the others) stay: both checks must pass, and `DeliveryService` and `DeliveryEventService` additionally require the `concord-worker` identity in enforce mode.
 - `concordctl` runs outside the cluster and has no pod token. Staff use the `concord-operator` service account instead: they mint a 10-minute token with `kubectl create token` (RBAC on `serviceaccounts/token` of that one account, rendered by the core chart and bound to the staff group `operatorAccess.staffGroup`) and point `CONCORD_WORKLOAD_TOKEN_FILE` at it. The core allows that identity only the RPCs `concordctl` calls.
-- `concord-dns` and `concord-scheduler` are listed in decision 2 but make no core calls today, so they have no allow-list entry; a workload that starts calling the core adds its service account to the table and to the `AuthorizationPolicy`.
+- `concord-dns` is listed in decision 2 but makes no core calls today, so it has no allow-list entry; a workload that starts calling the core adds its service account to the table and to the `AuthorizationPolicy`. `concord-scheduler` calls only `SchedulerService` (claim, execute and renew a run under a fencing epoch): it is the single entry of those three procedures and appears in no other row.
 
 ## Addendum (2026-12-12): per-domain certificates, the edge obtains them, the core decides
 

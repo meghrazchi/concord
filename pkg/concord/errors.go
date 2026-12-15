@@ -76,26 +76,28 @@ func (e *Error) Temporary() bool {
 
 // Sentinels for errors.Is, one per reason code in docs/API.md section 2.
 var (
-	ErrUnauthenticated     = &Error{Reason: "UNAUTHENTICATED"}      // ErrUnauthenticated: missing or revoked key.
-	ErrUnauthorizedScope   = &Error{Reason: "UNAUTHORIZED_SCOPE"}   // ErrUnauthorizedScope: key lacks the scope.
-	ErrInvalidArgument     = &Error{Reason: "INVALID_ARGUMENT"}     // ErrInvalidArgument: malformed request.
-	ErrInvalidRecipient    = &Error{Reason: "INVALID_RECIPIENT"}    // ErrInvalidRecipient: bad address.
-	ErrMessageTooLarge     = &Error{Reason: "MESSAGE_TOO_LARGE"}    // ErrMessageTooLarge: over the size limit.
-	ErrNotFound            = &Error{Reason: "NOT_FOUND"}            // ErrNotFound: no such resource.
-	ErrAlreadyExists       = &Error{Reason: "ALREADY_EXISTS"}       // ErrAlreadyExists: duplicate resource.
-	ErrIdempotencyConflict = &Error{Reason: "IDEMPOTENCY_CONFLICT"} // ErrIdempotencyConflict: key reused with another body.
-	ErrDomainNotVerified   = &Error{Reason: "DOMAIN_NOT_VERIFIED"}  // ErrDomainNotVerified: sender domain not active.
-	ErrDomainNotAligned    = &Error{Reason: "DOMAIN_NOT_ALIGNED"}   // ErrDomainNotAligned: From does not align.
-	ErrDomainInUse         = &Error{Reason: "DOMAIN_IN_USE"}        // ErrDomainInUse: domain still has mailboxes, aliases or routes.
-	ErrTrackingNotReady    = &Error{Reason: "TRACKING_NOT_READY"}   // ErrTrackingNotReady: tracking host not verified or certificate not installed.
-	ErrSuppressed          = &Error{Reason: "SUPPRESSED"}           // ErrSuppressed: recipient is suppressed.
-	ErrQuotaExceeded       = &Error{Reason: "QUOTA_EXCEEDED"}       // ErrQuotaExceeded: plan quota used up.
-	ErrRateLimited         = &Error{Reason: "RATE_LIMITED"}         // ErrRateLimited: slow down and retry.
-	ErrSendingPaused       = &Error{Reason: "SENDING_PAUSED"}       // ErrSendingPaused: circuit breaker tripped.
-	ErrMalwareDetected     = &Error{Reason: "MALWARE_DETECTED"}     // ErrMalwareDetected: attachment rejected.
-	ErrContentRejected     = &Error{Reason: "CONTENT_REJECTED"}     // ErrContentRejected: content policy failure.
-	ErrComplianceMissing   = &Error{Reason: "COMPLIANCE_MISSING"}   // ErrComplianceMissing: required footer or header absent.
-	ErrSpamScoreTooHigh    = &Error{Reason: "SPAM_SCORE_TOO_HIGH"}  // ErrSpamScoreTooHigh: content looks like spam.
-	ErrUnavailable         = &Error{Reason: "UNAVAILABLE"}          // ErrUnavailable: temporary outage.
-	ErrInternal            = &Error{Reason: "INTERNAL"}             // ErrInternal: server fault.
+	ErrUnauthenticated     = &Error{Reason: "UNAUTHENTICATED"}         // ErrUnauthenticated: missing or revoked key.
+	ErrUnauthorizedScope   = &Error{Reason: "UNAUTHORIZED_SCOPE"}      // ErrUnauthorizedScope: key lacks the scope.
+	ErrInvalidArgument     = &Error{Reason: "INVALID_ARGUMENT"}        // ErrInvalidArgument: malformed request.
+	ErrInvalidRecipient    = &Error{Reason: "INVALID_RECIPIENT"}       // ErrInvalidRecipient: bad address.
+	ErrMessageTooLarge     = &Error{Reason: "MESSAGE_TOO_LARGE"}       // ErrMessageTooLarge: over the size limit.
+	ErrNotFound            = &Error{Reason: "NOT_FOUND"}               // ErrNotFound: no such resource.
+	ErrAlreadyExists       = &Error{Reason: "ALREADY_EXISTS"}          // ErrAlreadyExists: duplicate resource.
+	ErrIdempotencyConflict = &Error{Reason: "IDEMPOTENCY_CONFLICT"}    // ErrIdempotencyConflict: key reused with another body.
+	ErrDomainNotVerified   = &Error{Reason: "DOMAIN_NOT_VERIFIED"}     // ErrDomainNotVerified: sender domain not active.
+	ErrDomainNotAligned    = &Error{Reason: "DOMAIN_NOT_ALIGNED"}      // ErrDomainNotAligned: From does not align.
+	ErrDomainInUse         = &Error{Reason: "DOMAIN_IN_USE"}           // ErrDomainInUse: domain still has mailboxes, aliases or routes.
+	ErrLeaseStale          = &Error{Reason: "LEASE_STALE"}             // ErrLeaseStale: the lease of a scheduled run was replaced.
+	ErrScheduleState       = &Error{Reason: "SCHEDULE_STATE_CONFLICT"} // ErrScheduleState: the schedule status does not allow the change.
+	ErrTrackingNotReady    = &Error{Reason: "TRACKING_NOT_READY"}      // ErrTrackingNotReady: tracking host not verified or certificate not installed.
+	ErrSuppressed          = &Error{Reason: "SUPPRESSED"}              // ErrSuppressed: recipient is suppressed.
+	ErrQuotaExceeded       = &Error{Reason: "QUOTA_EXCEEDED"}          // ErrQuotaExceeded: plan quota used up.
+	ErrRateLimited         = &Error{Reason: "RATE_LIMITED"}            // ErrRateLimited: slow down and retry.
+	ErrSendingPaused       = &Error{Reason: "SENDING_PAUSED"}          // ErrSendingPaused: circuit breaker tripped.
+	ErrMalwareDetected     = &Error{Reason: "MALWARE_DETECTED"}        // ErrMalwareDetected: attachment rejected.
+	ErrContentRejected     = &Error{Reason: "CONTENT_REJECTED"}        // ErrContentRejected: content policy failure.
+	ErrComplianceMissing   = &Error{Reason: "COMPLIANCE_MISSING"}      // ErrComplianceMissing: required footer or header absent.
+	ErrSpamScoreTooHigh    = &Error{Reason: "SPAM_SCORE_TOO_HIGH"}     // ErrSpamScoreTooHigh: content looks like spam.
+	ErrUnavailable         = &Error{Reason: "UNAVAILABLE"}             // ErrUnavailable: temporary outage.
+	ErrInternal            = &Error{Reason: "INTERNAL"}                // ErrInternal: server fault.
 )

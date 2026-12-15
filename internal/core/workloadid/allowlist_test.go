@@ -69,7 +69,7 @@ func TestAllowListEntriesAreWellFormed(t *testing.T) {
 	t.Parallel()
 	known := []workloadid.Workload{
 		workloadid.API, workloadid.APIEdge, workloadid.MCP, workloadid.SMTP,
-		workloadid.Worker, workloadid.Inbox, workloadid.InboxReconciler, workloadid.Operator,
+		workloadid.Worker, workloadid.Inbox, workloadid.InboxReconciler, workloadid.Scheduler, workloadid.Operator,
 	}
 	for _, procedure := range workloadid.Procedures() {
 		allowed := workloadid.AllowedWorkloads(procedure)
@@ -96,6 +96,9 @@ func TestPlatformRPCsAreForTheirOwnWorkloads(t *testing.T) {
 		{corev1connect.MailboxRelayServiceRelayMessageProcedure, []workloadid.Workload{workloadid.SMTP}},
 		{corev1connect.MessageServiceSubmitMessageProcedure, []workloadid.Workload{workloadid.SMTP}},
 		{corev1connect.IdentityServiceLoginProcedure, []workloadid.Workload{workloadid.API}},
+		{corev1connect.SchedulerServiceClaimDueSchedulesProcedure, []workloadid.Workload{workloadid.Scheduler}},
+		{corev1connect.SchedulerServiceExecuteScheduleRunProcedure, []workloadid.Workload{workloadid.Scheduler}},
+		{corev1connect.SchedulerServiceRenewScheduleLeaseProcedure, []workloadid.Workload{workloadid.Scheduler}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.procedure, func(t *testing.T) {

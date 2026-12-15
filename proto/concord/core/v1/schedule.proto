@@ -1,0 +1,342 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// ScheduleService manages scheduled transactional sends (docs/API.md,
+// ARCHITECTURE.md section 4.5). A schedule holds one send (a payload of
+// recipients and content) and a timing: once at an instant (one_off), at
+// every match of a cron expression in an IANA time zone (cron), or at one
+// local wall-clock time in each recipient's own time zone (recipient_tz).
+// Every run goes through the normal send path and every policy gate.
+//
+// Scopes: send:tx to create, pause, resume and cancel, send:read to read.
+service ScheduleService {
+  // CreateSchedule validates the payload, the sender and the timing and
+  // stores an active schedule. A replay with the same idempotency_key returns
+  // the same schedule. Errors: INVALID_ARGUMENT, DOMAIN_NOT_VERIFIED,
+  // DOMAIN_NOT_ALIGNED, NOT_FOUND (domain), QUOTA_EXCEEDED (too many
+  // unfinished schedules).
+  rpc CreateSchedule(CreateScheduleRequest) returns (CreateScheduleResponse) {}
+  // GetSchedule returns one schedule with its time-zone slots. Errors:
+  // NOT_FOUND.
+  rpc GetSchedule(GetScheduleRequest) returns (GetScheduleResponse) {}
+  // ListSchedules lists the organization's schedules, newest first.
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {}
+  // PauseSchedule stops a schedule until it is resumed; a run in flight is
+  // fenced out. Pausing a paused schedule succeeds. Errors: NOT_FOUND,
+  // SCHEDULE_STATE_CONFLICT (finished).
+  rpc PauseSchedule(PauseScheduleRequest) returns (PauseScheduleResponse) {}
+  // ResumeSchedule makes a paused schedule run again; it fails with
+  // SCHEDULE_STATE_CONFLICT when a one-off or recipient-time-zone moment
+  // passed more than an hour ago.
+  rpc ResumeSchedule(ResumeScheduleRequest) returns (ResumeScheduleResponse) {}
+  // CancelSchedule ends a schedule for good; a run in flight is fenced out.
+  // Canceling a canceled schedule succeeds. Errors: NOT_FOUND,
+  // SCHEDULE_STATE_CONFLICT (completed).
+  rpc CancelSchedule(CancelScheduleRequest) returns (CancelScheduleResponse) {}
+}
+
+// SchedulerService is the scheduler-only half of scheduling: concord-scheduler
+// claims due schedules under a fencing token and asks the core to run them.
+// It authenticates with CONCORD_SCHEDULER_TOKEN (a service token, never a
+// tenant credential) and carries the organization of each claim in the
+// request. Every RPC after the claim names the lease epoch of the claim; the
+// core rejects a stale one with LEASE_STALE and changes nothing.
+service SchedulerService {
+  // ClaimDueSchedules leases up to limit due schedules to the caller, raising
+  // each lease epoch by one. A schedule whose lease ended is claimed again.
+  rpc ClaimDueSchedules(ClaimDueSchedulesRequest) returns (ClaimDueSchedulesResponse) {}
+  // ExecuteScheduleRun sends the messages of a claimed run through the send
+  // path and completes the run. Re-executing a completed run returns its
+  // result without sending again. Errors: LEASE_STALE, NOT_FOUND,
+  // UNAVAILABLE (the run is retried after the lease ends).
+  rpc ExecuteScheduleRun(ExecuteScheduleRunRequest) returns (ExecuteScheduleRunResponse) {}
+  // RenewScheduleLease extends the lease of a claim. Errors: LEASE_STALE,
+  // NOT_FOUND.
+  rpc RenewScheduleLease(RenewScheduleLeaseRequest) returns (RenewScheduleLeaseResponse) {}
+}
+
+// ScheduleKind is how a schedule is timed.
+enum ScheduleKind {
+  // Not set. Invalid in requests.
+  SCHEDULE_KIND_UNSPECIFIED = 0;
+  // Runs once at an instant.
+  SCHEDULE_KIND_ONE_OFF = 1;
+  // Runs at every match of a five-field cron expression evaluated in the
+  // schedule's time zone. A local time that happens twice runs once; a local
+  // time that does not exist runs just after the gap.
+  SCHEDULE_KIND_CRON = 2;
+  // Runs once per recipient time zone, when a local wall-clock time arrives
+  // there.
+  SCHEDULE_KIND_RECIPIENT_TZ = 3;
+}
+
+// ScheduleStatus is where a schedule is in its life.
+enum ScheduleStatus {
+  // Not set.
+  SCHEDULE_STATUS_UNSPECIFIED = 0;
+  // Waiting for its next run.
+  SCHEDULE_STATUS_ACTIVE = 1;
+  // A scheduler holds a lease and is running it.
+  SCHEDULE_STATUS_RUNNING = 2;
+  // Paused by the customer.
+  SCHEDULE_STATUS_PAUSED = 3;
+  // Every run is done.
+  SCHEDULE_STATUS_COMPLETED = 4;
+  // Canceled by the customer.
+  SCHEDULE_STATUS_CANCELED = 5;
+}
+
+// ScheduleRunOutcome is how the last run ended.
+enum ScheduleRunOutcome {
+  // No run yet.
+  SCHEDULE_RUN_OUTCOME_UNSPECIFIED = 0;
+  // Every message was accepted.
+  SCHEDULE_RUN_OUTCOME_SENT = 1;
+  // Some messages were accepted and some refused by a gate.
+  SCHEDULE_RUN_OUTCOME_PARTIAL = 2;
+  // Every message was refused (suppression, policy, validation).
+  SCHEDULE_RUN_OUTCOME_FAILED = 3;
+  // The send path stayed unavailable for too many attempts.
+  SCHEDULE_RUN_OUTCOME_ABANDONED = 4;
+}
+
+// ScheduleRecipient is one recipient of a payload.
+message ScheduleRecipient {
+  // E-mail address.
+  string email = 1;
+  // IANA time zone of the recipient (recipient_tz schedules only); empty
+  // uses the schedule's time zone.
+  string timezone = 2;
+}
+
+// SchedulePayload is the send a schedule performs: one message per
+// recipient, on the transactional stream.
+message SchedulePayload {
+  // Sender, "Name <user@domain>" on the schedule's domain.
+  string from = 1;
+  // Recipients, at most 100, without duplicates.
+  repeated ScheduleRecipient recipients = 2;
+  // Subject and bodies (use these or template_slug).
+  string subject = 3;
+  string text = 4;
+  string html = 5;
+  // Template to render instead of the subject and bodies.
+  string template_slug = 6;
+  // Template variables.
+  google.protobuf.Struct variables = 7;
+  // Tags copied to every message.
+  repeated string tags = 8;
+  // Overrides the domain's tracking setting when set.
+  optional bool tracking = 9;
+}
+
+// ScheduleSlot is the run of one time zone of a recipient_tz schedule.
+message ScheduleSlot {
+  // IANA time zone.
+  string timezone = 1;
+  // When the zone's local time arrives.
+  google.protobuf.Timestamp due_time = 2;
+  // When the zone was sent; unset while pending.
+  google.protobuf.Timestamp complete_time = 3;
+}
+
+// Schedule is one scheduled send.
+message Schedule {
+  // Schedule ID ("sch_...").
+  string id = 1;
+  // Sending domain ID ("dom_...").
+  string domain_id = 2;
+  // Timing kind.
+  ScheduleKind kind = 3;
+  // Canonical cron expression (cron schedules).
+  string cron_expr = 4;
+  // IANA time zone of the expression and the default recipient zone.
+  string timezone = 5;
+  // Local date and time as an RFC 3339 string without offset
+  // (recipient_tz schedules), for example "2026-12-20T09:00:00".
+  string local_run_time = 6;
+  // Status.
+  ScheduleStatus status = 7;
+  // When the next run is due.
+  google.protobuf.Timestamp next_run_time = 8;
+  // The payload (variables are included; message content is the
+  // customer's own).
+  SchedulePayload payload = 9;
+  // Number of finished runs.
+  int64 run_count = 10;
+  // When and how the last run ended.
+  google.protobuf.Timestamp last_run_time = 11;
+  ScheduleRunOutcome last_run_outcome = 12;
+  // Reason code of the first refusal of the last run, if any.
+  string last_run_reason = 13;
+  // Time zone slots (GetSchedule of a recipient_tz schedule only).
+  repeated ScheduleSlot slots = 14;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 15;
+}
+
+// CreateScheduleRequest describes the schedule to create. Set the timing
+// field that belongs to kind: run_time for one_off, cron_expr for cron,
+// local_run_time for recipient_tz.
+message CreateScheduleRequest {
+  // Sending domain ID.
+  string domain_id = 1;
+  // Timing kind.
+  ScheduleKind kind = 2;
+  // Instant of a one_off schedule.
+  google.protobuf.Timestamp run_time = 3;
+  // Five-field cron expression of a cron schedule.
+  string cron_expr = 4;
+  // Local date and time of a recipient_tz schedule ("2026-12-20T09:00:00").
+  string local_run_time = 5;
+  // IANA time zone (default UTC).
+  string timezone = 6;
+  // The send.
+  SchedulePayload payload = 7;
+  // Idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 8;
+}
+
+// CreateScheduleResponse returns the new schedule.
+message CreateScheduleResponse {
+  // The schedule.
+  Schedule schedule = 1;
+}
+
+// GetScheduleRequest names the schedule.
+message GetScheduleRequest {
+  // Schedule ID.
+  string id = 1;
+}
+
+// GetScheduleResponse returns the schedule with its slots.
+message GetScheduleResponse {
+  // The schedule.
+  Schedule schedule = 1;
+}
+
+// ListSchedulesRequest asks for a page.
+message ListSchedulesRequest {
+  // Page request.
+  PageRequest page = 1;
+}
+
+// ListSchedulesResponse returns a page (without slots).
+message ListSchedulesResponse {
+  // Schedules, newest first.
+  repeated Schedule schedules = 1;
+  // Next page.
+  PageResponse page = 2;
+}
+
+// PauseScheduleRequest names the schedule.
+message PauseScheduleRequest {
+  // Schedule ID.
+  string id = 1;
+}
+
+// PauseScheduleResponse returns the schedule.
+message PauseScheduleResponse {
+  // The paused schedule.
+  Schedule schedule = 1;
+}
+
+// ResumeScheduleRequest names the schedule.
+message ResumeScheduleRequest {
+  // Schedule ID.
+  string id = 1;
+}
+
+// ResumeScheduleResponse returns the schedule.
+message ResumeScheduleResponse {
+  // The resumed schedule.
+  Schedule schedule = 1;
+}
+
+// CancelScheduleRequest names the schedule.
+message CancelScheduleRequest {
+  // Schedule ID.
+  string id = 1;
+}
+
+// CancelScheduleResponse returns the schedule.
+message CancelScheduleResponse {
+  // The canceled schedule.
+  Schedule schedule = 1;
+}
+
+// ScheduleClaim is one leased schedule.
+message ScheduleClaim {
+  // Organization ID ("org_...") the schedule belongs to.
+  string org_id = 1;
+  // Schedule ID.
+  string schedule_id = 2;
+  // Fencing token of the claim: every later call names it.
+  int64 lease_epoch = 3;
+  // When the run was due.
+  google.protobuf.Timestamp due_time = 4;
+  // When the lease ends unless renewed.
+  google.protobuf.Timestamp lease_until_time = 5;
+  // Timing kind (for the scheduler's metrics).
+  ScheduleKind kind = 6;
+  // Number of attempts at this run, this one included.
+  int32 attempt = 7;
+}
+
+// ClaimDueSchedulesRequest asks for due schedules.
+message ClaimDueSchedulesRequest {
+  // Maximum number of schedules, 1 to 200.
+  int32 limit = 1;
+}
+
+// ClaimDueSchedulesResponse returns the claims, oldest due first.
+message ClaimDueSchedulesResponse {
+  // The claims.
+  repeated ScheduleClaim claims = 1;
+}
+
+// ExecuteScheduleRunRequest names a claim.
+message ExecuteScheduleRunRequest {
+  // Organization ID of the claim.
+  string org_id = 1;
+  // Schedule ID.
+  string schedule_id = 2;
+  // Fencing token returned by the claim.
+  int64 lease_epoch = 3;
+}
+
+// ExecuteScheduleRunResponse is what the run did.
+message ExecuteScheduleRunResponse {
+  // Outcome of the run.
+  ScheduleRunOutcome outcome = 1;
+  // Reason code of the first refusal, if any.
+  string reason = 2;
+  // Messages accepted and refused.
+  int32 sent_count = 3;
+  int32 refused_count = 4;
+  // The schedule's status after the run.
+  ScheduleStatus status = 5;
+  // When the next run is due (the last due time when completed).
+  google.protobuf.Timestamp next_run_time = 6;
+}
+
+// RenewScheduleLeaseRequest names a claim.
+message RenewScheduleLeaseRequest {
+  // Organization ID of the claim.
+  string org_id = 1;
+  // Schedule ID.
+  string schedule_id = 2;
+  // Fencing token returned by the claim.
+  int64 lease_epoch = 3;
+}
+
+// RenewScheduleLeaseResponse returns the new end of the lease.
+message RenewScheduleLeaseResponse {
+  // When the lease ends unless renewed again.
+  google.protobuf.Timestamp lease_until_time = 1;
+}
