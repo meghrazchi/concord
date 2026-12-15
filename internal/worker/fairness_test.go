@@ -12,6 +12,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/platform/mailq"
+	"github.com/meghrazchi/concord/internal/platform/testtiming"
 )
 
 const (
@@ -33,8 +34,13 @@ const (
 // messages. B's p99 enqueue-to-delivery latency stays under one second while
 // A's backlog is still queued, and B is never starved of its own marketing
 // share either (covered by TestMarketingRoundRobinAcrossOrganizations).
+//
+// The one-second bound holds as measured without the race detector; under
+// -race it widens by testtiming.RaceFactor, which still fails a lane that
+// queues transactional mail behind the backlog (that takes minutes).
 func TestCampaignBacklogHoldsTheTransactionalSLO(t *testing.T) {
 	t.Parallel()
+	testtiming.Budget(t)
 	env := newEnv(t)
 	var mu sync.Mutex
 	deliveredAt := map[string]time.Time{}
@@ -80,7 +86,7 @@ func TestCampaignBacklogHoldsTheTransactionalSLO(t *testing.T) {
 	p99 := latencies[len(latencies)*99/100]
 	t.Logf("transactional p50 %s p99 %s max %s with %d marketing entries still queued",
 		latencies[len(latencies)/2], p99, latencies[len(latencies)-1], env.pending(t, mailq.StreamMkt))
-	assert.Less(t, p99, transactionalP99Budget, "transactional p99 under a 100k marketing backlog")
+	assert.Less(t, p99, testtiming.Scale(transactionalP99Budget), "transactional p99 under a 100k marketing backlog")
 	assert.Greater(t, env.pending(t, mailq.StreamMkt), uint64(campaignBacklog/2),
 		"most of the backlog was still queued: the bound did not come from draining it")
 }
