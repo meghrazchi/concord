@@ -5,10 +5,12 @@ import (
 	"log/slog"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/campaign"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/schedule"
+	"github.com/meghrazchi/concord/internal/core/template"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 )
@@ -40,11 +42,30 @@ func (c *Config) validateScheduler() []error {
 	return nil
 }
 
+// addCampaigns serves CampaignService. A campaign's send time is a schedule,
+// so the campaign use case runs the schedule's campaign runs (fan-out) and
+// sends every message through the message service with its policy gates.
+func addCampaigns(drivers Drivers, services *rpc.Services, schedules *schedule.Service, msgs *message.Service, templates *template.Service,
+	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+) error {
+	svc, err := campaign.New(campaign.Deps{
+		Campaigns: drivers.Stores.Campaigns, Contacts: drivers.Stores.Contacts, Schedules: drivers.Stores.Schedules,
+		Domains: drivers.Stores.Domains, Tx: drivers.Tx, Idempotency: drivers.Stores.Idempotency, Sender: msgs,
+		Templates: templates, Scheduler: schedules, IDs: ids, Clock: clk, Audit: rec, Logger: log, Meter: drivers.Meter,
+	})
+	if err != nil {
+		return fmt.Errorf("app: campaigns: %w", err)
+	}
+	schedules.SetCampaignRunner(svc)
+	services.Campaigns = rpc.NewCampaignHandler(svc, log)
+	return nil
+}
+
 // addSchedules serves the tenant ScheduleService and, with
 // CONCORD_SCHEDULER_TOKEN, the scheduler-only SchedulerService. Scheduled
 // messages go through the message service, so every policy gate applies, and the template
 // service checks template payloads at creation.
-func addSchedules(cfg Config, drivers Drivers, services *rpc.Services, msgs *message.Service, templates schedule.TemplateChecker, ids ports.IDGenerator,
+func addSchedules(cfg Config, drivers Drivers, services *rpc.Services, msgs *message.Service, templates *template.Service, ids ports.IDGenerator,
 	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	svc, err := schedule.New(schedule.Deps{
@@ -56,6 +77,9 @@ func addSchedules(cfg Config, drivers Drivers, services *rpc.Services, msgs *mes
 	}
 	handler := rpc.NewScheduleHandler(svc, svc, log)
 	services.Schedules = handler
+	if err := addCampaigns(drivers, services, svc, msgs, templates, ids, clk, rec, log); err != nil {
+		return err
+	}
 	if cfg.SchedulerToken == "" {
 		return nil
 	}
