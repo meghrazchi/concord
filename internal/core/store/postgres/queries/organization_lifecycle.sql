@@ -6,7 +6,7 @@ UPDATE organizations
 SET name = COALESCE(sqlc.narg('name')::text, name),
     tx_body_purge_days = COALESCE(sqlc.narg('tx_body_purge_days')::smallint, tx_body_purge_days)
 WHERE id = @id
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at;
 
 -- name: SuspendOrganization :one
@@ -18,7 +18,7 @@ SET trust_tier_before_suspension = CASE WHEN trust_tier <> 'suspended' THEN trus
     suspended_at = COALESCE(suspended_at, @at::timestamptz),
     suspension_code = CASE WHEN suspended_at IS NULL THEN @code::text ELSE suspension_code END
 WHERE id = @id
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at;
 
 -- name: ResumeOrganization :one
@@ -31,7 +31,7 @@ SET trust_tier = CASE WHEN trust_tier = 'suspended' AND deleted_at IS NULL
     suspended_at = NULL,
     suspension_code = NULL
 WHERE id = @id
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at;
 
 -- name: MarkOrganizationDeleted :one
@@ -42,7 +42,7 @@ SET trust_tier_before_suspension = CASE WHEN trust_tier <> 'suspended' THEN trus
     trust_tier = 'suspended',
     deleted_at = COALESCE(deleted_at, @at::timestamptz)
 WHERE id = @id
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at;
 
 -- name: RestoreOrganization :one
@@ -54,7 +54,7 @@ SET trust_tier = CASE WHEN trust_tier = 'suspended' AND suspended_at IS NULL
                                         THEN NULL ELSE trust_tier_before_suspension END,
     deleted_at = NULL
 WHERE id = @id
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at;
 
 -- name: ListPurgeableOrganizations :many
@@ -81,3 +81,10 @@ LIMIT @row_limit::bigint;
 
 -- name: CompleteOrganizationCleanup :one
 SELECT concord_complete_organization_cleanup(@org_id::uuid)::boolean AS completed;
+
+-- name: SetOrganizationPlan :one
+UPDATE organizations
+SET plan = @plan::text
+WHERE id = @id
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+          suspended_at, suspension_code, trust_tier_before_suspension, deleted_at;

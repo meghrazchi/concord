@@ -64,6 +64,24 @@ type AuditLog struct {
 	OccurredAt   time.Time
 }
 
+type BillingCustomer struct {
+	OrgID       uuid.UUID
+	CustomerRef string
+	Provider    string
+	SyncedAt    time.Time
+}
+
+type BillingExport struct {
+	OrgID          uuid.UUID
+	UsageDay       pgtype.Date
+	Metric         string
+	Revision       int32
+	Quantity       int64
+	IdempotencyKey string
+	Provider       string
+	ExportedAt     time.Time
+}
+
 type Contact struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID
@@ -482,6 +500,7 @@ type Organization struct {
 	SuspensionCode            *string
 	TrustTierBeforeSuspension *string
 	DeletedAt                 *time.Time
+	Plan                      string
 }
 
 type OutboxMessage struct {

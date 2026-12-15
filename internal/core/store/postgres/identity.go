@@ -564,7 +564,7 @@ func (s *IdentityStore) CreateOrganization(ctx context.Context, org model.Organi
 	return mapErr("create organization", runTenantTx(ctx, s.pool, org.ID, s.timeout, func(q *storedb.Queries) error {
 		if err := q.CreateOrganization(ctx, storedb.CreateOrganizationParams{
 			ID: id, Slug: org.Slug, Name: org.Name, TrustTier: string(tier),
-			DailySendQuota: int64(org.DailySendQuota), CreatedAt: org.CreatedAt,
+			DailySendQuota: int64(org.DailySendQuota), Plan: org.Plan, CreatedAt: org.CreatedAt,
 		}); err != nil {
 			return err
 		}
