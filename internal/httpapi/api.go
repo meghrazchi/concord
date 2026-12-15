@@ -119,6 +119,7 @@ type API struct {
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
 	inbox        corev1connect.InboxServiceClient
+	contacts     corev1connect.ContactServiceClient
 	timeout      time.Duration
 }
 
@@ -151,6 +152,7 @@ func New(opts Options) (*API, error) {
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
 		inbox:        corev1connect.NewInboxServiceClient(httpClient, base),
+		contacts:     corev1connect.NewContactServiceClient(httpClient, base),
 		timeout:      opts.CoreTimeout,
 	}
 	api.routes = api.buildRoutes()
@@ -257,6 +259,21 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/suppressions", a.addSuppression},
 		{"GET", "/v1/suppressions/check", a.checkSuppression},
 		{"DELETE", "/v1/suppressions/{email}", a.removeSuppression},
+		{"POST", "/v1/contacts", a.upsertContact},
+		{"GET", "/v1/contacts", a.listContacts},
+		{"POST", contactImportPath, a.importContacts},
+		{"GET", "/v1/contacts/imports/{id}", a.getImportJob},
+		{"GET", "/v1/contacts/{id}", a.getContact},
+		{"DELETE", "/v1/contacts/{id}", a.deleteContact},
+		{"POST", "/v1/contacts/{id}/confirmation-token", a.issueConfirmationToken},
+		{"POST", "/v1/audiences", a.createAudience},
+		{"GET", "/v1/audiences", a.listAudiences},
+		{"POST", "/v1/audiences/preview", a.previewSegment},
+		{"GET", "/v1/audiences/{id}", a.getAudience},
+		{"PATCH", "/v1/audiences/{id}", a.updateAudience},
+		{"DELETE", "/v1/audiences/{id}", a.deleteAudience},
+		{"POST", "/v1/audiences/{id}/members", a.addAudienceMembers},
+		{"POST", "/v1/audiences/{id}/members/remove", a.removeAudienceMembers},
 		{"POST", "/v1/credentials", a.createCredential},
 		{"GET", "/v1/credentials", a.listCredentials},
 		{"DELETE", "/v1/credentials/{id}", a.revokeCredential},

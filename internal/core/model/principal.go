@@ -57,6 +57,11 @@ const (
 	// separate from inbox:write because an app password opens the mailbox's
 	// mail, which inbox:write alone never can.
 	ScopeInboxCredential Scope = "inbox:credential" //nolint:gosec // G101: a scope name, not a credential
+	// ScopeContactRead allows reading contacts, audiences and import jobs.
+	ScopeContactRead Scope = "contact:read"
+	// ScopeContactWrite allows creating, changing and deleting contacts and
+	// audiences, recording consent and importing contacts.
+	ScopeContactWrite Scope = "contact:write"
 )
 
 var allScopes = []Scope{
@@ -64,7 +69,7 @@ var allScopes = []Scope{
 	ScopeTemplateWrite, ScopeTemplateRead, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
-	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential,
+	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential, ScopeContactRead, ScopeContactWrite,
 }
 
 // AllScopes returns every known scope (a copy).

@@ -143,6 +143,20 @@ func toolCases() map[string]toolCase {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{"email": victim.email}), mustShow: `"suppressed":false`}}
 		}},
 		"usage.get": scopedTool(map[string]any{}),
+		"contacts.upsert": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			email := "new-" + strings.ToLower(caller.label) + "@leads.example"
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"email": email, "provenance": "known", "idempotency_key": attackKeyPlaceholder,
+				"consent": map[string]any{"source": "signup_form", "time": "2026-11-01T10:00:00Z"},
+			}), mustShow: email}}
+		}},
+		"contacts.get": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"contact_id": victim.contactID})}}
+		}},
+		"contacts.list": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{}), mustShow: caller.contactEmail}}
+		}},
+		"audiences.list": scopedTool(map[string]any{}),
 		"emails.search": {outcome: outcomeScoped, inputs: func(caller, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{
 				// Both organizations hold a message the words match: only the caller's own is found.

@@ -38,6 +38,9 @@ const (
 	EdgeServiceCheckUnsubscribeTokenProcedure = "/concord.core.v1.EdgeService/CheckUnsubscribeToken"
 	// EdgeServiceUnsubscribeProcedure is the fully-qualified name of the EdgeService's Unsubscribe RPC.
 	EdgeServiceUnsubscribeProcedure = "/concord.core.v1.EdgeService/Unsubscribe"
+	// EdgeServiceConfirmContactProcedure is the fully-qualified name of the EdgeService's
+	// ConfirmContact RPC.
+	EdgeServiceConfirmContactProcedure = "/concord.core.v1.EdgeService/ConfirmContact"
 	// EdgeServiceGetMTASTSPolicyProcedure is the fully-qualified name of the EdgeService's
 	// GetMTASTSPolicy RPC.
 	EdgeServiceGetMTASTSPolicyProcedure = "/concord.core.v1.EdgeService/GetMTASTSPolicy"
@@ -67,6 +70,16 @@ type EdgeServiceClient interface {
 	// longer exists (the same answer as for a forged token); UNAUTHENTICATED
 	// without the edge token; UNAVAILABLE when the store is down (retry).
 	Unsubscribe(context.Context, *connect.Request[v1.UnsubscribeRequest]) (*connect.Response[v1.UnsubscribeResponse], error)
+	// ConfirmContact completes the double opt-in of the contact a confirmation
+	// token names (the POST of /c/{token}): a pending contact becomes
+	// subscribed and records the confirmation time. It is idempotent: a
+	// contact that already confirmed stays as it is. Errors: NOT_FOUND for any
+	// token that is not valid (malformed, forged, expired, signed by a secret
+	// no longer in the keyring, or naming a contact that is gone), with the
+	// same answer for every such token; SUPPRESSED when the address is on the
+	// suppression list; ALREADY_EXISTS for a contact that unsubscribed,
+	// bounced or complained since; UNAUTHENTICATED without the edge token.
+	ConfirmContact(context.Context, *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error)
 	// GetMTASTSPolicy returns the MTA-STS policy served at
 	// https://mta-sts.<domain>/.well-known/mta-sts.txt for a verified domain
 	// (docs/DNS.md "MTA-STS"). Errors: NOT_FOUND for a malformed name, an
@@ -126,6 +139,13 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithIdempotency(connect.IdempotencyIdempotent),
 			connect.WithClientOptions(opts...),
 		),
+		confirmContact: connect.NewClient[v1.ConfirmContactRequest, v1.ConfirmContactResponse](
+			httpClient,
+			baseURL+EdgeServiceConfirmContactProcedure,
+			connect.WithSchema(edgeServiceMethods.ByName("ConfirmContact")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
 		getMTASTSPolicy: connect.NewClient[v1.GetMTASTSPolicyRequest, v1.GetMTASTSPolicyResponse](
 			httpClient,
 			baseURL+EdgeServiceGetMTASTSPolicyProcedure,
@@ -159,6 +179,7 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 type edgeServiceClient struct {
 	checkUnsubscribeToken *connect.Client[v1.CheckUnsubscribeTokenRequest, v1.CheckUnsubscribeTokenResponse]
 	unsubscribe           *connect.Client[v1.UnsubscribeRequest, v1.UnsubscribeResponse]
+	confirmContact        *connect.Client[v1.ConfirmContactRequest, v1.ConfirmContactResponse]
 	getMTASTSPolicy       *connect.Client[v1.GetMTASTSPolicyRequest, v1.GetMTASTSPolicyResponse]
 	getMailClientConfig   *connect.Client[v1.GetMailClientConfigRequest, v1.GetMailClientConfigResponse]
 	recordClick           *connect.Client[v1.RecordClickRequest, v1.RecordClickResponse]
@@ -173,6 +194,11 @@ func (c *edgeServiceClient) CheckUnsubscribeToken(ctx context.Context, req *conn
 // Unsubscribe calls concord.core.v1.EdgeService.Unsubscribe.
 func (c *edgeServiceClient) Unsubscribe(ctx context.Context, req *connect.Request[v1.UnsubscribeRequest]) (*connect.Response[v1.UnsubscribeResponse], error) {
 	return c.unsubscribe.CallUnary(ctx, req)
+}
+
+// ConfirmContact calls concord.core.v1.EdgeService.ConfirmContact.
+func (c *edgeServiceClient) ConfirmContact(ctx context.Context, req *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error) {
+	return c.confirmContact.CallUnary(ctx, req)
 }
 
 // GetMTASTSPolicy calls concord.core.v1.EdgeService.GetMTASTSPolicy.
@@ -212,6 +238,16 @@ type EdgeServiceHandler interface {
 	// longer exists (the same answer as for a forged token); UNAUTHENTICATED
 	// without the edge token; UNAVAILABLE when the store is down (retry).
 	Unsubscribe(context.Context, *connect.Request[v1.UnsubscribeRequest]) (*connect.Response[v1.UnsubscribeResponse], error)
+	// ConfirmContact completes the double opt-in of the contact a confirmation
+	// token names (the POST of /c/{token}): a pending contact becomes
+	// subscribed and records the confirmation time. It is idempotent: a
+	// contact that already confirmed stays as it is. Errors: NOT_FOUND for any
+	// token that is not valid (malformed, forged, expired, signed by a secret
+	// no longer in the keyring, or naming a contact that is gone), with the
+	// same answer for every such token; SUPPRESSED when the address is on the
+	// suppression list; ALREADY_EXISTS for a contact that unsubscribed,
+	// bounced or complained since; UNAUTHENTICATED without the edge token.
+	ConfirmContact(context.Context, *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error)
 	// GetMTASTSPolicy returns the MTA-STS policy served at
 	// https://mta-sts.<domain>/.well-known/mta-sts.txt for a verified domain
 	// (docs/DNS.md "MTA-STS"). Errors: NOT_FOUND for a malformed name, an
@@ -267,6 +303,13 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 		connect.WithIdempotency(connect.IdempotencyIdempotent),
 		connect.WithHandlerOptions(opts...),
 	)
+	edgeServiceConfirmContactHandler := connect.NewUnaryHandler(
+		EdgeServiceConfirmContactProcedure,
+		svc.ConfirmContact,
+		connect.WithSchema(edgeServiceMethods.ByName("ConfirmContact")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
 	edgeServiceGetMTASTSPolicyHandler := connect.NewUnaryHandler(
 		EdgeServiceGetMTASTSPolicyProcedure,
 		svc.GetMTASTSPolicy,
@@ -299,6 +342,8 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 			edgeServiceCheckUnsubscribeTokenHandler.ServeHTTP(w, r)
 		case EdgeServiceUnsubscribeProcedure:
 			edgeServiceUnsubscribeHandler.ServeHTTP(w, r)
+		case EdgeServiceConfirmContactProcedure:
+			edgeServiceConfirmContactHandler.ServeHTTP(w, r)
 		case EdgeServiceGetMTASTSPolicyProcedure:
 			edgeServiceGetMTASTSPolicyHandler.ServeHTTP(w, r)
 		case EdgeServiceGetMailClientConfigProcedure:
@@ -322,6 +367,10 @@ func (UnimplementedEdgeServiceHandler) CheckUnsubscribeToken(context.Context, *c
 
 func (UnimplementedEdgeServiceHandler) Unsubscribe(context.Context, *connect.Request[v1.UnsubscribeRequest]) (*connect.Response[v1.UnsubscribeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.Unsubscribe is not implemented"))
+}
+
+func (UnimplementedEdgeServiceHandler) ConfirmContact(context.Context, *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.ConfirmContact is not implemented"))
 }
 
 func (UnimplementedEdgeServiceHandler) GetMTASTSPolicy(context.Context, *connect.Request[v1.GetMTASTSPolicyRequest]) (*connect.Response[v1.GetMTASTSPolicyResponse], error) {

@@ -208,6 +208,25 @@ func restCases() []restCase {
 		restRoute("GET", "/v1/usage", noArgs, scoped),
 		restRoute("GET", "/v1/reputation", noArgs, scoped),
 
+		// Contacts and audiences.
+		restRoute("POST", "/v1/contacts", noArgs, scoped).
+			withBody(`{"email":"new-{caller}@leads.example","provenance":"known","consent":{"source":"signup_form","at":"2026-11-01T10:00:00Z"}}`),
+		restRoute("GET", "/v1/contacts", noArgs, scoped),
+		restRoute("GET", "/v1/contacts/{id}", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
+		restRoute("DELETE", "/v1/contacts/{id}", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
+		restRoute("POST", "/v1/contacts/{id}/confirmation-token", idArgs(func(v isolationOrg) string { return v.contactID }), denied).
+			answering(http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable),
+		restRoute("POST", "/v1/contacts:import", noArgs, scoped).
+			withBody("email,consent_source,consent_at\nnew-{caller}@leads.example,import,2026-11-01\n").withQuery("provenance=known"),
+		restRoute("GET", "/v1/contacts/imports/{id}", idArgs(func(v isolationOrg) string { return v.importID }), denied),
+		restRoute("POST", "/v1/audiences", noArgs, scoped).withBody(`{"name":"new-{caller}","kind":"static"}`),
+		restRoute("GET", "/v1/audiences", noArgs, scoped),
+		restRoute("POST", "/v1/audiences/preview", noArgs, scoped).withBody(`{"filter":{"field":"status","op":"eq","value":"subscribed"}}`),
+		restRoute("GET", "/v1/audiences/{id}", idArgs(func(v isolationOrg) string { return v.audienceID }), denied),
+		restRoute("PATCH", "/v1/audiences/{id}", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"name":"taken-over","kind":"static"}`),
+		restRoute("DELETE", "/v1/audiences/{id}", idArgs(func(v isolationOrg) string { return v.audienceID }), denied),
+		restRoute("POST", "/v1/audiences/{id}/members", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"contact_ids":["{victim_contact_id}"]}`),
+		restRoute("POST", "/v1/audiences/{id}/members/remove", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"contact_ids":["{victim_contact_id}"]}`),
 		// Templates.
 		restRoute("POST", "/v1/templates", noArgs, scoped).withBody(`{"slug":"new-{caller}","name":"New","subject":"Hi","html":"<p>Hi</p>"}`),
 		restRoute("GET", "/v1/templates", noArgs, scoped),
@@ -310,7 +329,7 @@ func (c restCase) attack(ctx context.Context, api http.Handler, caller, victim i
 func (c restCase) fill(text string, caller, victim isolationOrg) string {
 	return strings.NewReplacer(
 		"{victim_domain_id}", victim.domainID, "{victim_domain}", victim.domainName,
-		"{victim_email}", victim.email, "{caller}", strings.ToLower(caller.label),
+		"{victim_email}", victim.email, "{victim_contact_id}", victim.contactID, "{caller}", strings.ToLower(caller.label),
 	).Replace(text)
 }
 

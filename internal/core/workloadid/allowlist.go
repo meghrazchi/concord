@@ -67,6 +67,22 @@ var allowList = map[string][]Workload{
 	corev1connect.CertificateServiceFailCertificateIssuanceProcedure:     {APIEdge},
 	corev1connect.CertificateServiceListCertificateWorkProcedure:         {APIEdge},
 
+	// ContactService
+	corev1connect.ContactServiceUpsertContactProcedure:          {API, MCP},
+	corev1connect.ContactServiceGetContactProcedure:             {API, MCP},
+	corev1connect.ContactServiceListContactsProcedure:           {API, MCP},
+	corev1connect.ContactServiceDeleteContactProcedure:          {API},
+	corev1connect.ContactServiceIssueConfirmationTokenProcedure: {API},
+	corev1connect.ContactServiceImportContactsProcedure:         {API},
+	corev1connect.ContactServiceGetImportJobProcedure:           {API},
+	corev1connect.ContactServiceUpsertAudienceProcedure:         {API},
+	corev1connect.ContactServiceGetAudienceProcedure:            {API, MCP},
+	corev1connect.ContactServiceListAudiencesProcedure:          {API, MCP},
+	corev1connect.ContactServiceDeleteAudienceProcedure:         {API},
+	corev1connect.ContactServiceAddAudienceMembersProcedure:     {API},
+	corev1connect.ContactServiceRemoveAudienceMembersProcedure:  {API},
+	corev1connect.ContactServicePreviewSegmentProcedure:         {API, MCP},
+
 	// CredentialService
 	corev1connect.CredentialServiceAuthenticateProcedure:        {API, MCP, SMTP},
 	corev1connect.CredentialServiceAuthenticateMailboxProcedure: {API, SMTP},
@@ -101,6 +117,7 @@ var allowList = map[string][]Workload{
 	// EdgeService
 	corev1connect.EdgeServiceCheckUnsubscribeTokenProcedure: {APIEdge},
 	corev1connect.EdgeServiceUnsubscribeProcedure:           {APIEdge},
+	corev1connect.EdgeServiceConfirmContactProcedure:        {APIEdge},
 	corev1connect.EdgeServiceGetMTASTSPolicyProcedure:       {APIEdge},
 	corev1connect.EdgeServiceGetMailClientConfigProcedure:   {APIEdge},
 	corev1connect.EdgeServiceRecordClickProcedure:           {APIEdge},

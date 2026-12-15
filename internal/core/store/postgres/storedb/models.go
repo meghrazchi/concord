@@ -33,6 +33,23 @@ type AppPassword struct {
 	RevokedAt  *time.Time
 }
 
+type Audience struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	Name       string
+	Kind       string
+	FilterJson []byte
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type AudienceMember struct {
+	OrgID      uuid.UUID
+	AudienceID uuid.UUID
+	ContactID  uuid.UUID
+	CreatedAt  time.Time
+}
+
 type AuditLog struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID
@@ -45,6 +62,43 @@ type AuditLog struct {
 	DurationNs   int64
 	RequestID    string
 	OccurredAt   time.Time
+}
+
+type Contact struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	Email         string
+	Attributes    []byte
+	Timezone      *string
+	Status        string
+	ConsentSource string
+	ConsentAt     time.Time
+	ConsentIp     *netip.Addr
+	DoubleOptInAt *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type ContactImportJob struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	Status          string
+	Provenance      string
+	BlobKey         string
+	SizeBytes       int64
+	Attempts        int64
+	LeaseUntil      time.Time
+	TotalRows       int64
+	CreatedCount    int64
+	UpdatedCount    int64
+	DuplicateCount  int64
+	InvalidCount    int64
+	SuppressedCount int64
+	ErrorsJson      []byte
+	FailureCode     *string
+	CreatedAt       time.Time
+	StartedAt       *time.Time
+	FinishedAt      *time.Time
 }
 
 type Credential struct {

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contact_id"
+  ],
+  "properties": {
+    "contact_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Contact ID (ctc_...)."
+    }
+  }
+}

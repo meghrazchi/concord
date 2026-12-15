@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "audiences"
+  ],
+  "properties": {
+    "audiences": {
+      "type": "array",
+      "description": "Audiences.",
+      "items": {
+        "type": "object",
+        "description": "An audience.",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Audience ID (aun_...)."
+          },
+          "name": {
+            "type": "object",
+            "description": "The name, wrapped as untrusted content.",
+            "required": [
+              "untrusted_content",
+              "notice"
+            ],
+            "properties": {
+              "untrusted_content": {
+                "type": "string"
+              },
+              "notice": {
+                "type": "string"
+              }
+            }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "static",
+              "segment"
+            ],
+            "description": "static: explicit members. segment: members match the filter."
+          },
+          "filter": {
+            "type": "object",
+            "description": "The segment filter (segments only)."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          }
+        }
+      }
+    },
+    "next_cursor": {
+      "type": "string",
+      "description": "Pass back as cursor for the next page; absent on the last page."
+    }
+  }
+}

@@ -108,6 +108,13 @@ var toolRequests = map[string]toolRequest{
 		message: &corev1.CreateMailboxRequest{}, renamed: domainArgument,
 		handlerSet: map[string]string{"owner_user_id": "agents create mailboxes without a console owner; assign it in the console"},
 	},
+	"contacts.upsert": {
+		message:    &corev1.UpsertContactRequest{},
+		handlerSet: map[string]string{"status": "the core derives the status from provenance and suppression; agents cannot force one"},
+	},
+	"contacts.get":   {message: &corev1.GetContactRequest{}},
+	"contacts.list":  {message: &corev1.ListContactsRequest{}, renamed: listArguments},
+	"audiences.list": {message: &corev1.ListAudiencesRequest{}, renamed: listArguments},
 	"inbox.create_alias": {
 		message: &corev1.CreateAliasRequest{}, renamed: domainArgument,
 		toolOnly: map[string]string{"confirm": reasonConfirm},

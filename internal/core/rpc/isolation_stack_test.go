@@ -9,15 +9,18 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/audit"
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/feedback"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	inboxuc "github.com/meghrazchi/concord/internal/core/inbox"
@@ -50,6 +53,7 @@ type isolationStack struct {
 	realMessages corev1connect.MessageServiceClient
 	inbox        corev1connect.InboxServiceClient
 	feedback     corev1connect.FeedbackServiceClient
+	contacts     corev1connect.ContactServiceClient
 
 	orgs [2]isolationOrg // A and B
 }
@@ -67,6 +71,10 @@ type isolationOrg struct {
 	credentialID string
 	email        string // suppressed address
 	endpointID   string
+	contactID    string
+	contactEmail string
+	audienceID   string
+	importID     string
 	templateID   string
 	templateSlug string
 	deliveryID   string
@@ -114,9 +122,15 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	feedbackService, err := feedback.New(feedback.Deps{Tx: ident.store, Domains: stores.Domains, IDs: ids, Clock: clk}, feedback.Config{})
 	require.NoError(t, err)
 
+	contactService, err := contact.NewService(contact.Deps{
+		Tx: ident.store, Idempotency: ident.store, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Blobs: blobmemory.New(),
+	})
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: ident.creds,
+		Contacts:      rpc.NewContactHandler(contactService, log),
 		Messages:      rpc.NewMessageHandler(messages, log),
 		Inbox:         rpc.NewInboxHandler(inboxService, log),
 		Feedback:      rpc.NewFeedbackHandler(feedbackService, log),
@@ -132,6 +146,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		realMessages: corev1connect.NewMessageServiceClient(server.Client(), server.URL),
 		inbox:        corev1connect.NewInboxServiceClient(server.Client(), server.URL),
 		feedback:     corev1connect.NewFeedbackServiceClient(server.Client(), server.URL),
+		contacts:     corev1connect.NewContactServiceClient(server.Client(), server.URL),
 	}
 	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
 	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
@@ -146,7 +161,7 @@ func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handle
 	require.NoError(t, err)
 	front := http.NewServeMux()
 	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	for _, service := range []string{"MessageService", "InboxService", "FeedbackService"} {
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ContactService"} {
 		front.Handle("/concord.core.v1."+service+"/", own)
 	}
 	return front
@@ -194,11 +209,13 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 
 	s.seedInbox(&org)
 	s.seedMail(&org)
+	s.seedContacts(&org)
 	org.markers = []string{
 		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.templateID, org.templateSlug, "Template body of " + tag, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
 		org.mailSubject, org.mailSender, org.indexedMail,
 		"ana@" + domain, "bob@" + domain, "Receipt " + tag,
+		org.contactID, org.contactEmail, org.audienceID, org.importID,
 	}
 	return org
 }
@@ -222,6 +239,33 @@ func (s *isolationStack) seedWebhook(org isolationOrg, endpointURL string) (endp
 	require.NoError(s.t, err)
 	require.Len(s.t, listed.Msg.GetDeliveries(), 1)
 	return created.Msg.GetEndpoint().GetId(), listed.Msg.GetDeliveries()[0].GetId()
+}
+
+// seedContacts gives org a contact, a static audience holding it and a
+// queued import job.
+func (s *isolationStack) seedContacts(org *isolationOrg) {
+	s.t.Helper()
+	ctx := s.t.Context()
+	key, tag := org.key, org.label
+	org.contactEmail = "lead-" + strings.ToLower(tag) + "@leads.example"
+	upserted, err := s.contacts.UpsertContact(ctx, identAuthed(key, &corev1.UpsertContactRequest{
+		Email: org.contactEmail, Provenance: corev1.ConsentProvenance_CONSENT_PROVENANCE_KNOWN,
+		Consent: &corev1.Consent{Source: "signup_form", Time: timestamppb.New(identEpoch.Add(-time.Hour))}, IdempotencyKey: "contact-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.contactID = upserted.Msg.GetContact().GetId()
+	audience, err := s.contacts.UpsertAudience(ctx, identAuthed(key, &corev1.UpsertAudienceRequest{
+		Name: "vips-" + tag, Kind: corev1.AudienceKind_AUDIENCE_KIND_STATIC, IdempotencyKey: "audience-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.audienceID = audience.Msg.GetAudience().GetId()
+	_, err = s.contacts.AddAudienceMembers(ctx, identAuthed(key, &corev1.AddAudienceMembersRequest{AudienceId: org.audienceID, ContactIds: []string{org.contactID}}))
+	require.NoError(s.t, err)
+	imported, err := s.contacts.ImportContacts(ctx, identAuthed(key, &corev1.ImportContactsRequest{
+		Csv: []byte("email,consent_source,consent_at\nimported-" + strings.ToLower(tag) + "@leads.example,import,2026-11-01\n"), IdempotencyKey: "import-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.importID = imported.Msg.GetJob().GetId()
 }
 
 // seedInbox enables inbound mail on the organization's domain and creates

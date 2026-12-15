@@ -18,6 +18,8 @@ type Querier interface {
 	// rows: another holder's lease is live.
 	AcquireDNSApplyLease(ctx context.Context, arg AcquireDNSApplyLeaseParams) (int64, error)
 	ActivateTemplateVersion(ctx context.Context, arg ActivateTemplateVersionParams) (int64, error)
+	// Existing members are skipped; the contacts are the tenant's own.
+	AddAudienceMembers(ctx context.Context, arg AddAudienceMembersParams) (int64, error)
 	AddGlobalSuppression(ctx context.Context, arg AddGlobalSuppressionParams) (int64, error)
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	// Blocking order (ports.SuppressionStore.FindSuppression): the tenant's entry
@@ -36,6 +38,8 @@ type Querier interface {
 	CertificateExists(ctx context.Context, arg CertificateExistsParams) (bool, error)
 	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
 	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]ClaimDomainChecksRow, error)
+	// Cross-tenant through the SECURITY DEFINER function (the import runner).
+	ClaimImportJobs(ctx context.Context, arg ClaimImportJobsParams) ([]ContactImportJob, error)
 	ClaimInboxAddress(ctx context.Context, arg ClaimInboxAddressParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
@@ -54,6 +58,7 @@ type Querier interface {
 	ConsumePasskeyChallenge(ctx context.Context, arg ConsumePasskeyChallengeParams) (WebauthnChallenge, error)
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
 	CountActiveAppPasswords(ctx context.Context, arg CountActiveAppPasswordsParams) (int64, error)
+	CountContactsAmong(ctx context.Context, arg CountContactsAmongParams) (int64, error)
 	CountDomainAliases(ctx context.Context, arg CountDomainAliasesParams) (int64, error)
 	CountDomainMailboxes(ctx context.Context, arg CountDomainMailboxesParams) (int64, error)
 	CountFeedbackReports(ctx context.Context, arg CountFeedbackReportsParams) (int64, error)
@@ -106,8 +111,11 @@ type Querier interface {
 	CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEndpointParams) error
 	DecideEgressWarmup(ctx context.Context, arg DecideEgressWarmupParams) (bool, error)
 	DeleteAlias(ctx context.Context, arg DeleteAliasParams) (string, error)
+	DeleteAudience(ctx context.Context, arg DeleteAudienceParams) (int64, error)
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteCertificate(ctx context.Context, arg DeleteCertificateParams) error
+	DeleteContact(ctx context.Context, arg DeleteContactParams) (int64, error)
+	DeleteContactByEmail(ctx context.Context, arg DeleteContactByEmailParams) (int64, error)
 	DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams) error
 	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
 	// Child rows go with it through ON DELETE CASCADE.
@@ -129,14 +137,17 @@ type Querier interface {
 	// is not found or not a completed export.
 	ExpireMailboxDataRequest(ctx context.Context, arg ExpireMailboxDataRequestParams) (int64, error)
 	FailCertificate(ctx context.Context, arg FailCertificateParams) (int64, error)
+	FindContactByEmail(ctx context.Context, arg FindContactByEmailParams) (FindContactByEmailRow, error)
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
 	FlagPasskeyClone(ctx context.Context, arg FlagPasskeyCloneParams) (int64, error)
 	GetAliasByLocalPart(ctx context.Context, arg GetAliasByLocalPartParams) (Alias, error)
 	GetAppPassword(ctx context.Context, arg GetAppPasswordParams) (AppPassword, error)
 	GetAppPasswordByKeyID(ctx context.Context, arg GetAppPasswordByKeyIDParams) (AppPassword, error)
+	GetAudience(ctx context.Context, arg GetAudienceParams) (Audience, error)
 	GetBlob(ctx context.Context, arg GetBlobParams) ([]byte, error)
 	GetCertificate(ctx context.Context, arg GetCertificateParams) (DomainCertificate, error)
+	GetContact(ctx context.Context, arg GetContactParams) (GetContactRow, error)
 	GetCredential(ctx context.Context, arg GetCredentialParams) (Credential, error)
 	// Cross-tenant through the SECURITY DEFINER function (authentication).
 	GetCredentialByKeyID(ctx context.Context, keyID string) (Credential, error)
@@ -144,6 +155,7 @@ type Querier interface {
 	GetDomain(ctx context.Context, arg GetDomainParams) (Domain, error)
 	GetDomainByName(ctx context.Context, arg GetDomainByNameParams) (Domain, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
+	GetImportJob(ctx context.Context, arg GetImportJobParams) (ContactImportJob, error)
 	GetInboundRoute(ctx context.Context, arg GetInboundRouteParams) (InboundRoute, error)
 	GetInboundSettings(ctx context.Context, arg GetInboundSettingsParams) (InboundSetting, error)
 	GetMailbox(ctx context.Context, arg GetMailboxParams) (Mailbox, error)
@@ -169,12 +181,14 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
+	InsertAudience(ctx context.Context, arg InsertAudienceParams) error
 	// One statement for every row of a report: the arrays are zipped by unnest
 	// (they have the same length). COPY is not used because it does not apply
 	// row-level security.
 	InsertDMARCRows(ctx context.Context, arg InsertDMARCRowsParams) error
 	InsertDNSCheck(ctx context.Context, arg []InsertDNSCheckParams) *InsertDNSCheckBatchResults
 	InsertFeedbackReport(ctx context.Context, arg InsertFeedbackReportParams) error
+	InsertImportJob(ctx context.Context, arg InsertImportJobParams) error
 	InsertOAuthToken(ctx context.Context, arg InsertOAuthTokenParams) error
 	InsertRecipient(ctx context.Context, arg []InsertRecipientParams) *InsertRecipientBatchResults
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
@@ -184,6 +198,7 @@ type Querier interface {
 	ListActiveAppPasswords(ctx context.Context, arg ListActiveAppPasswordsParams) ([]AppPassword, error)
 	ListAliases(ctx context.Context, arg ListAliasesParams) ([]Alias, error)
 	ListAppPasswords(ctx context.Context, arg ListAppPasswordsParams) ([]AppPassword, error)
+	ListAudiences(ctx context.Context, arg ListAudiencesParams) ([]Audience, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	// Cross-tenant through the SECURITY DEFINER function (the edge reconciler).
 	ListCertificateWork(ctx context.Context, arg ListCertificateWorkParams) ([]ListCertificateWorkRow, error)
@@ -309,6 +324,7 @@ type Querier interface {
 	ReleaseDNSApplyLease(ctx context.Context, arg ReleaseDNSApplyLeaseParams) error
 	ReleaseIdempotencyKey(ctx context.Context, arg ReleaseIdempotencyKeyParams) (int64, error)
 	ReleaseInboxAddress(ctx context.Context, arg ReleaseInboxAddressParams) error
+	RemoveAudienceMembers(ctx context.Context, arg RemoveAudienceMembersParams) (int64, error)
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
 	RemoveMember(ctx context.Context, arg RemoveMemberParams) error
 	RemoveSuppression(ctx context.Context, arg RemoveSuppressionParams) (int64, error)
@@ -335,7 +351,14 @@ type Querier interface {
 	RevokeUserSessions(ctx context.Context, arg RevokeUserSessionsParams) (int64, error)
 	RotateOAuthRefreshToken(ctx context.Context, arg RotateOAuthRefreshTokenParams) (uuid.UUID, error)
 	SaveCertificate(ctx context.Context, arg SaveCertificateParams) (int64, error)
+	// Fenced by the claim: a runner whose lease expired and whose job was claimed
+	// again (attempts moved on) or finished matches no row.
+	SaveImportJob(ctx context.Context, arg SaveImportJobParams) (int64, error)
 	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
+	// Conditional on the statuses the move may start from (the transition rules
+	// of the model), so concurrent changes never skip one.
+	SetContactStatus(ctx context.Context, arg SetContactStatusParams) (SetContactStatusRow, error)
+	SetContactStatusByEmail(ctx context.Context, arg SetContactStatusByEmailParams) (int64, error)
 	SetDomainBIMI(ctx context.Context, arg SetDomainBIMIParams) (Domain, error)
 	SetDomainDKIMMode(ctx context.Context, arg SetDomainDKIMModeParams) (Domain, error)
 	SetDomainTrackingCertificateReady(ctx context.Context, arg SetDomainTrackingCertificateReadyParams) (Domain, error)
@@ -358,12 +381,17 @@ type Querier interface {
 	TouchOAuthClient(ctx context.Context, arg TouchOAuthClientParams) error
 	TouchOAuthGrant(ctx context.Context, arg TouchOAuthGrantParams) error
 	TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error)
+	UpdateAudience(ctx context.Context, arg UpdateAudienceParams) (Audience, error)
 	UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (Domain, error)
 	UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (Mailbox, error)
 	// Organization lifecycle (migration 00027). Every statement returns the
 	// row it changed in the same shape as GetOrganization.
 	UpdateOrganization(ctx context.Context, arg UpdateOrganizationParams) (UpdateOrganizationRow, error)
+	// The conflict target is the address of the tenant. An existing contact keeps
+	// its ID, status, confirmation and creation time; the caller recognizes a
+	// created contact by the returned ID being the one it proposed.
+	UpsertContact(ctx context.Context, arg UpsertContactParams) (UpsertContactRow, error)
 	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
 	UserExists(ctx context.Context, id uuid.UUID) (bool, error)
 	// The composite foreign key pins the domain to the tenant; a host wanted by

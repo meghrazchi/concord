@@ -385,6 +385,24 @@ curl -s https://api.concord.example/v1/send/transactional \
 
 The same operations are `TemplateService` in the Mail Core, `Client.UpsertTemplate`, `PreviewTemplate`, `PublishTemplateVersion` and the rest in `pkg/concord`, and the MCP tool `templates.validate`.
 
+## 6d. Contacts and audiences
+
+The contact book holds the people an organization may send marketing mail to. Scopes: `contact:read` (developer and marketer roles) and `contact:write`. Every write is audited and takes an `Idempotency-Key`. Attributes are free-form JSON, at most 16 KB per contact; `timezone` is an IANA name.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/contacts` | `contact:write` | Creates or updates the contact with that `email`. Consent provenance is required: `consent` (`source`, `at`, optional `ip`) and `provenance`, `known` or `unknown`. `known` makes a new contact `subscribed`; `unknown` leaves it `pending` until the person confirms (double opt-in). A suppressed address never becomes subscribed, and a contact that unsubscribed or complained is not resubscribed by an upsert. `200` with the contact, `201` when it is new |
+| `GET /v1/contacts` | `contact:read` | Lists contacts (`status`, `audience_id`, `limit`, `cursor`); a segment audience is evaluated on the fly |
+| `GET /v1/contacts/{id}`, `DELETE /v1/contacts/{id}` | `contact:read`, `contact:write` | Reads or deletes one contact. `404` for another organization's ID |
+| `POST /v1/contacts/{id}/confirmation-token` | `contact:write` | Returns a signed double opt-in token (valid 7 days) and `expires_at`. Concord does not send the confirmation email yet: put `https://<unsubscribe host>/c/<token>` in your own email. `503 UNAVAILABLE` when `CONCORD_UNSUBSCRIBE_SECRETS` is not configured |
+| `POST /v1/contacts:import` | `contact:write` | The body is the CSV file (`Content-Type: text/csv`, at most 8 MiB), `?provenance=known\|unknown`. Answers `202` with the job and a `Location` header. Header: `email`, `consent_source`, `consent_at` (RFC 3339 or `YYYY-MM-DD`), optional `consent_ip`, `timezone`; other columns become string attributes. The same key and file return the same job |
+| `GET /v1/contacts/imports/{id}` | `contact:write` | Job status: `queued`, `running`, `succeeded`, `failed`, with `total_rows`, `created`, `updated`, `duplicates`, `invalid`, `suppressed`, the first row errors (`row`, `field`, `code`; never the cell value) and `failure_code`. Existing contacts keep their status; suppressed rows are counted, never subscribed |
+| `POST /v1/audiences`, `GET /v1/audiences`, `GET/PATCH/DELETE /v1/audiences/{id}` | `contact:write` / `contact:read` | An audience is `static` (explicit members) or `segment`. A segment stores a `filter`: `{"and":[...]}`, `{"or":[...]}`, `{"not":{...}}` or `{"field","op","value"}` (`in` takes an array). At most depth 5, 50 conditions and 8 KiB |
+| `POST /v1/audiences/{id}/members`, `POST /v1/audiences/{id}/members/remove` | `contact:write` | `{"contact_ids":[...]}` for a static audience |
+| `POST /v1/audiences/preview` | `contact:read` | `{"audience_id"}` or `{"filter"}`: the number of matching contacts and a sample |
+
+Statuses move `pending` to `subscribed`, `unsubscribed`, `bounced` or `complained`; `complained` is final. An unsubscribe (link, one-click or API), a hard bounce and a complaint move the matching contact. Reasons: `INVALID_ARGUMENT` (bad consent, attributes, timezone, filter or CSV header), `NOT_FOUND`, `ALREADY_EXISTS`, `SUPPRESSED` (`409`), `MESSAGE_TOO_LARGE`. The Go SDK has `UpsertContact`, `ImportContacts` and `WaitForImport`; the tools are `contacts.upsert`, `contacts.get`, `contacts.list` and `audiences.list` ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md)).
+
 ## 7. Sandbox
 
 Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. The content gates apply to sandbox mail exactly as to live mail, so a sandbox send predicts a live one: content refused with a test key would be refused with a live key. Magic recipients produce deterministic outcomes:
@@ -471,6 +489,8 @@ Passkeys are public-key credentials the user keeps in a platform authenticator, 
 | :--- | :--- | :--- |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /u/{token}` | RFC 8058 one-click unsubscribe. The body must be `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded` or `multipart/form-data`), otherwise `400`. Suppresses the recipient for the token's stream and answers `200` with a short HTML page; a repeat answers the same and changes nothing |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /u/{token}` | A confirmation page whose button posts the one-click form. It never unsubscribes: link scanners and previews follow GET links |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /c/{token}` | A confirmation page whose button posts the double opt-in. It never confirms: link scanners follow GET links |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /c/{token}` | Confirms the contact (`pending` to `subscribed`, with the confirmation time). A repeat answers the same; a forged, expired or foreign token, or a suppressed address, gets a `409` page |
 | `links.<domain>` | `GET /c/{token}` | Click tracking, only for a domain that turned tracking on. `302` to the destination sealed inside the token, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. A malformed, forged, expired or foreign token, or a host that is not `links.` plus the message's domain, gets the uniform `404` and never a redirect. `HEAD` answers `200` and records nothing |
 | `links.<domain>` | `GET /o/{token}` | Open tracking pixel: always a `200` with a 43-byte transparent GIF and `Cache-Control: no-store, no-cache, max-age=0`, even for a token that is not valid (so a broken token reveals nothing) |
 | `mta-sts.<domain>` | `GET /.well-known/mta-sts.txt` | The domain's MTA-STS policy (`text/plain`, `Cache-Control: public, max-age=300` at most), [DNS.md](./DNS.md#mta-sts-as-built) |

@@ -49,6 +49,8 @@ Enforced by partition drops (`pg_partman`), object lifecycle rules, and the purg
 | `audit_logs` | 24 months | Append-only; survives organization deletion |
 | `usage_daily` | Life of the organization | Counters only (no addresses or content); deleted with the organization; billing keeps its own records |
 | DMARC and TLS-RPT reports | 13 months (395 days from the report period's first day) | Counts per day and source IP or TLS result only: no message content and no recipient addresses. Source IPs are those of sending mail servers. Purged by the feedback purge job, deleted with the organization (cascade) |
+| `contacts`, `audiences`, `audience_members` | Until deleted by the organization or erased | Personal data: address, free-form attributes (at most 16 KB), timezone and consent provenance (`consent_source`, `consent_at`, `consent_ip`). Never logged or put in metrics or traces. Deleted with the organization (cascade), by `DELETE /v1/contacts/{id}`, and by address erasure (`ContactService` methods `EraseContact` and `ExportContact`; the privacy endpoints that call them are not built yet). Unsubscribes, hard bounces and complaints keep the contact row so a suppressed person is not re-added |
+| Contact import jobs and files | Job rows: life of the organization; uploaded CSV: deleted when the job ends | The file sits in the object store under `contact-imports/` only while the job is queued or running; row errors keep the row number, field and code, never the cell |
 | Application logs (PII-redacted) | 30 days | |
 | Metrics / traces | 13 months / 14 days | |
 | Suppression list | Indefinite (hashed after erasure) | Legal basis: compliance with anti-spam law |

@@ -43,6 +43,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CheckUnsubscribeTokenResponse'
+  /concord.core.v1.EdgeService/ConfirmContact:
+    post:
+      tags:
+        - concord.core.v1.EdgeService
+      summary: ConfirmContact
+      description: |-
+        ConfirmContact completes the double opt-in of the contact a confirmation
+         token names (the POST of /c/{token}): a pending contact becomes
+         subscribed and records the confirmation time. It is idempotent: a
+         contact that already confirmed stays as it is. Errors: NOT_FOUND for any
+         token that is not valid (malformed, forged, expired, signed by a secret
+         no longer in the keyring, or naming a contact that is gone), with the
+         same answer for every such token; SUPPRESSED when the address is on the
+         suppression list; ALREADY_EXISTS for a contact that unsubscribed,
+         bounced or complained since; UNAUTHENTICATED without the edge token.
+      operationId: concord.core.v1.EdgeService.ConfirmContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ConfirmContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ConfirmContactResponse'
   /concord.core.v1.EdgeService/GetMTASTSPolicy:
     post:
       tags:
@@ -281,6 +326,29 @@ components:
       description: |-
         CheckUnsubscribeTokenResponse is returned for a valid token. It carries no
          tenant data.
+    concord.core.v1.ConfirmContactRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+          description: |-
+            The token: the last path segment of the /c/{token} URL, at most 256
+             bytes.
+      title: ConfirmContactRequest
+      additionalProperties: false
+      description: ConfirmContactRequest carries the token of a confirmation link.
+    concord.core.v1.ConfirmContactResponse:
+      type: object
+      properties:
+        alreadyConfirmed:
+          type: boolean
+          title: already_confirmed
+          description: True when the contact had already confirmed; nothing changed.
+      title: ConfirmContactResponse
+      additionalProperties: false
+      description: ConfirmContactResponse reports the outcome. It carries no tenant
+        data.
     concord.core.v1.GetMTASTSPolicyRequest:
       type: object
       properties:
