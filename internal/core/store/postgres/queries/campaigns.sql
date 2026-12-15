@@ -55,15 +55,22 @@ FROM campaigns
 WHERE org_id = @org_id AND id = @id
 FOR UPDATE;
 
--- name: InsertCampaignRecipients :many
+-- name: InsertCampaignRecipients :one
 -- ON CONFLICT DO NOTHING is the idempotency of a fan-out batch: only rows
--- that were really inserted come back, and only those are counted.
-INSERT INTO campaign_recipients (org_id, campaign_id, contact_id, outcome, reason, message_id, created_at)
-SELECT @org_id::uuid, @campaign_id::uuid, (@contact_ids::uuid[])[i], (@outcomes::text[])[i],
-       NULLIF((@reasons::text[])[i], ''), NULLIF((@message_ids::text[])[i], '')::uuid, @created_at::timestamptz
-FROM generate_series(1, cardinality(@contact_ids::uuid[])) AS i
-ON CONFLICT (campaign_id, contact_id) DO NOTHING
-RETURNING outcome;
+-- that were really inserted are counted, split by outcome in one row.
+WITH inserted AS (
+    INSERT INTO campaign_recipients (org_id, campaign_id, contact_id, outcome, reason, message_id, created_at)
+    SELECT @org_id::uuid, @campaign_id::uuid, (@contact_ids::uuid[])[i], (@outcomes::text[])[i],
+           NULLIF((@reasons::text[])[i], ''), NULLIF((@message_ids::text[])[i], '')::uuid, @created_at::timestamptz
+    FROM generate_series(1, cardinality(@contact_ids::uuid[])) AS i
+    ON CONFLICT (campaign_id, contact_id) DO NOTHING
+    RETURNING outcome
+)
+SELECT count(*)::bigint AS total,
+       count(*) FILTER (WHERE outcome = 'sent')::bigint AS sent,
+       count(*) FILTER (WHERE outcome = 'suppressed')::bigint AS suppressed,
+       count(*) FILTER (WHERE outcome = 'skipped')::bigint AS skipped
+FROM inserted;
 
 -- name: AddCampaignProgress :one
 UPDATE campaigns

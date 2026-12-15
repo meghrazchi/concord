@@ -153,13 +153,20 @@ func (q *Queries) GetCampaign(ctx context.Context, arg GetCampaignParams) (Campa
 	return i, err
 }
 
-const insertCampaignRecipients = `-- name: InsertCampaignRecipients :many
-INSERT INTO campaign_recipients (org_id, campaign_id, contact_id, outcome, reason, message_id, created_at)
-SELECT $1::uuid, $2::uuid, ($3::uuid[])[i], ($4::text[])[i],
-       NULLIF(($5::text[])[i], ''), NULLIF(($6::text[])[i], '')::uuid, $7::timestamptz
-FROM generate_series(1, cardinality($3::uuid[])) AS i
-ON CONFLICT (campaign_id, contact_id) DO NOTHING
-RETURNING outcome
+const insertCampaignRecipients = `-- name: InsertCampaignRecipients :one
+WITH inserted AS (
+    INSERT INTO campaign_recipients (org_id, campaign_id, contact_id, outcome, reason, message_id, created_at)
+    SELECT $1::uuid, $2::uuid, ($3::uuid[])[i], ($4::text[])[i],
+           NULLIF(($5::text[])[i], ''), NULLIF(($6::text[])[i], '')::uuid, $7::timestamptz
+    FROM generate_series(1, cardinality($3::uuid[])) AS i
+    ON CONFLICT (campaign_id, contact_id) DO NOTHING
+    RETURNING outcome
+)
+SELECT count(*)::bigint AS total,
+       count(*) FILTER (WHERE outcome = 'sent')::bigint AS sent,
+       count(*) FILTER (WHERE outcome = 'suppressed')::bigint AS suppressed,
+       count(*) FILTER (WHERE outcome = 'skipped')::bigint AS skipped
+FROM inserted
 `
 
 type InsertCampaignRecipientsParams struct {
@@ -172,10 +179,17 @@ type InsertCampaignRecipientsParams struct {
 	CreatedAt  time.Time
 }
 
+type InsertCampaignRecipientsRow struct {
+	Total      int64
+	Sent       int64
+	Suppressed int64
+	Skipped    int64
+}
+
 // ON CONFLICT DO NOTHING is the idempotency of a fan-out batch: only rows
-// that were really inserted come back, and only those are counted.
-func (q *Queries) InsertCampaignRecipients(ctx context.Context, arg InsertCampaignRecipientsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, insertCampaignRecipients,
+// that were really inserted are counted, split by outcome in one row.
+func (q *Queries) InsertCampaignRecipients(ctx context.Context, arg InsertCampaignRecipientsParams) (InsertCampaignRecipientsRow, error) {
+	row := q.db.QueryRow(ctx, insertCampaignRecipients,
 		arg.OrgID,
 		arg.CampaignID,
 		arg.ContactIds,
@@ -184,22 +198,14 @@ func (q *Queries) InsertCampaignRecipients(ctx context.Context, arg InsertCampai
 		arg.MessageIds,
 		arg.CreatedAt,
 	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var outcome string
-		if err := rows.Scan(&outcome); err != nil {
-			return nil, err
-		}
-		items = append(items, outcome)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+	var i InsertCampaignRecipientsRow
+	err := row.Scan(
+		&i.Total,
+		&i.Sent,
+		&i.Suppressed,
+		&i.Skipped,
+	)
+	return i, err
 }
 
 const listCampaignRecipientOutcomes = `-- name: ListCampaignRecipientOutcomes :many

@@ -195,8 +195,8 @@ type Querier interface {
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
 	InsertAudience(ctx context.Context, arg InsertAudienceParams) error
 	// ON CONFLICT DO NOTHING is the idempotency of a fan-out batch: only rows
-	// that were really inserted come back, and only those are counted.
-	InsertCampaignRecipients(ctx context.Context, arg InsertCampaignRecipientsParams) ([]string, error)
+	// that were really inserted are counted, split by outcome in one row.
+	InsertCampaignRecipients(ctx context.Context, arg InsertCampaignRecipientsParams) (InsertCampaignRecipientsRow, error)
 	// One statement for every row of a report: the arrays are zipped by unnest
 	// (they have the same length). COPY is not used because it does not apply
 	// row-level security.

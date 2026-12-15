@@ -287,8 +287,8 @@ func (v *view) RecordCampaignBatch(ctx context.Context, orgID model.OrgID, id mo
 			if err != nil {
 				return err
 			}
-			for _, outcome := range inserted {
-				added = added.Add(model.CampaignOutcome(outcome))
+			added = model.CampaignCounts{
+				Total: inserted.Total, Sent: inserted.Sent, Suppressed: inserted.Suppressed, Skipped: inserted.Skipped,
 			}
 		}
 		row, err = queries.AddCampaignProgress(ctx, storedb.AddCampaignProgressParams{
