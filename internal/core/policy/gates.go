@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -333,11 +334,17 @@ func (g HourlyRateGate) Check(ctx context.Context, evaluation *Evaluation) error
 		ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, len(evaluation.Accepted()), reason.RateLimited, "hourly send rate")
 }
 
-// DailyQuotaGate enforces the organization's daily quota
-// (Organization.DailySendQuota, recipients across all streams).
+// DailyQuotaGate enforces the organization's daily quota: the daily sends
+// of its plan (recipients across all streams), or its own DailySendQuota
+// while it has no plan (ADR-027 addendum). The limit is read from the
+// organization row the engine already loaded, so the check stays one limiter
+// round trip.
 type DailyQuotaGate struct {
 	// Limiter counts units.
 	Limiter ports.RateLimiter
+	// Plans resolves an organization's plan; nil means every organization
+	// uses its own DailySendQuota.
+	Plans *plan.Catalog
 }
 
 // Name implements Gate.
@@ -345,9 +352,24 @@ func (DailyQuotaGate) Name() string { return "daily_quota" }
 
 // Check implements Gate.
 func (g DailyQuotaGate) Check(ctx context.Context, evaluation *Evaluation) error {
-	return consume(ctx, g.Limiter, "org:"+string(evaluation.Organization.ID)+":send:day",
-		ports.RateLimit{Limit: evaluation.Organization.DailySendQuota, Window: 24 * time.Hour}, len(evaluation.Accepted()),
+	org := evaluation.Organization
+	limit, planName := org.DailySendQuota, org.Plan
+	if g.Plans != nil {
+		resolved, _ := g.Plans.For(org)
+		limit, planName = resolved.DailySends, resolved.Name
+	}
+	err := consume(ctx, g.Limiter, "org:"+string(org.ID)+":send:day",
+		ports.RateLimit{Limit: limit, Window: 24 * time.Hour}, len(evaluation.Accepted()),
 		reason.QuotaExceeded, "daily send quota")
+	var rejection *model.RejectionError
+	if planName != "" && errors.As(err, &rejection) {
+		if rejection.Metadata == nil {
+			rejection.Metadata = map[string]string{}
+		}
+		rejection.Metadata["plan"] = planName
+		rejection.Metadata["limit"] = strconv.Itoa(limit)
+	}
+	return err
 }
 
 // MCPBudgetGate limits the recipients an MCP credential may send to per
@@ -355,8 +377,12 @@ func (g DailyQuotaGate) Check(ctx context.Context, evaluation *Evaluation) error
 type MCPBudgetGate struct {
 	// Limiter counts units.
 	Limiter ports.RateLimiter
-	// Budget is the recipients per credential per hour.
+	// Budget is the recipients per credential per hour for an organization
+	// without a plan.
 	Budget int
+	// Plans resolves an organization's plan, whose MCP budget replaces
+	// Budget; nil means Budget for everyone.
+	Plans *plan.Catalog
 }
 
 // Name implements Gate.
@@ -368,8 +394,14 @@ func (g MCPBudgetGate) Check(ctx context.Context, evaluation *Evaluation) error 
 	if p.Kind != model.CredentialMCP {
 		return nil
 	}
+	budget := g.Budget
+	if g.Plans != nil {
+		if resolved, _ := g.Plans.For(evaluation.Organization); resolved.Name != "" {
+			budget = resolved.MCPHourlyBudget
+		}
+	}
 	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+p.ActorID()+":mcp:hour",
-		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(evaluation.Accepted()), reason.QuotaExceeded, "MCP send budget")
+		ports.RateLimit{Limit: budget, Window: time.Hour}, len(evaluation.Accepted()), reason.QuotaExceeded, "MCP send budget")
 }
 
 // TrustTierGate refuses organizations whose trust tier is suspended. It
