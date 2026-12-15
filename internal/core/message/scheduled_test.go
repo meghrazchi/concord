@@ -69,3 +69,36 @@ func TestValidateAppliesTheSendRules(t *testing.T) {
 	empty.To, empty.Cc, empty.Bcc = nil, nil, nil
 	require.ErrorIs(t, message.Validate(empty), model.ErrInvalid)
 }
+
+func TestSendScheduledRendersATemplatePerRecipientAndStillPassesPolicy(t *testing.T) {
+	t.Parallel()
+	renderer := &fakeRenderer{}
+	fixture := newFixture(t, withDeps(func(d *message.Deps) { d.Templates = renderer }))
+	principal := schedulerPrincipal(model.ScopeSendTx)
+
+	for _, to := range []string{"a@example.org", "b@example.org"} {
+		req := templated()
+		req.To, req.IdempotencyKey = []string{to}, "sch-"+to
+		res, err := fixture.svc.SendScheduled(t.Context(), principal, req)
+		require.NoError(t, err)
+		assert.Contains(t, fixture.blob(t, res.MessageID), "Subject: Order 1042")
+	}
+	assert.Equal(t, 2, renderer.calls, "one render per recipient, in the send path")
+	assert.Equal(t, model.StreamTransactional, renderer.stream)
+
+	foreign := templated()
+	foreign.From, foreign.IdempotencyKey = "Acme <billing@globex.com>", "sch-foreign"
+	_, err := fixture.svc.SendScheduled(t.Context(), principal, foreign)
+	requireReason(t, err, reason.UnauthorizedScope)
+}
+
+func TestSendScheduledRefusesATemplateThatIsGone(t *testing.T) {
+	t.Parallel()
+	renderer := &fakeRenderer{failure: model.Reject(reason.TemplateNotFound, "the template was not found")}
+	fixture := newFixture(t, withDeps(func(d *message.Deps) { d.Templates = renderer }))
+
+	_, err := fixture.svc.SendScheduled(t.Context(), schedulerPrincipal(model.ScopeSendTx), templated())
+
+	requireReason(t, err, reason.TemplateNotFound)
+	assert.Empty(t, fixture.outbox(t))
+}

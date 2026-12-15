@@ -792,10 +792,15 @@ components:
         templateSlug:
           type: string
           title: template_slug
-          description: Template to render instead of the subject and bodies.
+          description: |-
+            Slug of a published transactional template of the caller's
+             organization, rendered at each run instead of the subject and bodies.
+             Checked when the schedule is created (TEMPLATE_NOT_FOUND,
+             TEMPLATE_INVALID, TEMPLATE_VARIABLE_MISSING); a run that finds it
+             unpublished or deleted fails with TEMPLATE_NOT_FOUND.
         variables:
           title: variables
-          description: Template variables.
+          description: Template variables, one object for every recipient.
           $ref: '#/components/schemas/google.protobuf.Struct'
         tags:
           type: array

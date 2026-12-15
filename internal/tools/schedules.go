@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
@@ -15,8 +16,7 @@ import (
 
 // The schedule tools create, list and cancel scheduled sends (ADR-010,
 // docs/API.md "Schedules"). Deliberately absent: pause and resume (a console
-// and REST decision) and template payloads (the template renderer is not
-// available yet). A schedule only sends mail the key's own scope could send
+// and REST decision). A schedule only sends mail the key's own scope could send
 // now, through the same policy pipeline, from the scheduler's own principal.
 
 // maxScheduleRecipients is the most recipients one schedule holds.
@@ -35,6 +35,8 @@ type createScheduleInput struct {
 	Subject        string            `json:"subject"`
 	Text           string            `json:"text,omitempty"`
 	HTML           string            `json:"html,omitempty"`
+	TemplateSlug   string            `json:"template_slug,omitempty"`
+	Variables      map[string]any    `json:"variables,omitempty"`
 	Tags           []string          `json:"tags,omitempty"`
 	Tracking       *bool             `json:"tracking,omitempty"`
 	IdempotencyKey string            `json:"idempotency_key"`
@@ -83,15 +85,30 @@ type schedulesOutput struct {
 	NextCursor string        `json:"next_cursor,omitempty"`
 }
 
+// validateScheduleContent checks the choice between a template and own content.
+func validateScheduleContent(in *createScheduleInput) error {
+	switch {
+	case in.TemplateSlug != "" && (in.Subject != "" || in.Text != "" || in.HTML != ""):
+		return NewToolError(ReasonInvalidArgument, "Give template_slug with variables, or subject with text or html, not both.")
+	case in.TemplateSlug == "" && len(in.Variables) > 0:
+		return NewToolError(ReasonInvalidArgument, "variables need a template_slug.")
+	case in.TemplateSlug == "" && in.Subject == "":
+		return NewToolError(ReasonInvalidArgument, "Provide a subject, or a template_slug.")
+	case in.TemplateSlug == "" && in.Text == "" && in.HTML == "":
+		return NewToolError(ReasonInvalidArgument, "Provide text, html or both.")
+	}
+	return nil
+}
+
 func createScheduleValidate(input json.RawMessage) error {
 	var in createScheduleInput
 	if err := decodeInput(input, &in); err != nil {
 		return err
 	}
-	switch {
-	case in.Text == "" && in.HTML == "":
-		return NewToolError(ReasonInvalidArgument, "Provide text, html or both.")
-	case len(in.Recipients) == 0 || len(in.Recipients) > maxScheduleRecipients:
+	if err := validateScheduleContent(&in); err != nil {
+		return err
+	}
+	if len(in.Recipients) == 0 || len(in.Recipients) > maxScheduleRecipients {
 		return NewToolError(ReasonInvalidArgument, fmt.Sprintf("recipients must list 1 to %d addresses.", maxScheduleRecipients))
 	}
 	for address := range in.Zones {
@@ -109,8 +126,11 @@ func createScheduleConfirmation(input json.RawMessage) string {
 	if err := json.Unmarshal(input, &in); err != nil {
 		return "Schedule this email to be sent later?"
 	}
-	return fmt.Sprintf("Schedule %q from %s to %d recipients (%s timing)?",
-		truncate(in.Subject, 120), in.From, len(in.Recipients), in.Kind)
+	what := fmt.Sprintf("%q", truncate(in.Subject, 120))
+	if in.TemplateSlug != "" {
+		what = fmt.Sprintf("template %q", truncate(in.TemplateSlug, 64))
+	}
+	return fmt.Sprintf("Schedule %s from %s to %d recipients (%s timing)?", what, in.From, len(in.Recipients), in.Kind)
 }
 
 func schedulesCreate(domains corev1connect.DomainServiceClient, client corev1connect.ScheduleServiceClient) Tool {
@@ -126,7 +146,9 @@ func schedulesCreate(domains corev1connect.DomainServiceClient, client corev1con
 			"and defaults to UTC. At most 100 recipients, no more than 500 unfinished schedules per organization. " +
 			"Every message passes the full policy pipeline when it is sent, not now, and counts against the " +
 			"sending budget then. Needs the user's confirmation. Reuse the same idempotency_key when retrying. " +
-			"Templates are not available yet: give text, html or both.",
+			"Give subject with text or html, or template_slug (a published transactional template) with " +
+			"variables, one set for every recipient; the template is rendered when each run starts, so a template " +
+			"that was unpublished or deleted by then makes the run fail with TEMPLATE_NOT_FOUND.",
 		Scope:        ScopeSendTx,
 		Risk:         RiskSend,
 		InputSchema:  mustSchema("schedules.create.input"),
@@ -157,7 +179,14 @@ func schedulesCreate(domains corev1connect.DomainServiceClient, client corev1con
 
 func (in createScheduleInput) toRequest(domainID string) (*corev1.CreateScheduleRequest, error) {
 	payload := &corev1.SchedulePayload{
-		From: in.From, Subject: in.Subject, Text: in.Text, Html: in.HTML, Tags: in.Tags, Tracking: in.Tracking,
+		From: in.From, Subject: in.Subject, Text: in.Text, Html: in.HTML, TemplateSlug: in.TemplateSlug, Tags: in.Tags, Tracking: in.Tracking,
+	}
+	if len(in.Variables) > 0 {
+		variables, err := structpb.NewStruct(in.Variables)
+		if err != nil {
+			return nil, NewToolError(ReasonInvalidArgument, "variables must be a JSON object.")
+		}
+		payload.Variables = variables
 	}
 	for _, address := range in.Recipients {
 		payload.Recipients = append(payload.Recipients, &corev1.ScheduleRecipient{Email: address, Timezone: in.Zones[address]})

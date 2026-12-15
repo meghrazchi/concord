@@ -128,7 +128,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 
 	scheduleService, err := schedule.New(schedule.Deps{
 		Schedules: stores.Schedules, Domains: stores.Domains, Tx: ident.store, Idempotency: stores.Idempotency, Sender: messages,
-		IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Logger: log,
+		Templates: ident.templateSvc, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Logger: log,
 	})
 	require.NoError(t, err)
 	contactService, err := contact.NewService(contact.Deps{

@@ -17,6 +17,7 @@ import (
 	lockmemory "github.com/meghrazchi/concord/internal/core/schedulelock/memory"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
 const (
@@ -34,6 +35,7 @@ var start = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 type recordingSender struct {
 	mu       sync.Mutex
 	accepted map[string]string // idempotency key -> recipient
+	requests []message.SendRequest
 	calls    int
 	failWith func(call int, to string) error
 }
@@ -46,6 +48,7 @@ func (r *recordingSender) SendScheduled(_ context.Context, principal model.Princ
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++
+	r.requests = append(r.requests, *req)
 	if principal.Kind != model.CredentialScheduler || !principal.HasScope(model.ScopeSendTx) {
 		return message.Result{}, model.ErrPermissionDenied
 	}
@@ -151,4 +154,38 @@ func (env *fixture) claimOne() model.ScheduleClaim {
 	require.NoError(env.t, err)
 	require.Len(env.t, claims, 1)
 	return claims[0]
+}
+
+// fakeTemplates stands in for the template service: it knows which slugs of
+// which organization are published.
+type fakeTemplates struct {
+	published map[model.OrgID]map[string]bool
+	checked   int
+}
+
+// newFakeTemplates publishes the template "receipt" for org.
+func newFakeTemplates(org model.OrgID) *fakeTemplates {
+	return &fakeTemplates{published: map[model.OrgID]map[string]bool{org: {"receipt": true}}}
+}
+
+func (f *fakeTemplates) CheckSendable(_ context.Context, org model.OrgID, stream model.Stream, slug string, _ map[string]any) error {
+	f.checked++
+	if stream != model.StreamTransactional {
+		return model.Reject(reason.TemplateInvalid, "wrong stream")
+	}
+	if !f.published[org][slug] {
+		return model.Reject(reason.TemplateNotFound, "the template was not found")
+	}
+	return nil
+}
+
+func withTemplates(templates schedule.TemplateChecker) func(*schedule.Deps) {
+	return func(deps *schedule.Deps) { deps.Templates = templates }
+}
+
+func templatePayloadTo(addresses ...string) model.SchedulePayload {
+	payload := payloadTo(addresses...)
+	payload.Subject, payload.Text = "", ""
+	payload.TemplateSlug, payload.Variables = "receipt", map[string]any{"order_id": "1042"}
+	return payload
 }

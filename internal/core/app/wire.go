@@ -36,6 +36,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
+	"github.com/meghrazchi/concord/internal/core/template"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
 	"github.com/meghrazchi/concord/internal/core/tracking"
 	"github.com/meghrazchi/concord/internal/core/transport"
@@ -197,7 +198,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{
-		msgs: msgs, tokens: tokens, hosts: hosts, limiter: limiter, creds: creds, ids: ids, clk: clk, rec: rec, log: log,
+		msgs: msgs, templates: templates, tokens: tokens, hosts: hosts, limiter: limiter, creds: creds, ids: ids, clk: clk, rec: rec, log: log,
 	}); err != nil {
 		return nil, err
 	}
@@ -217,15 +218,16 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 // accountDeps are the collaborators the inbound, console and organization
 // services share.
 type accountDeps struct {
-	msgs    *message.Service
-	tokens  *feedback.Tokens
-	hosts   ports.HostResolver
-	limiter ports.RateLimiter
-	creds   *credential.Service
-	ids     ports.IDGenerator
-	clk     clock.Clock
-	rec     *audit.Recorder
-	log     *slog.Logger
+	msgs      *message.Service
+	templates *template.Service
+	tokens    *feedback.Tokens
+	hosts     ports.HostResolver
+	limiter   ports.RateLimiter
+	creds     *credential.Service
+	ids       ports.IDGenerator
+	clk       clock.Clock
+	rec       *audit.Recorder
+	log       *slog.Logger
 }
 
 // addAccountServices mounts the inbound, console and organization services.
@@ -236,7 +238,7 @@ func (c *Core) addAccountServices(cfg Config, d Drivers, services *rpc.Services,
 	if err := c.addConsoleServices(cfg, d, services, deps.msgs, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
 		return err
 	}
-	if err := addSchedules(cfg, d, services, deps.msgs, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+	if err := addSchedules(cfg, d, services, deps.msgs, deps.templates, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
 		return err
 	}
 	return c.addOrganization(cfg, d, services, deps.creds, deps.clk, deps.rec, deps.log)

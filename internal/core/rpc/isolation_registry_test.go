@@ -496,11 +496,15 @@ func addScheduleCases(registry map[string]isolationEntry) {
 	schedule("CancelSchedule", func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error) {
 		return invoke(ctx, key, s.schedules.CancelSchedule, &corev1.CancelScheduleRequest{Id: v.scheduleID})
 	})
-	schedule("CreateSchedule", func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error) {
-		return invoke(ctx, key, s.schedules.CreateSchedule, &corev1.CreateScheduleRequest{
-			DomainId: v.domainID, Kind: corev1.ScheduleKind_SCHEDULE_KIND_ONE_OFF, RunTime: timestamppb.New(identEpoch.Add(time.Hour)),
-			Payload:        &corev1.SchedulePayload{From: "x@" + v.domainName, Recipients: []*corev1.ScheduleRecipient{{Email: "a@example.org"}}, Subject: "s", Text: "t"},
-			IdempotencyKey: "attack",
+	// The caller schedules from its own domain with the victim's template
+	// slug; the sender-domain attack is the REST case of POST /v1/schedules.
+	registry[corev1connect.ScheduleServiceCreateScheduleProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.schedules.CreateSchedule, &corev1.CreateScheduleRequest{
+			DomainId: caller.domainID, Kind: corev1.ScheduleKind_SCHEDULE_KIND_ONE_OFF, RunTime: timestamppb.New(identEpoch.Add(time.Hour)),
+			Payload: &corev1.SchedulePayload{
+				From: "x@" + caller.domainName, Recipients: []*corev1.ScheduleRecipient{{Email: "a@example.org"}}, TemplateSlug: victim.templateSlug,
+			},
+			IdempotencyKey: attackKey(caller, "create-schedule"),
 		})
 	})
 	registry[corev1connect.ScheduleServiceListSchedulesProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {

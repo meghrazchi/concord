@@ -125,9 +125,13 @@ message SchedulePayload {
   string subject = 3;
   string text = 4;
   string html = 5;
-  // Template to render instead of the subject and bodies.
+  // Slug of a published transactional template of the caller's
+  // organization, rendered at each run instead of the subject and bodies.
+  // Checked when the schedule is created (TEMPLATE_NOT_FOUND,
+  // TEMPLATE_INVALID, TEMPLATE_VARIABLE_MISSING); a run that finds it
+  // unpublished or deleted fails with TEMPLATE_NOT_FOUND.
   string template_slug = 6;
-  // Template variables.
+  // Template variables, one object for every recipient.
   google.protobuf.Struct variables = 7;
   // Tags copied to every message.
   repeated string tags = 8;
