@@ -92,6 +92,7 @@
 {{- $workerNP := dict }}
 {{- with $net.nodesSubnet }}{{ $_ := set $workerNP "extraIngressFrom" (list (dict "cidr" .)) }}{{ end }}
 {{- $_ := set $shared "concord-worker" (dict "env" (dict "CONCORD_ENV" $env) "networkPolicy" $workerNP) }}
+{{- $_ := set $shared "concord-scheduler" (dict "env" (dict "CONCORD_ENV" $env)) }}
 {{- $platformValues := dict }}
 {{- if or $stalwartOn $kumomtaOn }}{{ $_ := set $platformValues "mailNamespace" $mail.namespace }}{{ end }}
 {{- $_ := set $shared "concord-platform" $platformValues }}

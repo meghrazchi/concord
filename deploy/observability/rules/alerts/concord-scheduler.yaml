@@ -1,0 +1,60 @@
+# Cause-based alerts for concord-scheduler (ARCHITECTURE.md section 4.5) and
+# the core's schedule runs: scheduled mail that starts late, a scheduler that
+# cannot reach the core, fencing rejections, and runs given up on.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-scheduler
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-scheduler
+      rules:
+        - alert: ConcordSchedulerStartLagHigh
+          # A schedule is due at a wall-clock time and the customer expects it
+          # then; the poll interval is 5 s, so minutes of lag mean claims are
+          # failing, replicas are saturated or the core is slow.
+          expr: histogram_quantile(0.95, sum by (le) (rate(concord_scheduler_start_lag_seconds_bucket[10m]))) > 300
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Scheduled sends start more than five minutes after they are due (p95).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
+        - alert: ConcordSchedulerCannotClaim
+          # Claims are the scheduler's heartbeat; the readiness check fails
+          # after three in a row, so this is the page for the whole service.
+          expr: |
+            sum(rate(concord_scheduler_polls_total{result="error"}[5m]))
+              / sum(rate(concord_scheduler_polls_total[5m])) > 0.5
+          for: 10m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: More than half of concord-scheduler's claims to the Mail Core fail; no scheduled send is starting.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
+        - alert: ConcordSchedulerStaleLeases
+          # A rejected stale epoch is the fencing token doing its job, but a
+          # steady stream means runs outlive their lease (slow send path,
+          # renewals failing, clock or network trouble).
+          expr: sum by (operation) (increase(concord_scheduler_stale_lease_total[30m])) > 20
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The Mail Core keeps rejecting concord-scheduler calls as LEASE_STALE ({{ $labels.operation }}).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
+        - alert: ConcordScheduleRunsAbandoned
+          # A run is abandoned after five attempts that stayed UNAVAILABLE:
+          # the customer's scheduled mail was not sent.
+          expr: sum by (kind) (increase(concord_core_schedule_runs_total{outcome="abandoned"}[1h])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Scheduled {{ $labels.kind }} runs were abandoned because the send path stayed unavailable.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
