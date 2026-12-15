@@ -57,7 +57,7 @@ For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the sa
 
 ### Local stack
 
-The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, Meilisearch, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
+The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, Meilisearch, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-scheduler` (runs scheduled sends), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
 
 ```bash
 make dev        # make images-local + self-signed cert + docker compose up + wait for /readyz
@@ -217,6 +217,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_EDGE_TOKEN` | empty | Service token the edge role of `concord-api` presents to the core's `EdgeService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN` and `CONCORD_CONSOLE_TOKEN`, compared in constant time). Set, the core serves one-click unsubscribe and MTA-STS policies to the edge; it opens no other service. Empty disables it; never logged ([API.md §10](./API.md#10-public-edge-endpoints)) |
 | `CONCORD_REPORT_TOKEN_SECRETS` | empty | Keyring of the per-domain report address tokens: comma-separated secrets of at least 32 bytes, the deriving one first ([DNS.md, Report addresses](./DNS.md#report-addresses)). Set, every DNS plan names the domain's own `dmarc+<token>@…` and `tlsrpt+<token>@…` addresses. Empty keeps the shared addresses and ingests no reports |
 | `CONCORD_INBOX_TOKEN` | empty | Service token `concord-inbox` presents to the core's `InboxSyncService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_EDGE_TOKEN` and `CONCORD_REPORTS_TOKEN`, compared in constant time). Empty leaves the sync RPCs unmounted; the tenant `InboxService` is served either way. Never logged ([INBOX.md](./INBOX.md)) |
+| `CONCORD_SCHEDULER_TOKEN` | empty | Service token `concord-scheduler` presents to the core's `SchedulerService` (at least 32 bytes, different from every other service token, compared in constant time). Empty leaves `SchedulerService` unmounted, so no scheduled send ever runs; the tenant `ScheduleService` and `/v1/schedules` are served either way. Never logged ([API.md §3a](./API.md#3a-scheduled-sends), [runbook](./runbooks/scheduler.md)) |
 | `CONCORD_REPORTS_TOKEN` | empty | Service token the report mailbox and `concordctl deliverability import-report` present to the core's `FeedbackIngestService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN` and `CONCORD_EDGE_TOKEN`, compared in constant time; needs `CONCORD_REPORT_TOKEN_SECRETS`). Empty disables ingestion; never logged ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)) |
 | `CONCORD_FEEDBACK_DAILY_QUOTA` | `200` | DMARC and TLS-RPT reports stored per domain and 24 hours; the rest are dropped. 0 keeps the default |
 | `CONCORD_FEEDBACK_PURGE` | `true` | Runs the report retention purge in this replica (13 months, hourly; [OPERATIONS.md §6](./OPERATIONS.md#feedback-report-purge)). Every replica may run it |
@@ -269,6 +270,19 @@ Every service reads its configuration from environment variables with the `CONCO
 Secret-bearing variables (`AWS_SECRET_ACCESS_KEY`, `CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_NATS_URL`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_EDGE_TOKEN`, `CONCORD_REPORTS_TOKEN`, `CONCORD_INBOX_TOKEN`, `CONCORD_REPORT_TOKEN_SECRETS`, `CONCORD_SPAMHAUS_DQS_KEY`, `CONCORD_UNSUBSCRIBE_SECRETS`, `CONCORD_TRACKING_SECRETS`, `CONCORD_IDENTITY_DATABASE_URL`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once. Platform operators also have `concord-core reputation reset -org <id> -scope organization|domain|volume [-stream <stream>] [-domain <id>] [-exempt <duration>]` ([runbooks/breaker-tripped.md](./runbooks/breaker-tripped.md)) `concord-core egress list|sync|render -file egress|shaping` ([runbooks/ip-warmup.md](./runbooks/ip-warmup.md)), and `concord-core egress blocklist` and `egress release -ip <ip>` ([runbooks/ip-blocklisted.md](./runbooks/ip-blocklisted.md)).
 
 `concordctl deliverability <check>` runs the platform deliverability checks of [DELIVERABILITY.md §7](./DELIVERABILITY.md#7-continuous-verification-deliverabilityyml--runtime) (`dnsbl`, `fcrdns`, `audit-dns`, `tls-expiry`, `seed-test`, which fails closed until seed mailboxes exist) and imports saved reports: `CONCORD_CORE_URL=… CONCORD_REPORTS_TOKEN=… go run ./cmd/concordctl deliverability import-report --recipient dmarc+<token>@dmarc.concord.example report.xml.gz`. `dnsbl` reads `SPAMHAUS_DQS_KEY`. Exit codes: 0 passed, 1 problem found or check impossible, 2 usage.
+
+`concord-scheduler` runs due scheduled sends ([API.md §3a](./API.md#3a-scheduled-sends), [scheduler.md](./runbooks/scheduler.md)). It needs `CONCORD_CORE_URL` and `CONCORD_SCHEDULER_TOKEN` (the core's value; at least 32 bytes), has no database, and serves only the admin listener. Replicas need no coordination. It adds:
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_SCHEDULER_POLL_INTERVAL` | `5s` | Time between two claims of due schedules |
+| `CONCORD_SCHEDULER_POLL_JITTER` | `0.2` | Each wait varies by up to this fraction of the interval (0 to 0.9), so replicas do not poll in step |
+| `CONCORD_SCHEDULER_CLAIM_BATCH` | `20` | Schedules one claim asks for (at most 200; never more than the free run slots) |
+| `CONCORD_SCHEDULER_CONCURRENCY` | `8` | Runs in flight in this replica |
+| `CONCORD_SCHEDULER_RUN_TIMEOUT` | `5m` | Bound on one `ExecuteScheduleRun` call; it must exceed the core's 2-minute lease |
+| `CONCORD_SCHEDULER_RENEW_INTERVAL` | `30s` | How often a running schedule's lease is extended; well below the lease |
+| `CONCORD_SCHEDULER_CALL_TIMEOUT` | `15s` | Bound on a claim or a renewal call |
+| `CONCORD_SCHEDULER_SHUTDOWN_GRACE` | `25s` | Time to let runs in flight finish after a termination signal (less than `CONCORD_SHUTDOWN_TIMEOUT`) |
 
 `concord-worker` consumes the delivery queues ([OPERATIONS.md](./OPERATIONS.md#delivery-queue)). It needs `CONCORD_CORE_URL`, `CONCORD_WORKER_TOKEN` (the core's value), `CONCORD_NATS_URL` and optionally `CONCORD_NATS_CREDS_FILE`, and adds:
 
