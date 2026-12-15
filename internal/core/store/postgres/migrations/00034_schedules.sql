@@ -34,10 +34,13 @@ CREATE TABLE IF NOT EXISTS schedules (
     timezone        text NOT NULL DEFAULT 'UTC',
     -- recipient_tz: the wall-clock date and time each recipient is sent at,
     -- in the recipient's own zone (no zone, by design).
+    -- squawk-ignore prefer-timestamp-tz
     local_run_at    timestamp,
     next_run_at     timestamptz NOT NULL,
     lease_epoch     bigint NOT NULL DEFAULT 0,
     lease_until     timestamptz,
+    -- A counter capped at 5.
+    -- squawk-ignore prefer-bigint-over-int
     run_attempts    integer NOT NULL DEFAULT 0,
     completed_epoch bigint NOT NULL DEFAULT 0,
     status          text NOT NULL DEFAULT 'active'

@@ -809,7 +809,7 @@ gantt
 - [x] Start the calendar-bound items in [§9](#9-day-0-steps-that-cannot-be-automated): choose the hosting provider (port 25 + PTR), order the IP blocks, register the platform domains. The in-repo side is done; the rest (provider, IP blocks, domains) is tracked in §9 and is environment-bound.
 - **Exit (automated):** CI green on an empty-feature PR in < 6 min; signed images in GHCR with SBOM + provenance; Argo CD deploys all services to `dev`; `cosign verify` enforced by Kyverno.
 
-**Status (2026-12-11): mostly built.** Done: the module, tooling configs, the shared bootstrap, every binary built with ko, the CI, security and release workflows with cosign, SBOM and provenance, the compose stack (`make dev`), OpenTofu modules with Talos for staging and prod, and the Argo CD app-of-apps. Image signatures are verified at admission by a Kyverno `ImageValidatingPolicy` in staging and prod (not unit-testable offline; an identity guard covers it). Missing: branch protection and the merge queue as code, the `dev` OpenTofu environment (`deploy/gitops/envs/dev` exists) and the Argo CD install in OpenTofu, shellcheck in `make lint` (it runs in CI and preflight), a guard for the 60-second `make dev` target, and charts for `concord-dns` and `concord-scheduler` (both still bootstrap-only binaries). Exit not met.
+**Status (2026-12-11): mostly built.** Done: the module, tooling configs, the shared bootstrap, every binary built with ko, the CI, security and release workflows with cosign, SBOM and provenance, the compose stack (`make dev`), OpenTofu modules with Talos for staging and prod, and the Argo CD app-of-apps. Image signatures are verified at admission by a Kyverno `ImageValidatingPolicy` in staging and prod (not unit-testable offline; an identity guard covers it). Missing: branch protection and the merge queue as code, the `dev` OpenTofu environment (`deploy/gitops/envs/dev` exists) and the Argo CD install in OpenTofu, shellcheck in `make lint` (it runs in CI and preflight), a guard for the 60-second `make dev` target, and a chart for `concord-dns` (still a bootstrap-only binary). Exit not met.
 
 ### Phase 1 — Mail Core & Data Layer (weeks 3–6)
 
@@ -884,7 +884,7 @@ gantt
 
 - [ ] MJML (mrml) + sandboxed Liquid templates with versions and previews; template spam-score lint. Adds the `TemplateService` contract.
 - [ ] `CONCORD_MKT` fair-share workers, campaigns, consent provenance, list import hygiene, RFC 8058 unsubscribe service.
-- [ ] `concord-scheduler` (one-off, recipient TZ, cron) with fencing tokens.
+- [x] `concord-scheduler` (one-off, recipient TZ, cron) with fencing tokens. `ScheduleService` and `/v1/schedules`, the SDK, the `schedules.*` tools and the fenced `SchedulerService` (`LEASE_STALE`); template payloads follow the templates item. Campaign fan-out is not part of it.
 - [ ] Contacts, audiences, and segments (schema block 14); async CSV import with consent fields and double opt-in. Adds the `ContactService` contract.
 - [ ] React 19 PWA: console (domains wizard, keys, templates, campaigns, deliverability, usage, audit log, team and roles), webmail. WCAG 2.2 AA checked with axe in CI.
 - [ ] Staff admin console (separate origin behind Zero Trust access): signup review queue, abuse cases, tenant suspend/resume, time-boxed audited tenant access ([ADR-026](./docs/adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
@@ -892,7 +892,7 @@ gantt
 - [ ] Public developer docs site generated from OpenAPI + proto + the tool registry; published by CI.
 - **Exit:** fairness test (Org A 100k mkt vs Org B 500 tx) holds SLO; Gmail one-click unsubscribe works end-to-end; PWA entry < 90 KB gz, Lighthouse ≥ 95.
 
-**Status (2026-12-08): mostly not started.** Built: the `CONCORD_MKT` fair-share lanes, the RFC 8058 unsubscribe service and usage metering with a daily quota gate. Not started: templates, campaigns and consent, contacts and segments, the scheduler (a bootstrap-only binary), the web console and webmail, the staff console, billing and the developer docs site.
+**Status (2026-12-08): mostly not started.** Built: the `CONCORD_MKT` fair-share lanes, the RFC 8058 unsubscribe service and usage metering with a daily quota gate. Not started: templates, campaigns and consent, contacts and segments, the scheduler (a bootstrap-only binary), the web console and webmail, the staff console, billing and the developer docs site. **Update (2026-12-15):** `concord-scheduler` is built: one-off, cron (DST rules fixed, evaluated in an IANA zone) and recipient-time-zone schedules, `lease_epoch` fencing in the store with a Valkey lock as first line, idempotent runs, a misfire policy (a cron schedule runs once after an outage), the chart, gitops entries, alerts and runbook ([scheduler.md](./docs/runbooks/scheduler.md)). Not covered: template payloads (they wait for the template renderer) and campaign fan-out; the PostgreSQL integration tests of the schedule store were not rerun after the last review because Docker was not running (they passed when written).
 
 ### Phase 7 — Production Hardening & Launch (weeks 23–28)
 
