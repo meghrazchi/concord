@@ -48,6 +48,15 @@ const (
 	// ContactServiceIssueConfirmationTokenProcedure is the fully-qualified name of the ContactService's
 	// IssueConfirmationToken RPC.
 	ContactServiceIssueConfirmationTokenProcedure = "/concord.core.v1.ContactService/IssueConfirmationToken"
+	// ContactServiceRequestConfirmationProcedure is the fully-qualified name of the ContactService's
+	// RequestConfirmation RPC.
+	ContactServiceRequestConfirmationProcedure = "/concord.core.v1.ContactService/RequestConfirmation"
+	// ContactServiceExportContactProcedure is the fully-qualified name of the ContactService's
+	// ExportContact RPC.
+	ContactServiceExportContactProcedure = "/concord.core.v1.ContactService/ExportContact"
+	// ContactServiceEraseContactProcedure is the fully-qualified name of the ContactService's
+	// EraseContact RPC.
+	ContactServiceEraseContactProcedure = "/concord.core.v1.ContactService/EraseContact"
 	// ContactServiceImportContactsProcedure is the fully-qualified name of the ContactService's
 	// ImportContacts RPC.
 	ContactServiceImportContactsProcedure = "/concord.core.v1.ContactService/ImportContacts"
@@ -90,11 +99,29 @@ type ContactServiceClient interface {
 	// NOT_FOUND.
 	DeleteContact(context.Context, *connect.Request[v1.DeleteContactRequest]) (*connect.Response[v1.DeleteContactResponse], error)
 	// IssueConfirmationToken returns the token of the confirmation link of a
-	// pending contact, for the customer's own double opt-in email. The core
-	// does not send that email. Errors: NOT_FOUND; ALREADY_EXISTS when
+	// pending contact, for the customer's own double opt-in email (to let
+	// Concord send it, use RequestConfirmation). Errors: NOT_FOUND; ALREADY_EXISTS when
 	// the contact is not pending; UNAVAILABLE when the keyring is not
 	// configured.
 	IssueConfirmationToken(context.Context, *connect.Request[v1.IssueConfirmationTokenRequest]) (*connect.Response[v1.IssueConfirmationTokenResponse], error)
+	// RequestConfirmation sends the double opt-in confirmation email of a
+	// pending contact. The message is a transactional send (a reply to the
+	// person's own sign-up, no promotion) that passes the normal send policy,
+	// so the caller needs the send:tx scope as well, and the from address must
+	// be on a verified domain of the organization. At most one email per
+	// contact every 10 minutes and five per day. Errors: NOT_FOUND;
+	// ALREADY_EXISTS when the contact is not pending; SUPPRESSED; RATE_LIMITED
+	// (with retry_after); UNAVAILABLE when confirmation is not configured;
+	// the send policy's reasons (for example SENDER_NOT_VERIFIED).
+	RequestConfirmation(context.Context, *connect.Request[v1.RequestConfirmationRequest]) (*connect.Response[v1.RequestConfirmationResponse], error)
+	// ExportContact returns the contact (the access request of a data
+	// subject). Errors: NOT_FOUND.
+	ExportContact(context.Context, *connect.Request[v1.ExportContactRequest]) (*connect.Response[v1.ExportContactResponse], error)
+	// EraseContact erases a contact and its audience memberships (the erasure
+	// of a data subject request). The address stays on the suppression list
+	// when the person unsubscribed, bounced or complained: forgetting that
+	// would let the next import mail them again. Errors: NOT_FOUND.
+	EraseContact(context.Context, *connect.Request[v1.EraseContactRequest]) (*connect.Response[v1.EraseContactResponse], error)
 	// ImportContacts queues a CSV import and returns the job at once. The file
 	// has a header with email, consent_source and consent_at (and optionally
 	// consent_ip and timezone; every other column becomes an attribute) and
@@ -166,6 +193,25 @@ func NewContactServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(contactServiceMethods.ByName("IssueConfirmationToken")),
 			connect.WithClientOptions(opts...),
 		),
+		requestConfirmation: connect.NewClient[v1.RequestConfirmationRequest, v1.RequestConfirmationResponse](
+			httpClient,
+			baseURL+ContactServiceRequestConfirmationProcedure,
+			connect.WithSchema(contactServiceMethods.ByName("RequestConfirmation")),
+			connect.WithClientOptions(opts...),
+		),
+		exportContact: connect.NewClient[v1.ExportContactRequest, v1.ExportContactResponse](
+			httpClient,
+			baseURL+ContactServiceExportContactProcedure,
+			connect.WithSchema(contactServiceMethods.ByName("ExportContact")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		eraseContact: connect.NewClient[v1.EraseContactRequest, v1.EraseContactResponse](
+			httpClient,
+			baseURL+ContactServiceEraseContactProcedure,
+			connect.WithSchema(contactServiceMethods.ByName("EraseContact")),
+			connect.WithClientOptions(opts...),
+		),
 		importContacts: connect.NewClient[v1.ImportContactsRequest, v1.ImportContactsResponse](
 			httpClient,
 			baseURL+ContactServiceImportContactsProcedure,
@@ -234,6 +280,9 @@ type contactServiceClient struct {
 	listContacts           *connect.Client[v1.ListContactsRequest, v1.ListContactsResponse]
 	deleteContact          *connect.Client[v1.DeleteContactRequest, v1.DeleteContactResponse]
 	issueConfirmationToken *connect.Client[v1.IssueConfirmationTokenRequest, v1.IssueConfirmationTokenResponse]
+	requestConfirmation    *connect.Client[v1.RequestConfirmationRequest, v1.RequestConfirmationResponse]
+	exportContact          *connect.Client[v1.ExportContactRequest, v1.ExportContactResponse]
+	eraseContact           *connect.Client[v1.EraseContactRequest, v1.EraseContactResponse]
 	importContacts         *connect.Client[v1.ImportContactsRequest, v1.ImportContactsResponse]
 	getImportJob           *connect.Client[v1.GetImportJobRequest, v1.GetImportJobResponse]
 	upsertAudience         *connect.Client[v1.UpsertAudienceRequest, v1.UpsertAudienceResponse]
@@ -268,6 +317,21 @@ func (c *contactServiceClient) DeleteContact(ctx context.Context, req *connect.R
 // IssueConfirmationToken calls concord.core.v1.ContactService.IssueConfirmationToken.
 func (c *contactServiceClient) IssueConfirmationToken(ctx context.Context, req *connect.Request[v1.IssueConfirmationTokenRequest]) (*connect.Response[v1.IssueConfirmationTokenResponse], error) {
 	return c.issueConfirmationToken.CallUnary(ctx, req)
+}
+
+// RequestConfirmation calls concord.core.v1.ContactService.RequestConfirmation.
+func (c *contactServiceClient) RequestConfirmation(ctx context.Context, req *connect.Request[v1.RequestConfirmationRequest]) (*connect.Response[v1.RequestConfirmationResponse], error) {
+	return c.requestConfirmation.CallUnary(ctx, req)
+}
+
+// ExportContact calls concord.core.v1.ContactService.ExportContact.
+func (c *contactServiceClient) ExportContact(ctx context.Context, req *connect.Request[v1.ExportContactRequest]) (*connect.Response[v1.ExportContactResponse], error) {
+	return c.exportContact.CallUnary(ctx, req)
+}
+
+// EraseContact calls concord.core.v1.ContactService.EraseContact.
+func (c *contactServiceClient) EraseContact(ctx context.Context, req *connect.Request[v1.EraseContactRequest]) (*connect.Response[v1.EraseContactResponse], error) {
+	return c.eraseContact.CallUnary(ctx, req)
 }
 
 // ImportContacts calls concord.core.v1.ContactService.ImportContacts.
@@ -328,11 +392,29 @@ type ContactServiceHandler interface {
 	// NOT_FOUND.
 	DeleteContact(context.Context, *connect.Request[v1.DeleteContactRequest]) (*connect.Response[v1.DeleteContactResponse], error)
 	// IssueConfirmationToken returns the token of the confirmation link of a
-	// pending contact, for the customer's own double opt-in email. The core
-	// does not send that email. Errors: NOT_FOUND; ALREADY_EXISTS when
+	// pending contact, for the customer's own double opt-in email (to let
+	// Concord send it, use RequestConfirmation). Errors: NOT_FOUND; ALREADY_EXISTS when
 	// the contact is not pending; UNAVAILABLE when the keyring is not
 	// configured.
 	IssueConfirmationToken(context.Context, *connect.Request[v1.IssueConfirmationTokenRequest]) (*connect.Response[v1.IssueConfirmationTokenResponse], error)
+	// RequestConfirmation sends the double opt-in confirmation email of a
+	// pending contact. The message is a transactional send (a reply to the
+	// person's own sign-up, no promotion) that passes the normal send policy,
+	// so the caller needs the send:tx scope as well, and the from address must
+	// be on a verified domain of the organization. At most one email per
+	// contact every 10 minutes and five per day. Errors: NOT_FOUND;
+	// ALREADY_EXISTS when the contact is not pending; SUPPRESSED; RATE_LIMITED
+	// (with retry_after); UNAVAILABLE when confirmation is not configured;
+	// the send policy's reasons (for example SENDER_NOT_VERIFIED).
+	RequestConfirmation(context.Context, *connect.Request[v1.RequestConfirmationRequest]) (*connect.Response[v1.RequestConfirmationResponse], error)
+	// ExportContact returns the contact (the access request of a data
+	// subject). Errors: NOT_FOUND.
+	ExportContact(context.Context, *connect.Request[v1.ExportContactRequest]) (*connect.Response[v1.ExportContactResponse], error)
+	// EraseContact erases a contact and its audience memberships (the erasure
+	// of a data subject request). The address stays on the suppression list
+	// when the person unsubscribed, bounced or complained: forgetting that
+	// would let the next import mail them again. Errors: NOT_FOUND.
+	EraseContact(context.Context, *connect.Request[v1.EraseContactRequest]) (*connect.Response[v1.EraseContactResponse], error)
 	// ImportContacts queues a CSV import and returns the job at once. The file
 	// has a header with email, consent_source and consent_at (and optionally
 	// consent_ip and timezone; every other column becomes an attribute) and
@@ -398,6 +480,25 @@ func NewContactServiceHandler(svc ContactServiceHandler, opts ...connect.Handler
 		ContactServiceIssueConfirmationTokenProcedure,
 		svc.IssueConfirmationToken,
 		connect.WithSchema(contactServiceMethods.ByName("IssueConfirmationToken")),
+		connect.WithHandlerOptions(opts...),
+	)
+	contactServiceRequestConfirmationHandler := connect.NewUnaryHandler(
+		ContactServiceRequestConfirmationProcedure,
+		svc.RequestConfirmation,
+		connect.WithSchema(contactServiceMethods.ByName("RequestConfirmation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	contactServiceExportContactHandler := connect.NewUnaryHandler(
+		ContactServiceExportContactProcedure,
+		svc.ExportContact,
+		connect.WithSchema(contactServiceMethods.ByName("ExportContact")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	contactServiceEraseContactHandler := connect.NewUnaryHandler(
+		ContactServiceEraseContactProcedure,
+		svc.EraseContact,
+		connect.WithSchema(contactServiceMethods.ByName("EraseContact")),
 		connect.WithHandlerOptions(opts...),
 	)
 	contactServiceImportContactsHandler := connect.NewUnaryHandler(
@@ -470,6 +571,12 @@ func NewContactServiceHandler(svc ContactServiceHandler, opts ...connect.Handler
 			contactServiceDeleteContactHandler.ServeHTTP(w, r)
 		case ContactServiceIssueConfirmationTokenProcedure:
 			contactServiceIssueConfirmationTokenHandler.ServeHTTP(w, r)
+		case ContactServiceRequestConfirmationProcedure:
+			contactServiceRequestConfirmationHandler.ServeHTTP(w, r)
+		case ContactServiceExportContactProcedure:
+			contactServiceExportContactHandler.ServeHTTP(w, r)
+		case ContactServiceEraseContactProcedure:
+			contactServiceEraseContactHandler.ServeHTTP(w, r)
 		case ContactServiceImportContactsProcedure:
 			contactServiceImportContactsHandler.ServeHTTP(w, r)
 		case ContactServiceGetImportJobProcedure:
@@ -515,6 +622,18 @@ func (UnimplementedContactServiceHandler) DeleteContact(context.Context, *connec
 
 func (UnimplementedContactServiceHandler) IssueConfirmationToken(context.Context, *connect.Request[v1.IssueConfirmationTokenRequest]) (*connect.Response[v1.IssueConfirmationTokenResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.ContactService.IssueConfirmationToken is not implemented"))
+}
+
+func (UnimplementedContactServiceHandler) RequestConfirmation(context.Context, *connect.Request[v1.RequestConfirmationRequest]) (*connect.Response[v1.RequestConfirmationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.ContactService.RequestConfirmation is not implemented"))
+}
+
+func (UnimplementedContactServiceHandler) ExportContact(context.Context, *connect.Request[v1.ExportContactRequest]) (*connect.Response[v1.ExportContactResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.ContactService.ExportContact is not implemented"))
+}
+
+func (UnimplementedContactServiceHandler) EraseContact(context.Context, *connect.Request[v1.EraseContactRequest]) (*connect.Response[v1.EraseContactResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.ContactService.EraseContact is not implemented"))
 }
 
 func (UnimplementedContactServiceHandler) ImportContacts(context.Context, *connect.Request[v1.ImportContactsRequest]) (*connect.Response[v1.ImportContactsResponse], error) {

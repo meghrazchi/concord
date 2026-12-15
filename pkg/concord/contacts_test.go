@@ -99,6 +99,50 @@ func TestContactCalls(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestConfirmationExportAndEraseCalls(t *testing.T) {
+	t.Parallel()
+	var confirmBody map[string]any
+	var confirmKey, eraseKey string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/contacts/{id}/confirmation", func(w http.ResponseWriter, r *http.Request) {
+		confirmKey = r.Header.Get("Idempotency-Key")
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&confirmBody))
+		writeJSON(w, 202, map[string]any{"message_id": "msg_1", "expires_at": "2026-12-08T10:00:00Z"})
+	})
+	mux.HandleFunc("POST /v1/contacts/{id}/export", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"contact": contactDoc(r.PathValue("id"))})
+	})
+	mux.HandleFunc("POST /v1/contacts/{id}/erase", func(w http.ResponseWriter, r *http.Request) {
+		eraseKey = r.Header.Get("Idempotency-Key")
+		w.WriteHeader(204)
+	})
+	client, _ := newClient(t, mux)
+	ctx := t.Context()
+
+	sent, err := client.RequestConfirmation(ctx, "ctc_1", &ConfirmationRequest{From: "news@acme.example", TemplateSlug: "optin"}, IdempotencyKey("conf-1"))
+	require.NoError(t, err)
+	assert.Equal(t, "msg_1", sent.MessageID)
+	require.NotNil(t, sent.ExpiresAt)
+	assert.Equal(t, map[string]any{"from": "news@acme.example", "template_slug": "optin"}, confirmBody)
+	assert.Equal(t, "conf-1", confirmKey)
+	_, err = client.RequestConfirmation(ctx, "", &ConfirmationRequest{From: "a@acme.example"})
+	require.Error(t, err)
+	_, err = client.RequestConfirmation(ctx, "ctc_1", &ConfirmationRequest{})
+	require.Error(t, err)
+	_, err = client.RequestConfirmation(ctx, "ctc_1", nil)
+	require.Error(t, err)
+
+	exported, err := client.ExportContact(ctx, "ctc_7")
+	require.NoError(t, err)
+	assert.Equal(t, "ctc_7", exported.ID)
+	_, err = client.ExportContact(ctx, "")
+	require.Error(t, err)
+
+	require.NoError(t, client.EraseContact(ctx, "ctc_1", IdempotencyKey("erase-1")))
+	assert.Equal(t, "erase-1", eraseKey)
+	require.Error(t, client.EraseContact(ctx, ""))
+}
+
 func TestImportCalls(t *testing.T) {
 	t.Parallel()
 	var gotBody, gotType, gotQuery string

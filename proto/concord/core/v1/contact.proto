@@ -14,9 +14,10 @@ import "google/protobuf/timestamp.proto";
 // Three rules hold on every write:
 //   - Consent provenance (source, time, optional IP) is required; a contact
 //     without a vouched-for provenance stays PENDING until its address
-//     confirms (double opt-in), via a signed token the customer puts in its
-//     own confirmation email (IssueConfirmationToken) and the edge's
-//     /c/{token} page (EdgeService.ConfirmContact).
+//     confirms (double opt-in): Concord sends the confirmation email
+//     (RequestConfirmation), or the customer puts the signed token of
+//     IssueConfirmationToken in its own email; either way the person
+//     confirms on the edge's /c/{token} page (EdgeService.ConfirmContact).
 //   - A suppressed address never becomes SUBSCRIBED: a new contact takes the
 //     status its suppression implies (UNSUBSCRIBED, BOUNCED, COMPLAINED).
 //   - Unsubscribes, hard bounces and complaints move the contact's status;
@@ -43,11 +44,31 @@ service ContactService {
   // NOT_FOUND.
   rpc DeleteContact(DeleteContactRequest) returns (DeleteContactResponse) {}
   // IssueConfirmationToken returns the token of the confirmation link of a
-  // pending contact, for the customer's own double opt-in email. The core
-  // does not send that email. Errors: NOT_FOUND; ALREADY_EXISTS when
+  // pending contact, for the customer's own double opt-in email (to let
+  // Concord send it, use RequestConfirmation). Errors: NOT_FOUND; ALREADY_EXISTS when
   // the contact is not pending; UNAVAILABLE when the keyring is not
   // configured.
   rpc IssueConfirmationToken(IssueConfirmationTokenRequest) returns (IssueConfirmationTokenResponse) {}
+  // RequestConfirmation sends the double opt-in confirmation email of a
+  // pending contact. The message is a transactional send (a reply to the
+  // person's own sign-up, no promotion) that passes the normal send policy,
+  // so the caller needs the send:tx scope as well, and the from address must
+  // be on a verified domain of the organization. At most one email per
+  // contact every 10 minutes and five per day. Errors: NOT_FOUND;
+  // ALREADY_EXISTS when the contact is not pending; SUPPRESSED; RATE_LIMITED
+  // (with retry_after); UNAVAILABLE when confirmation is not configured;
+  // the send policy's reasons (for example SENDER_NOT_VERIFIED).
+  rpc RequestConfirmation(RequestConfirmationRequest) returns (RequestConfirmationResponse) {}
+  // ExportContact returns the contact (the access request of a data
+  // subject). Errors: NOT_FOUND.
+  rpc ExportContact(ExportContactRequest) returns (ExportContactResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // EraseContact erases a contact and its audience memberships (the erasure
+  // of a data subject request). The address stays on the suppression list
+  // when the person unsubscribed, bounced or complained: forgetting that
+  // would let the next import mail them again. Errors: NOT_FOUND.
+  rpc EraseContact(EraseContactRequest) returns (EraseContactResponse) {}
   // ImportContacts queues a CSV import and returns the job at once. The file
   // has a header with email, consent_source and consent_at (and optionally
   // consent_ip and timezone; every other column becomes an attribute) and
@@ -247,6 +268,52 @@ message IssueConfirmationTokenResponse {
   // When the link stops working.
   google.protobuf.Timestamp expire_time = 2;
 }
+
+// RequestConfirmationRequest asks Concord to send the confirmation email.
+message RequestConfirmationRequest {
+  // Contact ID; the contact must be PENDING.
+  string contact_id = 1;
+  // Sender address, on a verified domain of the organization ("addr" or
+  // "Name <addr>").
+  string from = 2;
+  // Slug of a published template to send instead of the built-in text. It
+  // is rendered with the variables confirmation_url and
+  // confirmation_expires_at (RFC 3339); it must not be a marketing template.
+  string template_slug = 3;
+  // Idempotency key for safe retries.
+  string idempotency_key = 4;
+}
+
+// RequestConfirmationResponse says the email was accepted.
+message RequestConfirmationResponse {
+  // ID of the confirmation message ("msg_...").
+  string message_id = 1;
+  // When the link in the email stops working.
+  google.protobuf.Timestamp expire_time = 2;
+}
+
+// ExportContactRequest names a contact.
+message ExportContactRequest {
+  // Contact ID.
+  string contact_id = 1;
+}
+
+// ExportContactResponse carries everything stored about the contact.
+message ExportContactResponse {
+  // The contact.
+  Contact contact = 1;
+}
+
+// EraseContactRequest names a contact.
+message EraseContactRequest {
+  // Contact ID.
+  string contact_id = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// EraseContactResponse is empty on success.
+message EraseContactResponse {}
 
 // ImportContactsRequest carries the CSV file.
 message ImportContactsRequest {

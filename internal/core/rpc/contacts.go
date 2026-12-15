@@ -26,6 +26,9 @@ type ContactUseCases interface {
 	ListContacts(ctx context.Context, p model.Principal, filter model.ContactFilter, page model.PageRequest) (model.Page[model.Contact], error)
 	DeleteContact(ctx context.Context, p model.Principal, id model.ContactID) error
 	IssueConfirmationToken(ctx context.Context, p model.Principal, id model.ContactID) (contact.Confirmation, error)
+	RequestConfirmation(ctx context.Context, p model.Principal, req contact.ConfirmationRequest) (contact.ConfirmationSent, error)
+	ExportContact(ctx context.Context, p model.Principal, id model.ContactID) (model.Contact, error)
+	EraseContact(ctx context.Context, p model.Principal, id model.ContactID, idempotencyKey string) error
 	SubmitImport(ctx context.Context, p model.Principal, in contact.ImportInput) (model.ImportJob, error)
 	GetImportJob(ctx context.Context, p model.Principal, id model.ImportJobID) (model.ImportJob, error)
 	UpsertAudience(ctx context.Context, p model.Principal, in contact.AudienceInput) (model.Audience, error)
@@ -151,6 +154,62 @@ func (h *ContactHandler) IssueConfirmationToken(ctx context.Context, req *connec
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	return connect.NewResponse(&corev1.IssueConfirmationTokenResponse{Token: issued.Token, ExpireTime: identTimestamp(issued.Expires)}), nil
+}
+
+// RequestConfirmation sends the confirmation email of a pending contact.
+func (h *ContactHandler) RequestConfirmation(ctx context.Context, req *connect.Request[corev1.RequestConfirmationRequest]) (*connect.Response[corev1.RequestConfirmationResponse], error) {
+	const proc = corev1connect.ContactServiceRequestConfirmationProcedure
+	principal, err := h.guard(ctx, proc, model.ScopeContactWrite)
+	if err != nil {
+		return nil, err
+	}
+	id, err := model.ParseContactID(req.Msg.GetContactId())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	sent, err := h.uc.RequestConfirmation(ctx, principal, contact.ConfirmationRequest{
+		ContactID: id, From: req.Msg.GetFrom(), TemplateSlug: req.Msg.GetTemplateSlug(), IdempotencyKey: req.Msg.GetIdempotencyKey(),
+	})
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.RequestConfirmationResponse{MessageId: string(sent.MessageID), ExpireTime: identTimestamp(sent.Expires)}), nil
+}
+
+// ExportContact returns everything stored about a contact.
+func (h *ContactHandler) ExportContact(ctx context.Context, req *connect.Request[corev1.ExportContactRequest]) (*connect.Response[corev1.ExportContactResponse], error) {
+	const proc = corev1connect.ContactServiceExportContactProcedure
+	principal, err := h.guard(ctx, proc, model.ScopeContactRead)
+	if err != nil {
+		return nil, err
+	}
+	id, err := model.ParseContactID(req.Msg.GetContactId())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	found, err := h.uc.ExportContact(ctx, principal, id)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.ExportContactResponse{Contact: contactToProto(&found)}), nil
+}
+
+// EraseContact erases a contact, keeping its address suppressed when the
+// person opted out.
+func (h *ContactHandler) EraseContact(ctx context.Context, req *connect.Request[corev1.EraseContactRequest]) (*connect.Response[corev1.EraseContactResponse], error) {
+	const proc = corev1connect.ContactServiceEraseContactProcedure
+	principal, err := h.guard(ctx, proc, model.ScopeContactWrite)
+	if err != nil {
+		return nil, err
+	}
+	id, err := model.ParseContactID(req.Msg.GetContactId())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	if err := h.uc.EraseContact(ctx, principal, id, req.Msg.GetIdempotencyKey()); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.EraseContactResponse{}), nil
 }
 
 // ImportContacts queues a CSV import.

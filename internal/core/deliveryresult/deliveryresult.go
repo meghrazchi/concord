@@ -36,6 +36,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/meghrazchi/concord/internal/core/bounce"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/reputation"
@@ -623,24 +624,9 @@ func (w *writer) flush(ctx context.Context) error {
 		if err != nil && !errors.Is(err, model.ErrConflict) {
 			return err //nolint:wrapcheck // wrapped by recordOrg
 		}
-		if err := w.moveContact(ctx, &w.sups[i]); err != nil {
-			return err
+		if err := contact.MoveForSuppression(ctx, w.tx.Contacts, &w.sups[i]); err != nil {
+			return err //nolint:wrapcheck // wrapped by recordOrg
 		}
-	}
-	return nil
-}
-
-// moveContact moves the contact of a suppressed address to the status the
-// suppression implies (bounced, complained). A suppression of the
-// transactional stream alone says nothing about marketing consent. An unknown
-// address, or a move the status rules forbid, changes nothing.
-func (w *writer) moveContact(ctx context.Context, suppression *model.Suppression) error {
-	status, moves := model.ContactStatusForSuppression(suppression.Reason)
-	if !moves || suppression.Stream == model.StreamTransactional || w.tx.Contacts == nil {
-		return nil
-	}
-	if _, err := w.tx.Contacts.SetContactStatusByEmail(ctx, w.org, suppression.Email, status, suppression.CreatedAt); err != nil {
-		return err //nolint:wrapcheck // wrapped by recordOrg
 	}
 	return nil
 }

@@ -116,6 +116,84 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.DeleteContactResponse'
+  /concord.core.v1.ContactService/EraseContact:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: EraseContact
+      description: |-
+        EraseContact erases a contact and its audience memberships (the erasure
+         of a data subject request). The address stays on the suppression list
+         when the person unsubscribed, bounced or complained: forgetting that
+         would let the next import mail them again. Errors: NOT_FOUND.
+      operationId: concord.core.v1.ContactService.EraseContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.EraseContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.EraseContactResponse'
+  /concord.core.v1.ContactService/ExportContact:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: ExportContact
+      description: |-
+        ExportContact returns the contact (the access request of a data
+         subject). Errors: NOT_FOUND.
+      operationId: concord.core.v1.ContactService.ExportContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ExportContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ExportContactResponse'
   /concord.core.v1.ContactService/GetAudience:
     post:
       tags:
@@ -272,8 +350,8 @@ paths:
       summary: IssueConfirmationToken
       description: |-
         IssueConfirmationToken returns the token of the confirmation link of a
-         pending contact, for the customer's own double opt-in email. The core
-         does not send that email. Errors: NOT_FOUND; ALREADY_EXISTS when
+         pending contact, for the customer's own double opt-in email (to let
+         Concord send it, use RequestConfirmation). Errors: NOT_FOUND; ALREADY_EXISTS when
          the contact is not pending; UNAVAILABLE when the keyring is not
          configured.
       operationId: concord.core.v1.ContactService.IssueConfirmationToken
@@ -452,6 +530,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.RemoveAudienceMembersResponse'
+  /concord.core.v1.ContactService/RequestConfirmation:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: RequestConfirmation
+      description: |-
+        RequestConfirmation sends the double opt-in confirmation email of a
+         pending contact. The message is a transactional send (a reply to the
+         person's own sign-up, no promotion) that passes the normal send policy,
+         so the caller needs the send:tx scope as well, and the from address must
+         be on a verified domain of the organization. At most one email per
+         contact every 10 minutes and five per day. Errors: NOT_FOUND;
+         ALREADY_EXISTS when the contact is not pending; SUPPRESSED; RATE_LIMITED
+         (with retry_after); UNAVAILABLE when confirmation is not configured;
+         the send policy's reasons (for example SENDER_NOT_VERIFIED).
+      operationId: concord.core.v1.ContactService.RequestConfirmation
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RequestConfirmationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RequestConfirmationResponse'
   /concord.core.v1.ContactService/UpsertAudience:
     post:
       tags:
@@ -712,6 +835,45 @@ components:
       title: DeleteContactResponse
       additionalProperties: false
       description: DeleteContactResponse is empty on success.
+    concord.core.v1.EraseContactRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: EraseContactRequest
+      additionalProperties: false
+      description: EraseContactRequest names a contact.
+    concord.core.v1.EraseContactResponse:
+      type: object
+      title: EraseContactResponse
+      additionalProperties: false
+      description: EraseContactResponse is empty on success.
+    concord.core.v1.ExportContactRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID.
+      title: ExportContactRequest
+      additionalProperties: false
+      description: ExportContactRequest names a contact.
+    concord.core.v1.ExportContactResponse:
+      type: object
+      properties:
+        contact:
+          title: contact
+          description: The contact.
+          $ref: '#/components/schemas/concord.core.v1.Contact'
+      title: ExportContactResponse
+      additionalProperties: false
+      description: ExportContactResponse carries everything stored about the contact.
     concord.core.v1.GetAudienceRequest:
       type: object
       properties:
@@ -1079,6 +1241,48 @@ components:
       title: RemoveAudienceMembersResponse
       additionalProperties: false
       description: RemoveAudienceMembersResponse reports how many were members.
+    concord.core.v1.RequestConfirmationRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID; the contact must be PENDING.
+        from:
+          type: string
+          title: from
+          description: |-
+            Sender address, on a verified domain of the organization ("addr" or
+             "Name <addr>").
+        templateSlug:
+          type: string
+          title: template_slug
+          description: |-
+            Slug of a published template to send instead of the built-in text. It
+             is rendered with the variables confirmation_url and
+             confirmation_expires_at (RFC 3339); it must not be a marketing template.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: RequestConfirmationRequest
+      additionalProperties: false
+      description: RequestConfirmationRequest asks Concord to send the confirmation
+        email.
+    concord.core.v1.RequestConfirmationResponse:
+      type: object
+      properties:
+        messageId:
+          type: string
+          title: message_id
+          description: ID of the confirmation message ("msg_...").
+        expireTime:
+          title: expire_time
+          description: When the link in the email stops working.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: RequestConfirmationResponse
+      additionalProperties: false
+      description: RequestConfirmationResponse says the email was accepted.
     concord.core.v1.UpsertAudienceRequest:
       type: object
       properties:
@@ -1419,9 +1623,10 @@ tags:
        Three rules hold on every write:
          - Consent provenance (source, time, optional IP) is required; a contact
            without a vouched-for provenance stays PENDING until its address
-           confirms (double opt-in), via a signed token the customer puts in its
-           own confirmation email (IssueConfirmationToken) and the edge's
-           /c/{token} page (EdgeService.ConfirmContact).
+           confirms (double opt-in): Concord sends the confirmation email
+           (RequestConfirmation), or the customer puts the signed token of
+           IssueConfirmationToken in its own email; either way the person
+           confirms on the edge's /c/{token} page (EdgeService.ConfirmContact).
          - A suppressed address never becomes SUBSCRIBED: a new contact takes the
            status its suppression implies (UNSUBSCRIBED, BOUNCED, COMPLAINED).
          - Unsubscribes, hard bounces and complaints move the contact's status;

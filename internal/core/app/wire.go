@@ -202,7 +202,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := core.addContactsAndEdge(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
+	if err := core.addContactsAndEdge(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -545,8 +545,8 @@ func buildDelivery(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock
 	s := drivers.Stores
 	disp, err := delivery.New(delivery.Deps{
 		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
-		Organizations: s.Organizations,
-		Blobs:         drivers.Blobs, Signer: dkim.NewSigner(s.Domains, drivers.Keys), Transport: next,
+		Organizations: s.Organizations, Contacts: s.Contacts,
+		Blobs: drivers.Blobs, Signer: dkim.NewSigner(s.Domains, drivers.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
 		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Tracking: rewriter, Meter: drivers.Meter,
 	})

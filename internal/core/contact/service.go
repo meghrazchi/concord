@@ -15,9 +15,9 @@
 //     (SetContactStatusByEmail from the unsubscribe and delivery-result
 //     paths); a complaint is terminal.
 //
-// The service does not send the confirmation email: IssueConfirmationToken
-// returns the link token for the customer's own mail (the platform mail
-// template for it is not built yet, docs/COMPLIANCE.md).
+// Concord can send the confirmation email itself (RequestConfirmation, a
+// transactional message through the normal send path), or hand the link token
+// to the customer's own mail (IssueConfirmationToken).
 package contact
 
 import (
@@ -43,12 +43,15 @@ const (
 	OperationUpsert         = "contact.upsert"
 	OperationAudienceCreate = "audience.create"
 	OperationImport         = "contact.import"
+	OperationErase          = "contact.erase"
+	OperationConfirmation   = "contact.confirmation_request"
 
 	ActionUpsert         = "contact.upsert"
 	ActionDelete         = "contact.delete"
 	ActionErase          = "contact.erase"
 	ActionConfirm        = "contact.confirm"
 	ActionIssueConfirm   = "contact.confirmation_issue"
+	ActionRequestConfirm = "contact.confirmation_request"
 	ActionAudienceWrite  = "audience.write"
 	ActionAudienceDelete = "audience.delete"
 	ActionAudienceMember = "audience.members"
@@ -73,6 +76,15 @@ type Deps struct {
 	// Confirm seals double opt-in tokens; nil disables confirmation (new
 	// unknown-provenance contacts stay pending).
 	Confirm *ConfirmCodec
+	// Mailer sends the confirmation email; nil disables RequestConfirmation
+	// (IssueConfirmationToken still works).
+	Mailer ConfirmationMailer
+	// Limiter limits the confirmation emails per contact; required with
+	// Mailer.
+	Limiter ports.RateLimiter
+	// ConfirmBaseURL is the public base URL of the edge host that serves
+	// /c/{token} (CONCORD_UNSUBSCRIBE_BASE_URL); required with Mailer.
+	ConfirmBaseURL string
 	// Logger receives operational logs (never addresses).
 	Logger *slog.Logger
 	// Meter records outcomes (no organization or address labels).
@@ -90,6 +102,9 @@ type Service struct {
 func NewService(deps Deps) (*Service, error) {
 	if deps.Tx == nil || deps.Idempotency == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Blobs == nil {
 		return nil, errors.New("contact: Tx, Idempotency, IDs, Clock, Audit and Blobs are required")
+	}
+	if deps.Mailer != nil && (deps.Limiter == nil || deps.Confirm == nil || deps.ConfirmBaseURL == "") {
+		return nil, errors.New("contact: Mailer needs Limiter, Confirm and ConfirmBaseURL")
 	}
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.DiscardHandler)
@@ -395,50 +410,90 @@ func (s *Service) removeContact(ctx context.Context, principal model.Principal, 
 	return err //nolint:wrapcheck // wrapped in the transaction
 }
 
-// EraseContact deletes the contact of an address (the erasure of a data
-// subject request, docs/COMPLIANCE.md). It reports whether one existed.
-// The suppression entry of the address stays: forgetting an unsubscribe
-// would let the next import mail the person again. Requires contact:write.
-func (s *Service) EraseContact(ctx context.Context, principal model.Principal, email string) (bool, error) {
-	if err := requireScope(principal, model.ScopeContactWrite); err != nil {
-		return false, err
-	}
-	address, err := model.NormalizeEmail(strings.TrimSpace(email))
-	if err != nil {
-		return false, fmt.Errorf("contact: %w", err)
-	}
-	var existed bool
-	err = s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		var err error
-		if existed, err = tx.Contacts.DeleteContactByEmail(ctx, principal.OrgID, address); err != nil {
-			return fmt.Errorf("contact: erase: %w", err)
-		}
-		if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionErase}); err != nil {
-			return fmt.Errorf("contact: audit: %w", err)
-		}
-		return nil
-	})
-	return existed, err //nolint:wrapcheck // wrapped in the transaction
-}
-
-// ExportContact returns the contact of an address (the access request of a
-// data subject). Requires contact:read. Errors: model.ErrNotFound.
-func (s *Service) ExportContact(ctx context.Context, principal model.Principal, email string) (model.Contact, error) {
-	if err := requireScope(principal, model.ScopeContactRead); err != nil {
-		return model.Contact{}, err
-	}
-	address, err := model.NormalizeEmail(strings.TrimSpace(email))
-	if err != nil {
-		return model.Contact{}, fmt.Errorf("contact: %w", err)
-	}
-	var found model.Contact
-	err = s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		var err error
-		found, err = tx.Contacts.FindContactByEmail(ctx, principal.OrgID, address)
-		return err //nolint:wrapcheck // wrapped below
-	})
+// ExportContact returns the contact (the access request of a data subject).
+// Requires contact:read. Errors: model.ErrNotFound.
+func (s *Service) ExportContact(ctx context.Context, principal model.Principal, id model.ContactID) (model.Contact, error) {
+	found, err := s.GetContact(ctx, principal, id)
 	if err != nil {
 		return model.Contact{}, fmt.Errorf("contact: export: %w", err)
 	}
 	return found, nil
+}
+
+// EraseContact erases a contact and its audience memberships (the erasure of
+// a data subject request, docs/COMPLIANCE.md). The suppression entry of the
+// address stays, because forgetting an unsubscribe would let the next import
+// mail the person again; a contact that unsubscribed, bounced or complained
+// without a suppression entry (an API status change) gets one first, so
+// erasing never reopens an address. Requires contact:write. Errors:
+// model.ErrNotFound, model.ErrIdempotencyConflict. A retry with the same
+// idempotency key succeeds without erasing again.
+func (s *Service) EraseContact(ctx context.Context, principal model.Principal, id model.ContactID, idempotencyKey string) error {
+	err := s.erase(ctx, principal, id, idempotencyKey)
+	s.count(ctx, "erase", err)
+	return err
+}
+
+func (s *Service) erase(ctx context.Context, principal model.Principal, id model.ContactID, idempotencyKey string) error {
+	if err := requireScope(principal, model.ScopeContactWrite); err != nil {
+		return err
+	}
+	_, err := s.once.Run(ctx, principal.OrgID, OperationErase, idempotencyKey, audit.RequestHash(string(id)),
+		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
+			found, err := tx.Contacts.GetContact(ctx, principal.OrgID, id)
+			if err != nil {
+				return "", nil, fmt.Errorf("contact: erase: %w", err)
+			}
+			if err := s.keepSuppressed(ctx, tx, principal.OrgID, &found); err != nil {
+				return "", nil, err
+			}
+			if err := tx.Contacts.DeleteContact(ctx, principal.OrgID, id); err != nil {
+				return "", nil, fmt.Errorf("contact: erase: %w", err)
+			}
+			if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionErase}); err != nil {
+				return "", nil, fmt.Errorf("contact: audit: %w", err)
+			}
+			return string(id), nil, nil
+		})
+	return err //nolint:wrapcheck // wrapped inside the transaction
+}
+
+// suppressionForStatus is the suppression a contact's terminal status calls
+// for when none exists: the reason and the stream it applies to.
+func suppressionForStatus(status model.ContactStatus) (model.SuppressionReason, model.Stream, bool) {
+	switch status {
+	case model.ContactUnsubscribed:
+		return model.SuppressUnsubscribed, model.StreamMarketing, true
+	case model.ContactBounced:
+		return model.SuppressHardBounce, model.StreamAll, true
+	case model.ContactComplained:
+		return model.SuppressComplaint, model.StreamMarketing, true
+	default:
+		return "", "", false
+	}
+}
+
+// keepSuppressed makes sure an address that opted out stays suppressed after
+// its contact is erased.
+func (s *Service) keepSuppressed(ctx context.Context, tx ports.Stores, orgID model.OrgID, found *model.Contact) error {
+	reasonFor, stream, needed := suppressionForStatus(found.Status)
+	if !needed {
+		return nil
+	}
+	existing, err := findMarketingSuppression(ctx, tx.Suppressions, orgID, found.Email)
+	if err != nil || existing != nil {
+		return err
+	}
+	suppressionUUID, err := s.newUUID("suppression")
+	if err != nil {
+		return err
+	}
+	err = tx.Suppressions.AddSuppression(ctx, orgID, model.Suppression{
+		ID: model.NewSuppressionID(suppressionUUID), OrgID: orgID, Email: found.Email, Reason: reasonFor, Stream: stream,
+		Detail: "kept when the contact was erased", CreatedAt: s.d.Clock.Now(),
+	})
+	if err != nil && !errors.Is(err, model.ErrConflict) {
+		return fmt.Errorf("contact: keep suppression: %w", err)
+	}
+	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
@@ -152,6 +153,9 @@ func (s *Service) Add(ctx context.Context, principal model.Principal, in AddInpu
 	err = s.tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		if err := tx.Suppressions.AddSuppression(ctx, principal.OrgID, entry); err != nil {
 			return fmt.Errorf("suppression: add: %w", err)
+		}
+		if err := contact.MoveForSuppression(ctx, tx.Contacts, &entry); err != nil {
+			return err //nolint:wrapcheck // wrapped by MoveForSuppression
 		}
 		if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionAdd}); err != nil {
 			return err //nolint:wrapcheck // audit errors are already wrapped

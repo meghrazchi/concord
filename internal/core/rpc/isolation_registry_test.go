@@ -212,6 +212,17 @@ func addContactCases(registry map[string]isolationEntry) {
 	registry[corev1connect.ContactServiceIssueConfirmationTokenProcedure] = deniedWith(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.contacts.IssueConfirmationToken, &corev1.IssueConfirmationTokenRequest{ContactId: victim.contactID})
 	}, connect.CodeNotFound, connect.CodeUnavailable)
+	registry[corev1connect.ContactServiceRequestConfirmationProcedure] = deniedWith(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.RequestConfirmation, &corev1.RequestConfirmationRequest{
+			ContactId: victim.contactID, From: "news@" + strings.ToLower(caller.label) + ".example", IdempotencyKey: attackKey(caller, "request-confirmation"),
+		})
+	}, connect.CodeNotFound, connect.CodeUnavailable)
+	registry[corev1connect.ContactServiceExportContactProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.ExportContact, &corev1.ExportContactRequest{ContactId: victim.contactID})
+	})
+	registry[corev1connect.ContactServiceEraseContactProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.EraseContact, &corev1.EraseContactRequest{ContactId: victim.contactID, IdempotencyKey: attackKey(caller, "erase-contact")})
+	})
 	registry[corev1connect.ContactServiceImportContactsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.contacts.ImportContacts, &corev1.ImportContactsRequest{
 			Csv: []byte("email,consent_source,consent_at\nnew@leads.example,import,2026-11-01\n"), IdempotencyKey: attackKey(caller, "import"),
