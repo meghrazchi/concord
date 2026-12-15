@@ -92,6 +92,9 @@ type state struct {
 
 	// sched holds the schedules and their time-zone slots (schedules.go).
 	sched scheduleTables
+	// campaignRows holds the campaigns and their recorded outcomes
+	// (campaigns.go).
+	campaignRows campaignTables
 	// contactTables are the contacts, audiences and import jobs
 	// (contacts.go).
 	contactTables
@@ -143,6 +146,7 @@ func newState() *state {
 		feedbackKeys:    map[feedbackKey]model.UUID{},
 		inbox:           newInboxTables(),
 		sched:           newScheduleTables(),
+		campaignRows:    newCampaignTables(),
 		contactTables:   newContactTables(),
 		templates:       newTemplateTables(),
 	}
@@ -227,7 +231,7 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
-		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, OrganizationPurge: s,
+		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, Campaigns: s, OrganizationPurge: s,
 	}
 }
 

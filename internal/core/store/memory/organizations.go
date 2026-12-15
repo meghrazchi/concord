@@ -331,6 +331,7 @@ func (s *view) removeOrganizationRows(id model.OrgID) {
 	deleteWhere(s.feedback, func(_ model.UUID, e *feedbackEntry) bool { return e.org == id })
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.org == id })
 	s.removeOrganizationSchedules(id)
+	s.removeOrganizationCampaigns(id)
 	s.removeOrganizationContacts(id)
 }
 
@@ -349,6 +350,7 @@ func (s *view) removeDomain(id model.DomainID) {
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.domain == id })
 	s.removeDomainInbox(id)
 	s.removeDomainSchedules(id)
+	s.removeDomainCampaigns(id)
 }
 
 // removeDomainInbox deletes the inbox rows of a domain.

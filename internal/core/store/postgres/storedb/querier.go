@@ -20,6 +20,7 @@ type Querier interface {
 	ActivateTemplateVersion(ctx context.Context, arg ActivateTemplateVersionParams) (int64, error)
 	// Existing members are skipped; the contacts are the tenant's own.
 	AddAudienceMembers(ctx context.Context, arg AddAudienceMembersParams) (int64, error)
+	AddCampaignProgress(ctx context.Context, arg AddCampaignProgressParams) (Campaign, error)
 	AddGlobalSuppression(ctx context.Context, arg AddGlobalSuppressionParams) (int64, error)
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	// Blocking order (ports.SuppressionStore.FindSuppression): the tenant's entry
@@ -82,6 +83,7 @@ type Querier interface {
 	// Inserts only when the mailbox belongs to the tenant (a foreign-key check
 	// bypasses row-level security); zero rows means the mailbox is not found.
 	CreateAppPassword(ctx context.Context, arg CreateAppPasswordParams) (int64, error)
+	CreateCampaign(ctx context.Context, arg CreateCampaignParams) error
 	CreateCredential(ctx context.Context, arg CreateCredentialParams) error
 	CreateDNSConnection(ctx context.Context, arg CreateDNSConnectionParams) error
 	CreateDomain(ctx context.Context, arg CreateDomainParams) error
@@ -154,6 +156,7 @@ type Querier interface {
 	GetAppPasswordByKeyID(ctx context.Context, arg GetAppPasswordByKeyIDParams) (AppPassword, error)
 	GetAudience(ctx context.Context, arg GetAudienceParams) (Audience, error)
 	GetBlob(ctx context.Context, arg GetBlobParams) ([]byte, error)
+	GetCampaign(ctx context.Context, arg GetCampaignParams) (Campaign, error)
 	GetCertificate(ctx context.Context, arg GetCertificateParams) (DomainCertificate, error)
 	GetContact(ctx context.Context, arg GetContactParams) (GetContactRow, error)
 	GetCredential(ctx context.Context, arg GetCredentialParams) (Credential, error)
@@ -191,6 +194,9 @@ type Querier interface {
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
 	InsertAudience(ctx context.Context, arg InsertAudienceParams) error
+	// ON CONFLICT DO NOTHING is the idempotency of a fan-out batch: only rows
+	// that were really inserted come back, and only those are counted.
+	InsertCampaignRecipients(ctx context.Context, arg InsertCampaignRecipientsParams) ([]string, error)
 	// One statement for every row of a report: the arrays are zipped by unnest
 	// (they have the same length). COPY is not used because it does not apply
 	// row-level security.
@@ -209,6 +215,8 @@ type Querier interface {
 	ListAppPasswords(ctx context.Context, arg ListAppPasswordsParams) ([]AppPassword, error)
 	ListAudiences(ctx context.Context, arg ListAudiencesParams) ([]Audience, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
+	ListCampaignRecipientOutcomes(ctx context.Context, arg ListCampaignRecipientOutcomesParams) ([]ListCampaignRecipientOutcomesRow, error)
+	ListCampaigns(ctx context.Context, arg ListCampaignsParams) ([]Campaign, error)
 	// Cross-tenant through the SECURITY DEFINER function (the edge reconciler).
 	ListCertificateWork(ctx context.Context, arg ListCertificateWorkParams) ([]ListCertificateWorkRow, error)
 	ListCertificates(ctx context.Context, arg ListCertificatesParams) ([]DomainCertificate, error)
@@ -269,6 +277,9 @@ type Querier interface {
 	ListUserMemberships(ctx context.Context, arg ListUserMembershipsParams) ([]ListUserMembershipsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpointsParams) ([]WebhookEndpoint, error)
+	// FOR UPDATE: a pause or cancel that updates the row waits until the batch
+	// that read the status has committed.
+	LockCampaignStatus(ctx context.Context, arg LockCampaignStatusParams) (string, error)
 	// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
 	// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
 	LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error)
@@ -403,9 +414,14 @@ type Querier interface {
 	TouchOAuthClient(ctx context.Context, arg TouchOAuthClientParams) error
 	TouchOAuthGrant(ctx context.Context, arg TouchOAuthGrantParams) error
 	TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error)
+	// One conditional update: the row moves only from one of the given statuses
+	// and only to another one; the optional fields keep their value when null.
+	TransitionCampaign(ctx context.Context, arg TransitionCampaignParams) (Campaign, error)
 	UpdateAudience(ctx context.Context, arg UpdateAudienceParams) (Audience, error)
 	UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (Domain, error)
+	// Only a draft changes: the status condition is the whole state check.
+	UpdateDraftCampaign(ctx context.Context, arg UpdateDraftCampaignParams) (Campaign, error)
 	UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (Mailbox, error)
 	// Organization lifecycle (migration 00027). Every statement returns the
 	// row it changed in the same shape as GetOrganization.

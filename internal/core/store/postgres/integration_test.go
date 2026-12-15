@@ -77,6 +77,7 @@ var tenantTables = []string{
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
 	"mailbox_data_requests", "mailbox_shares", "templates", "template_versions",
 	"contacts", "audiences", "audience_members", "contact_import_jobs", "schedules", "schedule_slots",
+	"campaigns", "campaign_recipients",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -208,6 +209,7 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	seedSchedule(t, stores, dom, org.CreatedAt)
 	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
 	seedContacts(t, stores, org.ID, org.CreatedAt)
+	seedCampaign(t, stores, dom, org.CreatedAt)
 	seedTemplate := model.Template{
 		ID: model.NewTemplateID(uuid7(t)), OrgID: org.ID, Slug: "tpl-" + tag, Name: "Receipt",
 		Stream: model.StreamTransactional, CreatedAt: org.CreatedAt,
@@ -269,6 +271,28 @@ func seedContacts(t *testing.T, stores ports.Stores, org model.OrgID, createdAt 
 	require.NoError(t, stores.Contacts.CreateImportJob(ctx, org, model.ImportJob{
 		ID: jobID, OrgID: org, Provenance: model.ProvenanceUnknown, BlobKey: "contact-imports/" + string(jobID) + ".csv", SizeBytes: 1, CreatedAt: createdAt,
 	}))
+}
+
+// seedCampaign writes a campaign of an audience of its own and records one
+// contact as sent, which fills both campaigns and campaign_recipients.
+func seedCampaign(t *testing.T, stores ports.Stores, dom model.Domain, now time.Time) {
+	t.Helper()
+	ctx, org := t.Context(), dom.OrgID
+	audience := model.Audience{ID: model.NewAudienceID(uuid7(t)), OrgID: org, Name: "campaign-seed", Kind: model.AudienceStatic, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, stores.Contacts.CreateAudience(ctx, org, audience))
+	campaign := model.Campaign{
+		ID: model.NewCampaignID(uuid7(t)), OrgID: org, DomainID: dom.ID, AudienceID: audience.ID, Name: "Seed", TemplateSlug: "seed",
+		From: "news@" + dom.Name, Variables: map[string]any{"offer": "20%"}, Status: model.CampaignDraft, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, stores.Campaigns.CreateCampaign(ctx, org, campaign))
+	_, err := stores.Campaigns.TransitionCampaign(ctx, org, campaign.ID, model.CampaignTransition{
+		From: []model.CampaignStatus{model.CampaignDraft}, To: model.CampaignFanningOut, At: now, StartedAt: now,
+	})
+	require.NoError(t, err)
+	_, err = stores.Campaigns.RecordCampaignBatch(ctx, org, campaign.ID, model.CampaignBatch{
+		Recipients: []model.CampaignRecipient{{ContactID: model.NewContactID(uuid7(t)), Outcome: model.OutcomeSent}}, At: now,
+	})
+	require.NoError(t, err)
 }
 
 // seedMembers writes the identity plane's tenant rows of org (a member and

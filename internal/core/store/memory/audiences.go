@@ -130,6 +130,7 @@ func (s *view) DeleteAudience(ctx context.Context, orgID model.OrgID, id model.A
 	delete(s.audiences, id)
 	delete(s.audienceNames, audienceNameKey{orgID, a.Name})
 	delete(s.members, id)
+	s.clearAudienceCampaigns(id)
 	return nil
 }
 
