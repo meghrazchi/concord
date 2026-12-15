@@ -6,7 +6,7 @@
 //
 // Idempotency: the file is the record. Opening it reads the keys already
 // written, so a restart never writes a key twice. One process owns a file:
-// replicas must not share it (docs/OPERATIONS.md section 11).
+// replicas must not share it (docs/OPERATIONS.md section 6, billing export).
 package file
 
 import (

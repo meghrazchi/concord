@@ -31,6 +31,7 @@ type fakeAdmin struct {
 	code   corev1.SuspensionCode
 	domain string
 	ready  bool
+	plan   string
 }
 
 func (f *fakeAdmin) SetDomainTrackingCertificate(_ context.Context, r *connect.Request[corev1.SetDomainTrackingCertificateRequest]) (*connect.Response[corev1.SetDomainTrackingCertificateResponse], error) {
@@ -40,6 +41,17 @@ func (f *fakeAdmin) SetDomainTrackingCertificate(_ context.Context, r *connect.R
 		return nil, f.err
 	}
 	return connect.NewResponse(&corev1.SetDomainTrackingCertificateResponse{Domain: &corev1.Domain{Name: r.Msg.GetDomain(), TrackingCertificateReady: r.Msg.GetReady()}}), nil
+}
+
+func (f *fakeAdmin) SetOrganizationPlan(_ context.Context, r *connect.Request[corev1.SetOrganizationPlanRequest]) (*connect.Response[corev1.SetOrganizationPlanResponse], error) {
+	f.note("plan", r.Msg.GetOrgId(), r.Header())
+	f.plan = r.Msg.GetPlan()
+	if f.err != nil {
+		return nil, f.err
+	}
+	return connect.NewResponse(&corev1.SetOrganizationPlanResponse{Organization: &corev1.Organization{
+		Id: r.Msg.GetOrgId(), Slug: "acme", Plan: r.Msg.GetPlan(),
+	}}), nil
 }
 
 func (f *fakeAdmin) note(method, org string, h http.Header) {
@@ -205,6 +217,44 @@ func TestAdminTrackingCertificateFailures(t *testing.T) {
 	assert.Equal(t, ctl.ExitOK, code)
 
 	code, _, errOut = runAdmin(t, map[string]string{"CONCORD_CORE_URL": env["CONCORD_CORE_URL"]}, "domain", "tracking-certificate", "acme.com")
+	assert.Equal(t, ctl.ExitUsage, code)
+	assert.Contains(t, errOut, "CONCORD_ADMIN_TOKEN")
+}
+
+func TestAdminSetPlan(t *testing.T) {
+	t.Parallel()
+	core := &fakeAdmin{}
+	env := map[string]string{"CONCORD_CORE_URL": adminServer(t, core), "CONCORD_ADMIN_TOKEN": adminToken}
+
+	code, out, errOut := runAdmin(t, env, "org", "plan", "--plan", "starter", "org_1")
+	require.Equal(t, ctl.ExitOK, code, errOut)
+	assert.Equal(t, "plan: org_1 (acme) is now on plan starter\n", out)
+	assert.Equal(t, "starter", core.plan)
+	assert.Equal(t, "org_1", core.orgID)
+	assert.Equal(t, "Bearer "+adminToken, core.auth)
+}
+
+func TestAdminSetPlanFailures(t *testing.T) {
+	t.Parallel()
+	core := &fakeAdmin{err: connect.NewError(connect.CodeInvalidArgument, assert.AnError)}
+	env := map[string]string{"CONCORD_CORE_URL": adminServer(t, core), "CONCORD_ADMIN_TOKEN": adminToken}
+
+	code, _, errOut := runAdmin(t, env, "org", "plan", "--plan", "platinum", "org_1")
+	assert.Equal(t, ctl.ExitError, code)
+	assert.Contains(t, errOut, "invalid_argument")
+	assert.NotContains(t, errOut, adminToken)
+
+	code, _, errOut = runAdmin(t, env, "org", "plan", "org_1")
+	assert.Equal(t, ctl.ExitUsage, code)
+	assert.Contains(t, errOut, "--plan")
+
+	code, _, _ = runAdmin(t, env, "org", "plan", "--plan", "free")
+	assert.Equal(t, ctl.ExitUsage, code)
+
+	code, _, _ = runAdmin(t, env, "org", "plan", "-h")
+	assert.Equal(t, ctl.ExitOK, code)
+
+	code, _, errOut = runAdmin(t, map[string]string{"CONCORD_CORE_URL": env["CONCORD_CORE_URL"]}, "org", "plan", "--plan", "free", "org_1")
 	assert.Equal(t, ctl.ExitUsage, code)
 	assert.Contains(t, errOut, "CONCORD_ADMIN_TOKEN")
 }

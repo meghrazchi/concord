@@ -23,6 +23,7 @@ const EnvAdminToken = "CONCORD_ADMIN_TOKEN"
 const minAdminTokenBytes = 32
 
 const adminUsage = `Usage: concordctl admin org <suspend|resume|restore> [flags] <org_id>
+       concordctl admin org plan --plan <name> <org_id>
        concordctl admin domain tracking-certificate --ready=<true|false> <domain>
 
 Platform staff actions on an organization (ADR-026, docs/OPERATIONS.md).
@@ -36,6 +37,12 @@ every core replica at once.
   resume                 Lift a suspension (a pending deletion still locks it).
   restore                Cancel a pending deletion, within the 30-day grace
                          period.
+
+  plan --plan <name>     Assign a plan of the catalog (free, starter, growth,
+                         scale, restricted; internal/core/plan/plans.yaml).
+                         Its limits apply to the next send. Non-payment moves
+                         an organization to restricted; nothing is deleted
+                         (ADR-027, docs/OPERATIONS.md section 6, billing export).
 
   domain tracking-certificate
                          Mark whether the TLS certificate for the domain's
@@ -63,6 +70,9 @@ var suspensionCodes = map[string]corev1.SuspensionCode{
 func runAdmin(ctx context.Context, args []string, sio IO) int {
 	if len(args) >= 2 && args[0] == "domain" && args[1] == "tracking-certificate" {
 		return runAdminTrackingCertificate(ctx, args[2:], sio)
+	}
+	if len(args) >= 2 && args[0] == "org" && args[1] == "plan" {
+		return runAdminSetPlan(ctx, args[2:], sio)
 	}
 	if len(args) < 2 || args[0] != "org" {
 		printText(sio.Stderr, adminUsage)
@@ -220,5 +230,42 @@ func runAdminTrackingCertificate(ctx context.Context, args []string, sio IO) int
 		return ExitError
 	}
 	printText(sio.Stdout, fmt.Sprintf("%s: tracking certificate ready=%t\n", res.Msg.GetDomain().GetName(), res.Msg.GetDomain().GetTrackingCertificateReady()))
+	return ExitOK
+}
+
+// runAdminSetPlan assigns a plan to an organization.
+func runAdminSetPlan(ctx context.Context, args []string, sio IO) int {
+	const command = "org plan"
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.Usage = func() { printText(sio.Stderr, adminUsage) }
+	planName := flags.String("plan", "", "plan name from the catalog")
+	timeout := flags.Duration("timeout", 30*time.Second, "timeout of the call")
+	flags.SetOutput(sio.Stderr)
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return ExitOK
+		}
+		return ExitUsage
+	}
+	if flags.NArg() != 1 || *planName == "" {
+		return adminUsageError(sio, command, "give --plan and exactly one organization ID")
+	}
+	orgID := strings.TrimSpace(flags.Arg(0))
+	base, token, err := adminConfig(sio)
+	if err != nil {
+		return adminUsageError(sio, command, err.Error())
+	}
+	client := corev1connect.NewAdminServiceClient(coreHTTPClient(sio), base)
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	req := connect.NewRequest(&corev1.SetOrganizationPlanRequest{OrgId: orgID, Plan: *planName})
+	authn.SetBearerToken(req.Header(), token)
+	res, err := client.SetOrganizationPlan(ctx, req)
+	if err != nil {
+		printText(sio.Stderr, fmt.Sprintf("concordctl admin %s: the core refused: %s\n", command, errorText(err)))
+		return ExitError
+	}
+	org := res.Msg.GetOrganization()
+	printText(sio.Stdout, fmt.Sprintf("plan: %s (%s) is now on plan %s\n", org.GetId(), org.GetSlug(), org.GetPlan()))
 	return ExitOK
 }
