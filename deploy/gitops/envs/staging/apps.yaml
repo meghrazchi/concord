@@ -66,6 +66,7 @@ enabled:
   concord-api: true
   concord-smtp: true
   concord-worker: true
+  concord-scheduler: true
   concord-mcp: true
   clamav: true
   # The send path's infrastructure: the validating resolver and the outbound

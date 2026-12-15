@@ -1,0 +1,10 @@
+apiVersion: v2
+name: concord-scheduler
+description: "Concord scheduler: runs due scheduled sends under fencing tokens"
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: concord-lib
+    version: 0.1.0
+    repository: file://../concord-lib

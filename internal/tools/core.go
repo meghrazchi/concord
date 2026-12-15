@@ -35,6 +35,8 @@ type Core struct {
 	Feedback corev1connect.FeedbackServiceClient
 	// Inbox manages mailboxes, aliases and inbound routes.
 	Inbox corev1connect.InboxServiceClient
+	// Schedules creates, lists and cancels scheduled sends.
+	Schedules corev1connect.ScheduleServiceClient
 	// Contacts manages the contact book and audiences.
 	Contacts corev1connect.ContactServiceClient
 	// Templates validates email templates.
@@ -60,6 +62,7 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Reputation:   corev1connect.NewReputationServiceClient(httpClient, baseURL, opts...),
 		Feedback:     corev1connect.NewFeedbackServiceClient(httpClient, baseURL, opts...),
 		Inbox:        corev1connect.NewInboxServiceClient(httpClient, baseURL, opts...),
+		Schedules:    corev1connect.NewScheduleServiceClient(httpClient, baseURL, opts...),
 		Contacts:     corev1connect.NewContactServiceClient(httpClient, baseURL, opts...),
 		Templates:    corev1connect.NewTemplateServiceClient(httpClient, baseURL, opts...),
 	}

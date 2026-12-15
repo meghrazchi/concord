@@ -155,6 +155,7 @@ var (
 	_ ports.RetentionStore     = (*view)(nil)
 	_ ports.FeedbackStore      = (*view)(nil)
 	_ ports.InboxStore         = (*view)(nil)
+	_ ports.ScheduleStore      = (*view)(nil)
 	_ ports.TemplateStore      = (*view)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)

@@ -20,6 +20,10 @@ x-worker-token: &worker-token "concord-dev-worker-token-not-for-prod"   # gitlea
 # IdentityService (CONCORD_CONSOLE_TOKEN); it must differ from the worker's.
 x-console-token: &console-token "concord-dev-console-token-not-for-prod"   # gitleaks:allow
 
+# DEV ONLY service token concord-scheduler presents to the core's
+# SchedulerService (CONCORD_SCHEDULER_TOKEN); it must differ from the others.
+x-scheduler-token: &scheduler-token "concord-dev-scheduler-token-not-for-prod"   # gitleaks:allow
+
 x-env-common: &env-common
   CONCORD_ENV: dev
   CONCORD_LOG_LEVEL: ${CONCORD_LOG_LEVEL:-info}
@@ -187,6 +191,7 @@ services:
       CONCORD_INVALIDATION_DRIVER: nats
       CONCORD_NATS_URL: nats://nats:4222
       CONCORD_WORKER_TOKEN: *worker-token
+      CONCORD_SCHEDULER_TOKEN: *scheduler-token
       CONCORD_RELAY_ADDR: mailpit:1025
       CONCORD_RELAY_TLS: none
       # DEV ONLY VERP keyring (one 32+ byte secret). With it the core serves
@@ -253,6 +258,20 @@ services:
       - "127.0.0.1:9094:9090"
     depends_on:
       nats: {condition: service_healthy}
+      concord-core: {condition: service_started}
+
+  # Runs due scheduled sends (POST /v1/schedules) against the core.
+  concord-scheduler:
+    <<: *service
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/scheduler:latest
+    environment:
+      <<: *env-common
+      CONCORD_SERVICE_NAME: concord-scheduler
+      CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_SCHEDULER_TOKEN: *scheduler-token
+    ports:
+      - "127.0.0.1:9096:9090"
+    depends_on:
       concord-core: {condition: service_started}
 
   concord-api:

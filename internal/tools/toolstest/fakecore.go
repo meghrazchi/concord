@@ -54,6 +54,7 @@ type Core struct {
 	corev1connect.UnimplementedDNSProviderServiceHandler
 	corev1connect.UnimplementedFeedbackServiceHandler
 	corev1connect.UnimplementedInboxServiceHandler
+	corev1connect.UnimplementedScheduleServiceHandler
 	corev1connect.UnimplementedContactServiceHandler
 	corev1connect.UnimplementedTemplateServiceHandler
 
@@ -104,6 +105,8 @@ type Core struct {
 	// query; SearchQueries records the queries.
 	MailHits      []*corev1.MailHit
 	SearchQueries []string
+	// Schedules back the ScheduleService, newest first.
+	Schedules []*corev1.Schedule
 
 	// Contacts and ContactAudiences back the contact tools; ContactUpserts records
 	// the UpsertContact requests.
@@ -111,16 +114,17 @@ type Core struct {
 	ContactAudiences []*corev1.Audience
 	contactUpserts   []proto.Message
 
-	authCalls     int
-	audits        []*corev1.RecordEventRequest
-	sends         []*corev1.SendMessageRequest
-	applyRequests []*corev1.ApplyDNSPlanRequest
-	rotations     []*corev1.RotateDKIMRequest
-	domainUpdates []*corev1.UpdateDomainRequest
-	inboxWrites   []proto.Message
-	bearers       []string
-	validations   []*corev1.ValidateTemplateRequest
-	listDomains   int
+	authCalls       int
+	audits          []*corev1.RecordEventRequest
+	sends           []*corev1.SendMessageRequest
+	applyRequests   []*corev1.ApplyDNSPlanRequest
+	rotations       []*corev1.RotateDKIMRequest
+	domainUpdates   []*corev1.UpdateDomainRequest
+	inboxWrites     []proto.Message
+	scheduleCreates []*corev1.CreateScheduleRequest
+	bearers         []string
+	validations     []*corev1.ValidateTemplateRequest
+	listDomains     int
 }
 
 // NewCore returns an empty fake core.
@@ -198,6 +202,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewDNSProviderServiceHandler(c))
 	mux.Handle(corev1connect.NewFeedbackServiceHandler(c))
 	mux.Handle(corev1connect.NewInboxServiceHandler(c))
+	mux.Handle(corev1connect.NewScheduleServiceHandler(c))
 	mux.Handle(corev1connect.NewContactServiceHandler(c))
 	mux.Handle(corev1connect.NewTemplateServiceHandler(c))
 	return mux

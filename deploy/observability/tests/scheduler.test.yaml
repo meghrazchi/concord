@@ -1,0 +1,80 @@
+# promtool unit tests for ../rules/alerts/concord-scheduler.yaml.
+rule_files:
+  - ../rules/alerts/concord-scheduler.yaml
+evaluation_interval: 1m
+tests:
+  - name: runs starting over five minutes late warn after ten minutes
+    interval: 1m
+    input_series:
+      # Every run starts in the 900 s bucket: p95 is far above 300 s.
+      - series: 'concord_scheduler_start_lag_seconds_bucket{le="300"}'
+        values: '0x30'
+      - series: 'concord_scheduler_start_lag_seconds_bucket{le="900"}'
+        values: '0+10x30'
+      - series: 'concord_scheduler_start_lag_seconds_bucket{le="+Inf"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ConcordSchedulerStartLagHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordSchedulerStartLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Scheduled sends start more than five minutes after they are due (p95).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
+
+  - name: failing claims page after ten minutes, healthy claims do not
+    interval: 1m
+    input_series:
+      - series: 'concord_scheduler_polls_total{result="ok"}'
+        values: '0+12x5 60x25'
+      - series: 'concord_scheduler_polls_total{result="error"}'
+        values: '0x5 0+12x25'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ConcordSchedulerCannotClaim
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordSchedulerCannotClaim
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P2}
+            exp_annotations:
+              summary: More than half of concord-scheduler's claims to the Mail Core fail; no scheduled send is starting.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
+
+  - name: a steady stream of stale leases warns, a few do not
+    interval: 1m
+    input_series:
+      - series: 'concord_scheduler_stale_lease_total{operation="renew"}'
+        values: '0+2x40'
+      - series: 'concord_scheduler_stale_lease_total{operation="execute"}'
+        values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ConcordSchedulerStaleLeases
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, operation: renew}
+            exp_annotations:
+              summary: The Mail Core keeps rejecting concord-scheduler calls as LEASE_STALE (renew).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
+
+  - name: an abandoned run warns once, then clears
+    interval: 5m
+    input_series:
+      - series: 'concord_core_schedule_runs_total{kind="cron",outcome="abandoned"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'concord_core_schedule_runs_total{kind="cron",outcome="sent"}'
+        values: '0+5x24'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ConcordScheduleRunsAbandoned
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, kind: cron}
+            exp_annotations:
+              summary: Scheduled cron runs were abandoned because the send path stayed unavailable.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/scheduler.md
+      - eval_time: 100m
+        alertname: ConcordScheduleRunsAbandoned
+        exp_alerts: []

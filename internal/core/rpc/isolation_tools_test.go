@@ -139,6 +139,16 @@ func toolCases() map[string]toolCase {
 				})}}
 			},
 		},
+		"schedules.create": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"domain": victim.domainID, "kind": "cron", "cron_expr": "0 9 * * *", "from": "ceo@" + victim.domainName,
+				"recipients": []string{"ana@example.org"}, "subject": "x", "text": "x", "idempotency_key": attackKeyPlaceholder, "confirm": true,
+			})}}
+		}},
+		"schedules.list": scopedTool(map[string]any{}),
+		"schedules.cancel": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"schedule_id": victim.scheduleID})}}
+		}},
 		"suppressions.check": {outcome: outcomeScoped, inputs: func(_, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{"email": victim.email}), mustShow: `"suppressed":false`}}
 		}},

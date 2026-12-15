@@ -138,6 +138,17 @@ type Services struct {
 	// InboxSync serves the inbox-only InboxSyncService.
 	InboxSync corev1connect.InboxSyncServiceHandler
 
+	// Schedules serves the tenant ScheduleService.
+	Schedules corev1connect.ScheduleServiceHandler
+	// SchedulerAuthenticator authenticates concord-scheduler
+	// (CONCORD_SCHEDULER_TOKEN); required when Scheduler is set. Separate,
+	// like the edge's, so no other service token reaches SchedulerService
+	// and the scheduler token reaches nothing else.
+	SchedulerAuthenticator ServiceAuthenticator
+	// Scheduler serves the scheduler-only SchedulerService (claim, execute
+	// and renew under a fencing epoch).
+	Scheduler corev1connect.SchedulerServiceHandler
+
 	// RelayAuthenticator authenticates the mailbox relay of concord-smtp
 	// (CONCORD_RELAY_TOKEN); required when Relay is set. Separate, like the
 	// edge's, so no tenant key and no other service token reaches
@@ -189,6 +200,9 @@ func (s *Services) validateInboxServices() error {
 	}
 	if s.Relay != nil && s.RelayAuthenticator == nil {
 		return errors.New("rpc: MailboxRelayService requires a RelayAuthenticator")
+	}
+	if s.Scheduler != nil && s.SchedulerAuthenticator == nil {
+		return errors.New("rpc: SchedulerService requires a SchedulerAuthenticator")
 	}
 	return nil
 }
@@ -269,6 +283,9 @@ func mountServiceOnly(mux *http.ServeMux, services *Services, opts []connect.Han
 	if services.InboxSync != nil {
 		mux.Handle(corev1connect.NewInboxSyncServiceHandler(services.InboxSync, withServiceAuth(services.InboxAuthenticator, IdentityReadMaxBytes)...))
 	}
+	if services.Scheduler != nil {
+		mux.Handle(corev1connect.NewSchedulerServiceHandler(services.Scheduler, withServiceAuth(services.SchedulerAuthenticator, IdentityReadMaxBytes)...))
+	}
 	if services.Relay != nil {
 		mux.Handle(corev1connect.NewMailboxRelayServiceHandler(services.Relay, withServiceAuth(services.RelayAuthenticator, DefaultReadMaxBytes)...))
 	}
@@ -327,5 +344,8 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	}
 	if services.Inbox != nil {
 		mux.Handle(corev1connect.NewInboxServiceHandler(services.Inbox, all...))
+	}
+	if services.Schedules != nil {
+		mux.Handle(corev1connect.NewScheduleServiceHandler(services.Schedules, all...))
 	}
 }

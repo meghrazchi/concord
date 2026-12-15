@@ -36,6 +36,8 @@ const (
 	DomainNotVerified   Reason = "DOMAIN_NOT_VERIFIED"
 	DomainNotAligned    Reason = "DOMAIN_NOT_ALIGNED"
 	DomainInUse         Reason = "DOMAIN_IN_USE"
+	LeaseStale          Reason = "LEASE_STALE"
+	ScheduleState       Reason = "SCHEDULE_STATE_CONFLICT"
 	TrackingNotReady    Reason = "TRACKING_NOT_READY"
 	TemplateInvalid     Reason = "TEMPLATE_INVALID"
 	TemplateNotFound    Reason = "TEMPLATE_NOT_FOUND"
@@ -144,6 +146,16 @@ var table = []Info{
 		DomainInUse, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther,
 		false,
 		"Delete the domain's mailboxes, aliases and inbound routes first, then delete the domain.",
+	},
+	{
+		// Aborted, not FailedPrecondition: the caller (concord-scheduler)
+		// holds a claim that another claim replaced, and drops it.
+		LeaseStale, connect.CodeAborted, http.StatusConflict, smtpPermanentOther, false,
+		"The lease epoch is no longer the schedule's: another scheduler claimed it, or it was paused or canceled; drop this run.",
+	},
+	{
+		ScheduleState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The schedule's status does not allow this change; read it, then pause, resume or cancel only from a status that allows it.",
 	},
 	{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,

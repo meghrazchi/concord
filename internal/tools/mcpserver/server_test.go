@@ -128,7 +128,7 @@ func TestConformanceListAndCall(t *testing.T) {
 		"domains.apply_dns", "domains.get", "domains.get_dns_plan", "domains.rotate_dkim", "domains.update_settings", "domains.verify_dns",
 		"emails.search",
 		"inbox.create_alias", "inbox.create_mailbox", "inbox.list_aliases", "inbox.list_inbound_routes", "inbox.list_mailboxes",
-		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "templates.validate", "usage.get",
+		"messages.get_status", "messages.lint", "schedules.cancel", "schedules.create", "schedules.list", "send.transactional", "suppressions.check", "templates.validate", "usage.get",
 	}, toolNames(t, all))
 
 	dnsOnly := connectClient(t, testEnv, testEnv.fake.AddKey(t, authn.KindLive, "dns:read"), nil)

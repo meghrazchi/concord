@@ -27,6 +27,8 @@ const (
 	Inbox Workload = "concord-inbox"
 	// InboxReconciler is the reconciler role of concord-inbox.
 	InboxReconciler Workload = "concord-inbox-reconciler"
+	// Scheduler is concord-scheduler: it claims due schedules and runs them.
+	Scheduler Workload = "concord-scheduler"
 	// Operator is the identity of staff running concordctl from outside the
 	// cluster (kubectl port-forward). Its token is minted on demand with
 	// `kubectl create token`, so it never reaches the core through the mesh
@@ -228,6 +230,20 @@ var allowList = map[string][]Workload{
 
 	// MailScanService
 	corev1connect.MailScanServiceScanMessageProcedure: {Operator},
+
+	// ScheduleService
+	corev1connect.ScheduleServiceCreateScheduleProcedure: {API, MCP},
+	corev1connect.ScheduleServiceGetScheduleProcedure:    {API},
+	corev1connect.ScheduleServiceListSchedulesProcedure:  {API, MCP},
+	corev1connect.ScheduleServicePauseScheduleProcedure:  {API},
+	corev1connect.ScheduleServiceResumeScheduleProcedure: {API},
+	corev1connect.ScheduleServiceCancelScheduleProcedure: {API, MCP},
+
+	// SchedulerService: concord-scheduler only. It leases due schedules under a
+	// fencing epoch and runs them; nothing else may name an epoch.
+	corev1connect.SchedulerServiceClaimDueSchedulesProcedure:  {Scheduler},
+	corev1connect.SchedulerServiceExecuteScheduleRunProcedure: {Scheduler},
+	corev1connect.SchedulerServiceRenewScheduleLeaseProcedure: {Scheduler},
 
 	// SuppressionService
 	corev1connect.SuppressionServiceCheckSuppressionProcedure:  {API, MCP},

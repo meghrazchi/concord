@@ -324,6 +324,10 @@ concord:
     wave: 1
   concord-worker:
     wave: 1
+  # Runs due scheduled sends against the core (ARCHITECTURE.md 4.5); it
+  # follows the core it calls.
+  concord-scheduler:
+    wave: 1
   concord-mcp:
     wave: 2
   # The scanner of the core's attachments and the inbox's MTA hook
@@ -375,6 +379,7 @@ valueFiles:
   concord-api: [concord-api.values.yaml]
   concord-smtp: [concord-smtp.values.yaml]
   concord-worker: [concord-worker.values.yaml]
+  concord-scheduler: [concord-scheduler.values.yaml]
   concord-mcp: [concord-mcp.values.yaml]
   clamav: [clamav.values.yaml]
   concord-inbox: [concord-inbox.values.yaml]

@@ -97,6 +97,7 @@ var exemptServices = map[string]serviceExemption{
 	"concord.core.v1.InboxSyncService":      {reason: reasonServiceToken + ": concord-inbox reconciling mailboxes"},
 	"concord.core.v1.EdgeService":           {reason: reasonServiceToken + ": public edge routes (unsubscribe, MTA-STS, mail client config); unsubscribe tokens are signed per organization"},
 	"concord.core.v1.CertificateService":    {reason: reasonServiceToken + ": the edge obtaining per-domain certificates; the host names its domain, and each decision and key is bound to that domain's organization", test: "internal/core/certificate:TestDecideRefusesEveryCaseThatMustNotIssue"},
+	"concord.core.v1.SchedulerService":      {reason: reasonServiceToken + ": concord-scheduler claiming and running due schedules under a fencing epoch; every call names the organization of the schedule", test: "internal/core/schedule:TestExecuteNeedsTheOrganizationOfTheSchedule"},
 	"concord.core.v1.IdentityService":       {reason: reasonConsole + " (sign-in, sessions, members and invitations)", test: "internal/core/rpc:TestCrossTenantConsoleOrgAccess"},
 	"concord.core.v1.OAuthService":          {reason: reasonConsole + " (grants belong to a user)", test: "internal/core/oauth:TestCrossTenantIsolation"},
 	"concord.core.v1.OrganizationService":   {reason: reasonConsole + " (get, update, delete)", test: "internal/core/rpc:TestCrossTenantConsoleOrgAccess"},
@@ -109,7 +110,7 @@ func isolationRegistry() map[string]isolationEntry {
 	registry := map[string]isolationEntry{}
 	for _, add := range []func(map[string]isolationEntry){
 		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases, addTemplateCases,
-		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases,
+		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases,
 	} {
 		add(registry)
 	}
@@ -475,4 +476,34 @@ func addInboxCases(registry map[string]isolationEntry) {
 // ABORTED, in whichever order the registry map is walked.
 func attackKey(caller isolationOrg, attack string) string {
 	return "attack-" + caller.label + "-" + attack
+}
+
+func addScheduleCases(registry map[string]isolationEntry) {
+	schedule := func(rpcName string, call func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error)) {
+		registry[procedure("concord.core.v1.ScheduleService", rpcName)] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+			return call(ctx, s, caller.key, victim)
+		})
+	}
+	schedule("GetSchedule", func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error) {
+		return invoke(ctx, key, s.schedules.GetSchedule, &corev1.GetScheduleRequest{Id: v.scheduleID})
+	})
+	schedule("PauseSchedule", func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error) {
+		return invoke(ctx, key, s.schedules.PauseSchedule, &corev1.PauseScheduleRequest{Id: v.scheduleID})
+	})
+	schedule("ResumeSchedule", func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error) {
+		return invoke(ctx, key, s.schedules.ResumeSchedule, &corev1.ResumeScheduleRequest{Id: v.scheduleID})
+	})
+	schedule("CancelSchedule", func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error) {
+		return invoke(ctx, key, s.schedules.CancelSchedule, &corev1.CancelScheduleRequest{Id: v.scheduleID})
+	})
+	schedule("CreateSchedule", func(ctx context.Context, s *isolationStack, key string, v isolationOrg) (proto.Message, error) {
+		return invoke(ctx, key, s.schedules.CreateSchedule, &corev1.CreateScheduleRequest{
+			DomainId: v.domainID, Kind: corev1.ScheduleKind_SCHEDULE_KIND_ONE_OFF, RunTime: timestamppb.New(identEpoch.Add(time.Hour)),
+			Payload:        &corev1.SchedulePayload{From: "x@" + v.domainName, Recipients: []*corev1.ScheduleRecipient{{Email: "a@example.org"}}, Subject: "s", Text: "t"},
+			IdempotencyKey: "attack",
+		})
+	})
+	registry[corev1connect.ScheduleServiceListSchedulesProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.schedules.ListSchedules, &corev1.ListSchedulesRequest{})
+	})
 }

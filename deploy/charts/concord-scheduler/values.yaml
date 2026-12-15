@@ -1,0 +1,138 @@
+# concord-scheduler (ARCHITECTURE.md section 4.5): the adapter that asks the
+# Mail Core for due schedules and runs each under the fencing epoch of its
+# claim. It has no database and no public port: it only calls the core, and
+# every replica is interchangeable (a schedule is leased to one replica at a
+# time; a stale replica is refused with LEASE_STALE).
+#
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-scheduler.values.yaml. Images are
+# referenced by digest.
+replicaCount: 2
+
+image:
+  repository: ghcr.io/meghrazchi/concord/github.com/meghrazchi/concord/cmd/scheduler
+  # sha256:<64 hex>; when set it wins over tag. An empty tag means the chart appVersion.
+  digest: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Trust the internal CA (concord-platform) for TLS to the core.
+trustInternalCA: true
+
+# Bump after rotating a secret in OpenBao: secrets reach the pods as
+# environment variables, so the pods must restart to read the new value.
+secretsRevision: ""
+
+# No public port: the scheduler only calls the core.
+ports: []
+
+# Admin listener (/livez /readyz /metrics). Never exposed by the Service.
+adminPort: 9090
+
+# Plain environment variables; secrets are refused here. Every variable
+# cmd/scheduler reads is set or documented below (scripts/check-env-wiring.sh).
+env:
+  CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_CORE_URL: http://concord-core:80
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  # CONCORD_SERVICE_NAME defaults to concord-scheduler.
+  # Long enough to finish the runs in flight (CONCORD_SCHEDULER_SHUTDOWN_GRACE).
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 0s
+  CONCORD_SHUTDOWN_TIMEOUT: 30s
+  # Polling and run tuning (docs/OPERATIONS.md "Scheduler"); unset values
+  # take the defaults shown.
+  # CONCORD_SCHEDULER_POLL_INTERVAL: 5s
+  # CONCORD_SCHEDULER_POLL_JITTER: "0.2"
+  # CONCORD_SCHEDULER_CLAIM_BATCH: "20"
+  # CONCORD_SCHEDULER_CONCURRENCY: "8"
+  # CONCORD_SCHEDULER_RUN_TIMEOUT: 5m
+  # CONCORD_SCHEDULER_RENEW_INTERVAL: 30s
+  # CONCORD_SCHEDULER_CALL_TIMEOUT: 15s
+  # CONCORD_SCHEDULER_SHUTDOWN_GRACE: 25s
+
+secretEnv:
+  # The one service token the core's SchedulerService accepts (the same
+  # OpenBao value as the core's CONCORD_SCHEDULER_TOKEN).
+  CONCORD_SCHEDULER_TOKEN:
+    secretName: concord-scheduler-token
+    key: token
+
+secretFiles: []
+
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  existing: []
+  secrets:
+    concord-scheduler-token:
+      remoteKey: concord/shared/service-tokens
+      keys: {token: scheduler}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+preStopSleepSeconds: 5
+# preStop + drain delay + CONCORD_SHUTDOWN_TIMEOUT + margin.
+terminationGracePeriodSeconds: 50
+
+podDisruptionBudget:
+  maxUnavailable: 1
+
+autoscaling:
+  enabled: false
+
+keda:
+  enabled: false
+
+rollout:
+  enabled: false
+
+serviceAccount:
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+
+networkPolicy:
+  enabled: true
+  monitoringNamespace: monitoring
+  # Nothing calls the scheduler: no ingress except the admin port, which the
+  # monitoring namespace scrapes.
+  ingressFrom: []
+  extraIngressFrom: []
+  egressTo:
+    - {app: concord-core, ports: [8080]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
+
+# The projected service account token this workload presents to the Mail
+# Core in the Concord-Workload-Token header, so the core can check the caller
+# against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod
+# template mounts it and sets CONCORD_WORKLOAD_TOKEN_FILE to <mountPath>/token;
+# kubelet rotates the file and the client re-reads it every minute.
+workloadToken:
+  enabled: true
+  audience: concord-core
+  expirationSeconds: 600
+  mountPath: /var/run/secrets/concord/workload

@@ -122,6 +122,10 @@ func noArgs(isolationOrg) map[string]string { return nil }
 
 func domainArgs(v isolationOrg) map[string]string { return map[string]string{"id": v.domainID} }
 
+func scheduleArgs(v isolationOrg) map[string]string {
+	return map[string]string{"id": v.scheduleID}
+}
+
 func mailboxArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.domainID, "mailbox_id": v.mailboxID}
 }
@@ -205,6 +209,13 @@ func restCases() []restCase {
 		restRoute("DELETE", "/v1/webhooks/{id}", idArgs(func(v isolationOrg) string { return v.endpointID }), denied),
 		restRoute("GET", "/v1/webhooks/{id}/deliveries", idArgs(func(v isolationOrg) string { return v.endpointID }), denied),
 		restRoute("POST", "/v1/webhooks/deliveries/{id}/replay", idArgs(func(v isolationOrg) string { return v.deliveryID }), denied),
+		// Schedules.
+		restRoute("POST", "/v1/schedules", noArgs, denied).withBody(`{"domain_id":"{victim_domain_id}","kind":"cron","cron_expr":"0 9 * * *","timezone":"UTC","payload":{"from":"ceo@{victim_domain}","recipients":[{"email":"ana@example.org"}],"subject":"x","text":"x"}}`),
+		restRoute("GET", "/v1/schedules", noArgs, scoped),
+		restRoute("GET", "/v1/schedules/{id}", scheduleArgs, denied),
+		restRoute("POST", "/v1/schedules/{id}/pause", scheduleArgs, denied),
+		restRoute("POST", "/v1/schedules/{id}/resume", scheduleArgs, denied),
+		restRoute("DELETE", "/v1/schedules/{id}", scheduleArgs, denied),
 		restRoute("GET", "/v1/usage", noArgs, scoped),
 		restRoute("GET", "/v1/reputation", noArgs, scoped),
 

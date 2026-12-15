@@ -388,7 +388,10 @@ func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
+	// A rune is at most utf8.UTFMax bytes: step back over at most that many
+	// continuation bytes, so a run of stray bytes (invalid UTF-8) cannot
+	// shrink the result far below n.
+	for back := 0; back < utf8.UTFMax-1 && n > 0 && !utf8.RuneStart(s[n]); back++ {
 		n--
 	}
 	return s[:n]

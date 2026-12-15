@@ -56,7 +56,7 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
 | 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
 | 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
-| 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes) | No, change the state first |
+| 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
 | 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
@@ -105,6 +105,47 @@ curl -s https://api.concord.example/v1/messages/lint \
 ```
 
 `verdict` is what the send would get: `pass`, `warn` (sent with a warning) or `reject` (`CONTENT_REJECTED`). `reject_score` depends on the trust tier (5 on probation, 10 otherwise by default). `spam` (Rspamd score, symbols and verdict, possibly `unavailable`) is present only when the external scorer runs for your organization. The same check is `MessageService.LintMessage`, the MCP tool `messages.lint` and `Client.Lint` in `pkg/concord`.
+
+## 3a. Scheduled sends
+
+A schedule sends one message per recipient later, from a verified domain of your organization, on the transactional stream. Each message is sent when its run starts, through the same send path as `POST /v1/send/transactional`: suppression, policy gates, the domain's state and the sending budget all apply **then**, not when the schedule is created. A schedule that was valid when created can therefore be refused later (for example `SUPPRESSED` for a recipient who unsubscribed in between); the refusal is recorded on the schedule, never retried as a different message.
+
+```bash
+curl -s https://api.concord.example/v1/schedules \
+  -H "Authorization: Bearer $CONCORD_API_KEY" \
+  -H "Idempotency-Key: weekly-digest-1" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "domain_id": "dom_01JE…",
+    "kind": "cron",
+    "cron_expr": "0 9 * * 1",
+    "timezone": "Europe/Berlin",
+    "payload": {
+      "from": "news@acme.com",
+      "recipients": [{"email": "ana@example.org"}],
+      "subject": "Your weekly digest",
+      "text": "…"
+    }
+  }'
+# 201 {"id":"sch_01JE…","kind":"cron","status":"active","next_run_at":"2026-12-21T08:00:00Z", …}
+```
+
+| Method and path | Scope | Description |
+|---|---|---|
+| `POST /v1/schedules` | `send:tx` | Create a schedule. `Idempotency-Key` is required; a retry with the same key and body returns the same schedule. |
+| `GET /v1/schedules` | `send:read` | List the organization's schedules, newest first (`limit`, `cursor`; `next_cursor` in the page). Message content is included only by `GET /v1/schedules/{id}`. |
+| `GET /v1/schedules/{id}` | `send:read` | One schedule with its payload and, for `recipient_tz`, its time zone slots. |
+| `POST /v1/schedules/{id}/pause` | `send:tx` | Stop future runs. A run that is in flight is fenced: it stops sending at its next step. Pausing a paused schedule returns it unchanged. |
+| `POST /v1/schedules/{id}/resume` | `send:tx` | Continue. A paused `one_off` or `recipient_tz` schedule more than one hour overdue is refused with `SCHEDULE_STATE_CONFLICT` (sending old mail late is a surprise); create a new one instead. A `cron` schedule resumes at its next slot. |
+| `DELETE /v1/schedules/{id}` | `send:tx` | Cancel. Answers `200` with the schedule (`status: canceled`); canceling a canceled or completed schedule returns it unchanged. |
+
+**Kinds.** `one_off` sends once at `run_at` (an RFC 3339 instant, at most five minutes in the past and at most 366 days ahead). `cron` sends at every match of the five-field `cron_expr` (minute, hour, day of month, month, day of week) evaluated in `timezone`; descriptors such as `@daily` or `@every` and a `TZ=` prefix are refused, because the zone is its own field. `recipient_tz` sends once per recipient time zone when `local_run_at` (`2026-12-20T09:00:00`, no offset) arrives there: each recipient has an optional `timezone` (IANA name) and falls back to the schedule's `timezone` (default `UTC`).
+
+**Time zones.** Wall-clock times are evaluated in the IANA zone, so daylight saving time is handled by fixed rules: a local time that happens twice (clocks go back) runs once, at its first occurrence; a local time that does not exist (clocks go forward) runs at the same distance after the clock change as it was past the missing hour (02:30 on a night that jumps from 02:00 to 03:00 runs at 03:30). A `recipient_tz` schedule has one slot per zone and closes each slot after its run, so a zone is never sent twice. If the local time has already passed in any recipient's zone when you create it (beyond the five-minute grace), the whole schedule is refused with `INVALID_ARGUMENT` on `local_run_at`: no recipient is ever sent at a surprising hour.
+
+**Limits.** At most 100 recipients per schedule, without duplicates, and at most 500 unfinished (`active`, `running` or `paused`) schedules per organization (`INVALID_ARGUMENT` beyond that). `payload` takes `from`, `recipients[]`, `subject` with `text` and/or `html`, `tags` and `tracking` like the send endpoint. `template_slug` and `variables` are reserved: templates are not available yet and a payload with them is refused with `INVALID_ARGUMENT`.
+
+**Runs and failures.** `status` is `active`, `running` (leased to a scheduler), `paused`, `completed` or `canceled`. After each run `last_run_outcome` is `sent` (every message accepted), `partial`, `failed` (every message refused by a gate; `last_run_reason` names the first reason) or `abandoned`. A run whose send path was unavailable is retried; after five attempts it is `abandoned` and a `cron` schedule moves on to its next slot. A scheduler that crashes or stalls loses its lease after two minutes and another replica continues; the per-recipient idempotency key of a run is derived from the schedule, the due time and the recipient, so a retried run never duplicates a message. `LEASE_STALE` is the internal answer that stops a replaced scheduler; customers never see it.
 
 ## 4. Domains
 

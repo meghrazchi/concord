@@ -823,6 +823,67 @@
         }
       }
     },
+    "/v1/schedules": {
+      "post": {
+        "operationId": "createSchedule", "summary": "Schedule a send: once, on a cron expression, or at a local time in each recipient's time zone (send:tx)",
+        "description": "A schedule holds one transactional send (a payload of up to 100 recipients and the content). Each run sends one message per recipient through the normal send path, so every policy gate applies when the schedule runs, not only now. kind one_off takes run_at; kind cron takes a five-field cron_expr evaluated in timezone (a local time that happens twice runs once, a local time that does not exist runs just after the gap); kind recipient_tz takes local_run_at, a wall-clock date and time such as 2026-12-20T09:00:00, and sends each recipient when that time arrives in the recipient's own time zone (payload.recipients[].timezone, default timezone). At most 500 unfinished schedules per organization.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateScheduleRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listSchedules", "summary": "List schedules (send:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of schedules, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SchedulePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/schedules/{id}": {
+      "get": {
+        "operationId": "getSchedule", "summary": "Get a schedule with its time-zone slots (send:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "cancelSchedule", "summary": "Cancel a schedule for good (send:tx)",
+        "description": "A run in progress is stopped before its next message. The schedule stays readable as canceled. Canceling a canceled schedule succeeds; a completed one is refused with 409 SCHEDULE_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The canceled schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/schedules/{id}/pause": {
+      "post": {
+        "operationId": "pauseSchedule", "summary": "Pause a schedule (send:tx)",
+        "description": "A run in progress is stopped before its next message. Pausing a paused schedule succeeds; a finished one is refused with 409 SCHEDULE_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The paused schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/schedules/{id}/resume": {
+      "post": {
+        "operationId": "resumeSchedule", "summary": "Resume a paused schedule (send:tx)",
+        "description": "A cron schedule continues at its next match after now. A one_off or recipient_tz schedule keeps its time and is refused with 409 SCHEDULE_STATE_CONFLICT when that time passed more than an hour ago: create a new schedule instead. Resuming an active schedule succeeds.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The resumed schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/usage": {
       "get": {
         "operationId": "getUsage", "summary": "Metered usage per UTC day and stream (usage:read)",
@@ -942,7 +1003,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -1752,6 +1813,75 @@
           "missing_variables": { "type": "array", "items": { "type": "string" }, "description": "Required variables that were not given; the preview shows `[name]` for them." },
           "lint": { "oneOf": [{ "$ref": "#/components/schemas/LintResult" }, { "type": "null" }], "description": "Content lint of the rendered message; null when unavailable. Findings are warnings." }
         }
+      },
+      "ScheduleKind": { "type": "string", "enum": ["one_off", "cron", "recipient_tz"] },
+      "ScheduleStatus": { "type": "string", "enum": ["active", "running", "paused", "completed", "canceled"] },
+      "ScheduleRunOutcome": { "type": "string", "enum": ["sent", "partial", "failed", "abandoned"], "description": "sent: every message accepted; partial: some refused by a gate; failed: all refused; abandoned: the send path stayed unavailable for five attempts" },
+      "ScheduleRecipient": {
+        "type": "object", "required": ["email"],
+        "properties": {
+          "email": { "type": "string" },
+          "timezone": { "type": "string", "description": "IANA time zone of the recipient (recipient_tz schedules only); empty uses the schedule's time zone" }
+        }
+      },
+      "SchedulePayload": {
+        "type": "object", "required": ["from", "recipients"],
+        "properties": {
+          "from": { "type": "string", "description": "Sender on the schedule's domain, for example \"Acme <news@acme.com>\"" },
+          "recipients": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/components/schemas/ScheduleRecipient" } },
+          "subject": { "type": "string" },
+          "text": { "type": "string" },
+          "html": { "type": "string" },
+          "template_slug": { "type": "string", "description": "Template to render instead of subject, text and html (templates are not available yet)" },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Template variables; only with template_slug" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "tracking": { "type": "boolean", "description": "Overrides the domain's tracking setting" }
+        }
+      },
+      "ScheduleSlot": {
+        "type": "object", "required": ["timezone", "due_at", "completed_at"],
+        "properties": {
+          "timezone": { "type": "string" },
+          "due_at": { "type": ["string", "null"], "format": "date-time", "description": "When the local time arrives in this zone" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time", "description": "When the zone was sent; null while pending" }
+        }
+      },
+      "CreateScheduleRequest": {
+        "type": "object", "required": ["domain_id", "kind", "payload"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "kind": { "$ref": "#/components/schemas/ScheduleKind" },
+          "run_at": { "type": "string", "format": "date-time", "description": "one_off: the instant; at most a year ahead, at most five minutes in the past" },
+          "cron_expr": { "type": "string", "description": "cron: five fields (minute hour day-of-month month day-of-week); no @ shortcuts, no TZ= prefix" },
+          "local_run_at": { "type": "string", "description": "recipient_tz: wall-clock date and time without an offset, for example 2026-12-20T09:00:00" },
+          "timezone": { "type": "string", "description": "IANA time zone (default UTC): the zone of cron_expr and the default zone of recipients" },
+          "payload": { "$ref": "#/components/schemas/SchedulePayload" }
+        }
+      },
+      "Schedule": {
+        "type": "object",
+        "required": ["id", "domain_id", "kind", "timezone", "status", "next_run_at", "payload", "run_count"],
+        "properties": {
+          "id": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "kind": { "$ref": "#/components/schemas/ScheduleKind" },
+          "cron_expr": { "type": ["string", "null"] },
+          "timezone": { "type": "string" },
+          "local_run_at": { "type": ["string", "null"] },
+          "status": { "$ref": "#/components/schemas/ScheduleStatus" },
+          "next_run_at": { "type": ["string", "null"], "format": "date-time" },
+          "payload": { "$ref": "#/components/schemas/SchedulePayload" },
+          "run_count": { "type": "integer", "format": "int64" },
+          "last_run_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_run_outcome": { "oneOf": [{ "$ref": "#/components/schemas/ScheduleRunOutcome" }, { "type": "null" }] },
+          "last_run_reason": { "type": ["string", "null"], "description": "Reason code of the first message the last run refused" },
+          "slots": { "type": "array", "items": { "$ref": "#/components/schemas/ScheduleSlot" }, "description": "Time-zone slots of a recipient_tz schedule (get only)" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "SchedulePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Schedule" } }, "next_cursor": { "type": ["string", "null"] } }
       },
       "UsageCounters": {
         "type": "object",
