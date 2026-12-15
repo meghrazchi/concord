@@ -204,10 +204,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := core.addContacts(drivers, &services, unsubCodec, ids, clk, rec, log); err != nil {
-		return nil, err
-	}
-	if err := addEdgeService(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, core.Contacts, ids, clk, rec, log); err != nil {
+	if err := core.addContactsAndEdge(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {

@@ -265,7 +265,7 @@ func (c *Client) prepare(method string, in any, opts []CallOption) ([]byte, stri
 }
 
 // do performs one logical API call with retries.
-func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, out any, opts []CallOption) error {
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, in, out any, opts []CallOption) error {
 	payload, idemKey, err := c.prepare(method, in, opts)
 	if err != nil {
 		return err
@@ -278,8 +278,8 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 	replayable := method != http.MethodPost || idemKey != ""
 
 	target := c.baseURL + path
-	if len(q) > 0 {
-		target += "?" + q.Encode()
+	if len(query) > 0 {
+		target += "?" + query.Encode()
 	}
 	for attempt := 0; ; attempt++ {
 		status, header, err := c.once(ctx, method, target, payload, contentType, idemKey, out)

@@ -237,6 +237,7 @@ type failingStores struct {
 	inner                 ports.Transactor
 	findErr, addErr       error
 	appendErr, auditErr   error
+	contactErr            error
 	conflictOnSuppression bool
 }
 
@@ -286,11 +287,24 @@ func (w auditWrap) AppendAudit(ctx context.Context, org model.OrgID, e model.Aud
 	return w.AuditStore.AppendAudit(ctx, org, e)
 }
 
+type contactWrap struct {
+	ports.ContactStore
+	s *failingStores
+}
+
+func (w contactWrap) SetContactStatusByEmail(ctx context.Context, org model.OrgID, email string, status model.ContactStatus, at time.Time) (bool, error) {
+	if w.s.contactErr != nil {
+		return false, w.s.contactErr
+	}
+	return w.ContactStore.SetContactStatusByEmail(ctx, org, email, status, at)
+}
+
 func (s *failingStores) InTenantTx(ctx context.Context, org model.OrgID, fn func(context.Context, ports.Stores) error) error {
 	return s.inner.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
 		tx.Suppressions = supWrap{tx.Suppressions, s}
 		tx.Messages = msgWrap{tx.Messages, s}
 		tx.Audit = auditWrap{tx.Audit, s}
+		tx.Contacts = contactWrap{tx.Contacts, s}
 		return fn(ctx, tx)
 	})
 }
@@ -299,10 +313,11 @@ func TestWriteFailuresRollBack(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
 	for name, set := range map[string]func(*failingStores){
-		"find":   func(s *failingStores) { s.findErr = boom },
-		"add":    func(s *failingStores) { s.addErr = boom },
-		"append": func(s *failingStores) { s.appendErr = boom },
-		"audit":  func(s *failingStores) { s.auditErr = boom },
+		"find":    func(s *failingStores) { s.findErr = boom },
+		"add":     func(s *failingStores) { s.addErr = boom },
+		"append":  func(s *failingStores) { s.appendErr = boom },
+		"audit":   func(s *failingStores) { s.auditErr = boom },
+		"contact": func(s *failingStores) { s.contactErr = boom },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

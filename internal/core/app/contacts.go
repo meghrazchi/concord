@@ -5,9 +5,12 @@ import (
 	"log/slog"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/contact"
+	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
+	"github.com/meghrazchi/concord/internal/core/tracking"
 	"github.com/meghrazchi/concord/internal/core/unsubscribe"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 )
@@ -45,4 +48,15 @@ func (c *Core) addContacts(drivers Drivers, services *rpc.Services, keyring *uns
 		return fmt.Errorf("app: contact imports: %w", err)
 	}
 	return nil
+}
+
+// addContactsAndEdge serves ContactService, then EdgeService, which confirms
+// contacts through the contact use case.
+func (c *Core) addContactsAndEdge(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, certs *certificate.Service,
+	codec *unsubscribe.Codec, trackingSvc *tracking.Service, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+) error {
+	if err := c.addContacts(drivers, services, codec, ids, clk, rec, log); err != nil {
+		return err
+	}
+	return addEdgeService(cfg, services, drivers, doms, certs, codec, trackingSvc, c.Contacts, ids, clk, rec, log)
 }

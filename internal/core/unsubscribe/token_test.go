@@ -216,3 +216,17 @@ func FuzzDecode(f *testing.F) {
 		require.Equal(t, want, got)
 	})
 }
+
+func TestSignAndVerifyAcrossRotation(t *testing.T) {
+	t.Parallel()
+	data := []byte("contact-token-body")
+	oldCodec := codec(t, secretA)
+	mac := oldCodec.Sign("purpose-one", data)
+
+	assert.True(t, oldCodec.Verify("purpose-one", data, mac))
+	assert.True(t, codec(t, secretB, secretA).Verify("purpose-one", data, mac), "a rotated keyring still verifies the old secret")
+	assert.False(t, codec(t, secretB).Verify("purpose-one", data, mac), "a removed secret no longer verifies")
+	assert.False(t, oldCodec.Verify("purpose-two", data, mac), "a purpose cannot be replayed as another")
+	assert.False(t, oldCodec.Verify("purpose-one", []byte("other"), mac), "the data is covered")
+	assert.False(t, oldCodec.Verify("purpose-one", data, mac[:len(mac)-1]), "a truncated MAC fails")
+}
