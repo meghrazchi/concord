@@ -447,6 +447,38 @@ type PurgedOrganization struct {
 	ExternalCleanupDoneAt *time.Time
 }
 
+type Schedule struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	DomainID       uuid.UUID
+	Kind           string
+	CronExpr       *string
+	Timezone       string
+	LocalRunAt     pgtype.Timestamp
+	NextRunAt      time.Time
+	LeaseEpoch     int64
+	LeaseUntil     *time.Time
+	RunAttempts    int32
+	CompletedEpoch int64
+	Status         string
+	PayloadJson    []byte
+	RunCount       int64
+	LastRunAt      *time.Time
+	LastRunOutcome *string
+	LastRunReason  *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type ScheduleSlot struct {
+	OrgID          uuid.UUID
+	ScheduleID     uuid.UUID
+	Timezone       string
+	DueAt          time.Time
+	CompletedAt    *time.Time
+	CompletedEpoch *int64
+}
+
 type SuppressionList struct {
 	ID           uuid.UUID
 	OrgID        *uuid.UUID

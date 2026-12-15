@@ -89,6 +89,9 @@ type state struct {
 
 	// inbox is the inbox desired state (inbox.go).
 	inbox inboxTables
+
+	// sched holds the schedules and their time-zone slots (schedules.go).
+	sched scheduleTables
 }
 
 type supKey struct {
@@ -134,6 +137,7 @@ func newState() *state {
 		feedback:        map[model.UUID]*feedbackEntry{},
 		feedbackKeys:    map[feedbackKey]model.UUID{},
 		inbox:           newInboxTables(),
+		sched:           newScheduleTables(),
 	}
 }
 
@@ -194,6 +198,7 @@ var (
 	_ ports.RetentionStore     = (*Store)(nil)
 	_ ports.FeedbackStore      = (*Store)(nil)
 	_ ports.InboxStore         = (*Store)(nil)
+	_ ports.ScheduleStore      = (*Store)(nil)
 	_ ports.EgressStore        = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
@@ -213,7 +218,7 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
-		Retention: s, Feedback: s, Inbox: s, OrganizationPurge: s,
+		Retention: s, Feedback: s, Inbox: s, Schedules: s, OrganizationPurge: s,
 	}
 }
 

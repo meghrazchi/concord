@@ -32,9 +32,12 @@ type Querier interface {
 	// (model.RecipientStatus.Replaces: no move back to an earlier stage).
 	AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults
 	AppendIdentityEvent(ctx context.Context, arg AppendIdentityEventParams) error
+	CancelSchedule(ctx context.Context, arg CancelScheduleParams) (Schedule, error)
 	CertificateExists(ctx context.Context, arg CertificateExistsParams) (bool, error)
 	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
 	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]ClaimDomainChecksRow, error)
+	// Cross-tenant through the SECURITY DEFINER function (concord-scheduler).
+	ClaimDueSchedules(ctx context.Context, arg ClaimDueSchedulesParams) ([]ClaimDueSchedulesRow, error)
 	ClaimInboxAddress(ctx context.Context, arg ClaimInboxAddressParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
@@ -45,6 +48,8 @@ type Querier interface {
 	// not found or already finished.
 	CompleteMailboxDataRequest(ctx context.Context, arg CompleteMailboxDataRequestParams) (int64, error)
 	CompleteOrganizationCleanup(ctx context.Context, orgID uuid.UUID) (bool, error)
+	CompleteScheduleRun(ctx context.Context, arg CompleteScheduleRunParams) (int64, error)
+	CompleteScheduleSlot(ctx context.Context, arg CompleteScheduleSlotParams) (int64, error)
 	// Fenced by the claim: a dispatcher whose lease expired and whose delivery
 	// was claimed again (attempts moved on) or completed matches no row.
 	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
@@ -63,6 +68,7 @@ type Querier interface {
 	CountPasskeys(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountSharesGrantedTo(ctx context.Context, arg CountSharesGrantedToParams) (int64, error)
+	CountUnfinishedSchedules(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
 	CreateAlias(ctx context.Context, arg CreateAliasParams) error
@@ -92,6 +98,8 @@ type Querier interface {
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error
 	CreatePasskey(ctx context.Context, arg CreatePasskeyParams) error
 	CreatePasskeyChallenge(ctx context.Context, arg CreatePasskeyChallengeParams) error
+	CreateSchedule(ctx context.Context, arg CreateScheduleParams) error
+	CreateScheduleSlots(ctx context.Context, arg CreateScheduleSlotsParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateToken(ctx context.Context, arg CreateTokenParams) error
 	// Console identity (ports.IdentityStore), reached by the identity pool as
@@ -154,6 +162,7 @@ type Querier interface {
 	GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error)
 	GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (WebauthnCredential, error)
 	GetPendingMailboxDataRequest(ctx context.Context, arg GetPendingMailboxDataRequestParams) (MailboxDataRequest, error)
+	GetSchedule(ctx context.Context, arg GetScheduleParams) (Schedule, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
 	GetUser(ctx context.Context, id uuid.UUID) (User, error)
@@ -219,6 +228,8 @@ type Querier interface {
 	// Cross-tenant through the SECURITY DEFINER function (the inbox cleanup).
 	ListPurgedOrganizations(ctx context.Context, rowLimit int64) ([]uuid.UUID, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
+	ListScheduleSlots(ctx context.Context, arg ListScheduleSlotsParams) ([]ScheduleSlot, error)
+	ListSchedules(ctx context.Context, arg ListSchedulesParams) ([]Schedule, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
 	ListSharesGrantedTo(ctx context.Context, arg ListSharesGrantedToParams) ([]MailboxShare, error)
 	ListSharesOfMailboxes(ctx context.Context, arg ListSharesOfMailboxesParams) ([]MailboxShare, error)
@@ -241,6 +252,10 @@ type Querier interface {
 	// mailbox elsewhere).
 	LockMailboxForAppPasswords(ctx context.Context, arg LockMailboxForAppPasswordsParams) (uuid.UUID, error)
 	LockMemberRole(ctx context.Context, arg LockMemberRoleParams) (string, error)
+	// Serializes schedule creates of one organization until the transaction ends,
+	// so the count before an insert cannot go stale (the limit of
+	// ports.MaxSchedulesPerOrganization).
+	LockOrgSchedules(ctx context.Context, lockKey string) error
 	// Serializes endpoint creates of one organization until the transaction
 	// ends, so the count before an insert cannot go stale (the limit of
 	// ports.MaxWebhookEndpoints). A hash collision only serializes the creates
@@ -249,6 +264,9 @@ type Querier interface {
 	// Locks every owner of the organization, so two concurrent demotions of the
 	// last two owners serialize and the second sees the first.
 	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
+	// FOR SHARE: a concurrent pause or cancel (which updates the row) waits until
+	// the slot completion that read the epoch has committed.
+	LockScheduleRun(ctx context.Context, arg LockScheduleRunParams) (LockScheduleRunRow, error)
 	// Passkeys (WebAuthn credentials and ceremony challenges), migration 00029.
 	LockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
@@ -267,6 +285,8 @@ type Querier interface {
 	OAuthClientExists(ctx context.Context, id uuid.UUID) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PasskeyExists(ctx context.Context, id uuid.UUID) (bool, error)
+	// A running schedule is fenced out: the epoch grows and the lease ends.
+	PauseSchedule(ctx context.Context, arg PauseScheduleParams) (Schedule, error)
 	// Cross-tenant through the SECURITY DEFINER function (the retention loop).
 	PurgeFeedbackReports(ctx context.Context, arg PurgeFeedbackReportsParams) (int64, error)
 	PurgeOAuthClients(ctx context.Context, arg PurgeOAuthClientsParams) (int64, error)
@@ -293,6 +313,7 @@ type Querier interface {
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
 	RemoveMember(ctx context.Context, arg RemoveMemberParams) error
 	RemoveSuppression(ctx context.Context, arg RemoveSuppressionParams) (int64, error)
+	RenewScheduleLease(ctx context.Context, arg RenewScheduleLeaseParams) (int64, error)
 	// Inserts a reservation or takes over an expired record atomically; no row
 	// means a live record holds the key.
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)
@@ -300,6 +321,7 @@ type Querier interface {
 	RestoreOrganization(ctx context.Context, id uuid.UUID) (RestoreOrganizationRow, error)
 	// A pending deletion keeps the organization locked.
 	ResumeOrganization(ctx context.Context, id uuid.UUID) (ResumeOrganizationRow, error)
+	ResumeSchedule(ctx context.Context, arg ResumeScheduleParams) (Schedule, error)
 	// The first revocation time is kept.
 	RevokeAppPassword(ctx context.Context, arg RevokeAppPasswordParams) (AppPassword, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)

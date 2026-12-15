@@ -928,6 +928,8 @@ type Stores struct {
 	Retention    RetentionStore
 	Feedback     FeedbackStore
 	Inbox        InboxStore
+	// Schedules keeps schedules and their fenced claims.
+	Schedules ScheduleStore
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore
@@ -948,7 +950,8 @@ type Transactor interface {
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
 	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries,
 	// UsageStore.MeterUsage, RetentionStore.ListPurgeableBodies,
-	// DomainStore.ClaimDomainChecks and DomainStore.ListDKIMRotationDue)
+	// DomainStore.ClaimDomainChecks, DomainStore.ListDKIMRotationDue and
+	// ScheduleStore.ClaimDueSchedules)
 	// only see
 	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores

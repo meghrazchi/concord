@@ -329,6 +329,7 @@ func (s *view) removeOrganizationRows(id model.OrgID) {
 	deleteWhere(s.usage, func(key usageKey, _ model.UsageCounters) bool { return key.org == id })
 	deleteWhere(s.feedback, func(_ model.UUID, e *feedbackEntry) bool { return e.org == id })
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.org == id })
+	s.removeOrganizationSchedules(id)
 }
 
 // removeDomain deletes a domain and every row that hangs off it, like the
@@ -345,6 +346,7 @@ func (s *view) removeDomain(id model.DomainID) {
 	deleteWhere(s.feedback, func(_ model.UUID, e *feedbackEntry) bool { return e.report.DomainID == id })
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.domain == id })
 	s.removeDomainInbox(id)
+	s.removeDomainSchedules(id)
 }
 
 // removeDomainInbox deletes the inbox rows of a domain.

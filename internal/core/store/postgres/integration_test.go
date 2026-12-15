@@ -75,7 +75,7 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
-	"mailbox_data_requests", "mailbox_shares",
+	"mailbox_data_requests", "mailbox_shares", "schedules", "schedule_slots",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -554,6 +554,54 @@ func TestDomainClaimRoleIsNarrow(t *testing.T) {
 	if claimed[0].OrgID != orgA {
 		require.ErrorIs(t, err, model.ErrNotFound)
 	}
+}
+
+// TestScheduleClaimRoleIsNarrow checks the cross-tenant claim of 00034:
+// concord_platform may take a lease (status and the lease columns) and nothing
+// else, concord_app without a tenant sees no schedules, and the claim function
+// spans tenants.
+func TestScheduleClaimRoleIsNarrow(t *testing.T) {
+	t.Parallel()
+	store, db := newStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for range 2 {
+		org, _, _ := seedTenant(t, store)
+		domain := model.Domain{ID: model.NewDomainID(uuid7(t)), OrgID: org, Name: "sched-" + strings.ToLower(string(org)[len(org)-12:]) + ".example", Status: model.DomainPending, CreatedAt: now}
+		require.NoError(t, store.Stores().Domains.CreateDomain(ctx, org, domain))
+		require.NoError(t, store.Stores().Schedules.CreateSchedule(ctx, org, model.Schedule{
+			ID: model.NewScheduleID(uuid7(t)), OrgID: org, DomainID: domain.ID, Kind: model.ScheduleOneOff, Timezone: "UTC",
+			NextRunAt: now.Add(-time.Minute), Status: model.ScheduleActive, CreatedAt: now, UpdatedAt: now,
+			Payload: model.SchedulePayload{From: "a@" + domain.Name, Recipients: []model.ScheduleRecipient{{Email: "b@example.com"}}, Subject: "s", Text: "t"},
+		}, nil))
+	}
+	super := pgtest.Pool(t, server.SuperDSN(db))
+
+	for name, statement := range map[string]string{
+		"the payload":      `UPDATE schedules SET payload_json = '{}'`,
+		"the next run":     `UPDATE schedules SET next_run_at = now()`,
+		"the organization": `UPDATE schedules SET org_id = org_id`,
+		"deleting a row":   `DELETE FROM schedules`,
+	} {
+		tx, err := super.Begin(ctx)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `SET LOCAL ROLE concord_platform`)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, statement)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr, name)
+		assert.Equal(t, "42501", pgErr.Code, "concord_platform may not change %s", name)
+		require.NoError(t, tx.Rollback(ctx))
+	}
+
+	app := pgtest.Pool(t, server.AppDSN(db))
+	var n int
+	require.NoError(t, app.QueryRow(ctx, `SELECT count(*) FROM schedules`).Scan(&n))
+	assert.Zero(t, n, "concord_app without a tenant sees no schedules")
+
+	claims, err := store.Stores().Schedules.ClaimDueSchedules(ctx, now, time.Minute, 10)
+	require.NoError(t, err)
+	assert.Len(t, claims, 2, "the claim function spans tenants")
 }
 
 // seedInbox writes one row of every inbox table (00022, 00024, 00025) for dom.
