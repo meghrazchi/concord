@@ -71,6 +71,8 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/clamd"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
+	schedulelockmemory "github.com/meghrazchi/concord/internal/core/schedulelock/memory"
+	schedulelockvalkey "github.com/meghrazchi/concord/internal/core/schedulelock/valkey"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
@@ -346,6 +348,8 @@ type Config struct {
 	FeedbackEnv
 	// InboxEnv holds the inbox settings.
 	InboxEnv
+	// SchedulerEnv holds the scheduled send settings.
+	SchedulerEnv
 	// OrganizationEnv holds the organization life cycle settings.
 	OrganizationEnv
 	// ContentEnv holds the content lint and spam score settings.
@@ -906,6 +910,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateFeedback()...)
 	errs = append(errs, c.validateInbox()...)
 	errs = append(errs, c.validateOrganization()...)
+	errs = append(errs, c.validateScheduler()...)
 	return errors.Join(errs...)
 }
 
@@ -1142,6 +1147,10 @@ type Drivers struct {
 	// refuses sends (the policy gates fail closed) but must not pull the
 	// whole Mail Core out of service.
 	RateLimiterPinger ports.Pinger
+	// ScheduleLocker is the first line of defense against two runs of one
+	// schedule at once; it follows CONCORD_RATELIMIT_DRIVER (memory, or Valkey
+	// on the limiter's client).
+	ScheduleLocker ports.ScheduleLocker
 	// Dispatcher is nil when dispatch is disabled.
 	Dispatcher ports.Dispatcher
 	// Invalidations carries credential cache invalidations between replicas.
@@ -1339,6 +1348,7 @@ func buildRateLimiter(cfg Config, drivers *Drivers) error {
 	switch name := cfg.RateLimitDriver; name {
 	case ratememory.Name:
 		drivers.RateLimiter, drivers.Reputation = ratememory.New(clock.Real{}), repmemory.New()
+		drivers.ScheduleLocker = schedulelockmemory.New(clock.Real{})
 		return nil
 	case ratevalkey.Name:
 		limiter, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
@@ -1350,7 +1360,12 @@ func buildRateLimiter(cfg Config, drivers *Drivers) error {
 			limiter.Close()
 			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
 		}
-		drivers.RateLimiter, drivers.RateLimiterPinger, drivers.Reputation = limiter, limiter, rep
+		locker, err := schedulelockvalkey.New(limiter)
+		if err != nil {
+			limiter.Close()
+			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
+		}
+		drivers.RateLimiter, drivers.RateLimiterPinger, drivers.Reputation, drivers.ScheduleLocker = limiter, limiter, rep, locker
 		closeNext := drivers.Close
 		drivers.Close = func(ctx context.Context) error {
 			limiter.Close()

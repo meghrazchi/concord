@@ -234,6 +234,9 @@ func (c *Core) addAccountServices(cfg Config, d Drivers, services *rpc.Services,
 	if err := c.addConsoleServices(cfg, d, services, deps.msgs, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
 		return err
 	}
+	if err := addSchedules(cfg, d, services, deps.msgs, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+		return err
+	}
 	return c.addOrganization(cfg, d, services, deps.creds, deps.clk, deps.rec, deps.log)
 }
 
