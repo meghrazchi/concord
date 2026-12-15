@@ -28,6 +28,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/core/suppression"
+	"github.com/meghrazchi/concord/internal/core/template"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
 	"github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/core/webhook"
@@ -74,6 +75,8 @@ type identStack struct {
 	reputation   corev1connect.ReputationServiceClient
 	rep          *reputation.Service
 	dnsProviders corev1connect.DNSProviderServiceClient
+	templates    corev1connect.TemplateServiceClient
+	templateSvc  *template.Service
 	zones        *dnszonememory.Provider
 	identityURL  string // base URL of the identity mux
 	logs         *bytes.Buffer
@@ -132,9 +135,16 @@ func newIdentStack(t *testing.T) *identStack {
 	_, err = doms.NewRotator(domain.RotationConfig{}, dnsSvc) // RotateDKIM needs a rotator
 	require.NoError(t, err)
 
+	templateSvc, err := template.New(template.Deps{
+		Templates: stores.Templates, Tx: store, Idempotency: stores.Idempotency, IDs: ids, Clock: clk, Audit: rec,
+		Compiler: template.NewCompiler(nil, nil), Logger: log,
+	})
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: creds,
+		Templates:     rpc.NewTemplateHandler(templateSvc, log),
 		Credentials:   rpc.NewCredentialHandler(creds, log),
 		Domains:       rpc.NewDomainHandler(doms, log),
 		Suppressions:  rpc.NewSuppressionHandler(sups, nil),
@@ -160,6 +170,8 @@ func newIdentStack(t *testing.T) *identStack {
 		reputation:   corev1connect.NewReputationServiceClient(srv.Client(), srv.URL),
 		rep:          rep,
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(srv.Client(), srv.URL),
+		templates:    corev1connect.NewTemplateServiceClient(srv.Client(), srv.URL),
+		templateSvc:  templateSvc,
 		zones:        zones,
 		identityURL:  srv.URL,
 		logs:         dnsLogs,

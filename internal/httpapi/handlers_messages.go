@@ -29,6 +29,10 @@ type sendRequest struct {
 	// turned it on) or switches it off (false). A transactional message is
 	// not tracked unless true.
 	Tracking *bool `json:"tracking"`
+	// TemplateSlug sends the published version of a template instead of
+	// subject, text and html; Variables fill its placeholders.
+	TemplateSlug string         `json:"template_slug"`
+	Variables    map[string]any `json:"variables"`
 }
 
 type rejectedRecipient struct {
@@ -110,9 +114,14 @@ func (a *API) sendTransactional(w http.ResponseWriter, r *http.Request) {
 		invalid(w, r, field, msg)
 		return
 	}
+	variables, ok := variablesStruct(w, r, in.Variables)
+	if !ok {
+		return
+	}
 	res, ok := call(a, w, r, &corev1.SendMessageRequest{
 		From: in.From, To: in.To, Cc: in.CC, Bcc: in.BCC, Subject: in.Subject,
 		Text: in.Text, Html: in.HTML, Headers: sortedHeaders(in.Headers), Tags: in.Tags, Tracking: in.Tracking,
+		TemplateSlug: in.TemplateSlug, Variables: variables,
 		IdempotencyKey: key, Stream: corev1.Stream_STREAM_TRANSACTIONAL,
 	}, a.messages.SendMessage)
 	if !ok {
@@ -312,6 +321,11 @@ func (a *API) lintMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	writeJSON(w, r, http.StatusOK, toLintResult(res))
+}
+
+// toLintResult converts a content verdict to its REST form.
+func toLintResult(res *corev1.LintMessageResponse) lintResultJSON {
 	out := lintResultJSON{
 		Score: res.GetScore(), Verdict: enumName(res.GetVerdict().String(), "CONTENT_VERDICT_"),
 		WarnScore: res.GetWarnScore(), RejectScore: res.GetRejectScore(),
@@ -329,7 +343,7 @@ func (a *API) lintMessage(w http.ResponseWriter, r *http.Request) {
 			WarnScore: s.GetWarnScore(), RejectScore: s.GetRejectScore(), Symbols: syms,
 		}
 	}
-	writeJSON(w, r, http.StatusOK, out)
+	return out
 }
 
 // sortedHeaders converts a header map in name order.

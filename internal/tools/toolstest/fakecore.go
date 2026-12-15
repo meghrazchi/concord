@@ -27,7 +27,7 @@ import (
 // AllToolScopes are the scopes of every v0.1 tool plus audit:write.
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
-	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write",
+	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write", "template:write",
 }
 
 // NewKey returns a new random full key of kind.
@@ -55,6 +55,7 @@ type Core struct {
 	corev1connect.UnimplementedFeedbackServiceHandler
 	corev1connect.UnimplementedInboxServiceHandler
 	corev1connect.UnimplementedContactServiceHandler
+	corev1connect.UnimplementedTemplateServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -118,6 +119,7 @@ type Core struct {
 	domainUpdates []*corev1.UpdateDomainRequest
 	inboxWrites   []proto.Message
 	bearers       []string
+	validations   []*corev1.ValidateTemplateRequest
 	listDomains   int
 }
 
@@ -197,6 +199,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewFeedbackServiceHandler(c))
 	mux.Handle(corev1connect.NewInboxServiceHandler(c))
 	mux.Handle(corev1connect.NewContactServiceHandler(c))
+	mux.Handle(corev1connect.NewTemplateServiceHandler(c))
 	return mux
 }
 

@@ -1029,7 +1029,8 @@ type Stores struct {
 	Feedback     FeedbackStore
 	Inbox        InboxStore
 	// Contacts keeps the marketing contacts, audiences and import jobs.
-	Contacts ContactStore
+	Contacts  ContactStore
+	Templates TemplateStore
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore

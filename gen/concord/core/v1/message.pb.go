@@ -9,6 +9,7 @@ package corev1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -463,7 +464,14 @@ type SendMessageRequest struct {
 	// (marketing is tracked when the domain turned tracking on, transactional
 	// is not), true asks for it, false switches it off. true on a domain that
 	// has not turned tracking on is refused (INVALID_ARGUMENT).
-	Tracking      *bool `protobuf:"varint,12,opt,name=tracking,proto3,oneof" json:"tracking,omitempty"`
+	Tracking *bool `protobuf:"varint,12,opt,name=tracking,proto3,oneof" json:"tracking,omitempty"`
+	// Slug of a template (TemplateService): its published version is rendered
+	// with variables and sent. subject, text and html must then be empty, and
+	// the template's stream must equal stream. Errors: TEMPLATE_NOT_FOUND,
+	// TEMPLATE_VARIABLE_MISSING, TEMPLATE_INVALID.
+	TemplateSlug string `protobuf:"bytes,13,opt,name=template_slug,json=templateSlug,proto3" json:"template_slug,omitempty"`
+	// Values for the template's variables; at most 16 KiB as JSON.
+	Variables     *structpb.Struct `protobuf:"bytes,14,opt,name=variables,proto3" json:"variables,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -580,6 +588,20 @@ func (x *SendMessageRequest) GetTracking() bool {
 		return *x.Tracking
 	}
 	return false
+}
+
+func (x *SendMessageRequest) GetTemplateSlug() string {
+	if x != nil {
+		return x.TemplateSlug
+	}
+	return ""
+}
+
+func (x *SendMessageRequest) GetVariables() *structpb.Struct {
+	if x != nil {
+		return x.Variables
+	}
+	return nil
 }
 
 // SendMessageResponse reports the intake result.
@@ -1714,14 +1736,14 @@ var File_concord_core_v1_message_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_message_proto_rawDesc = "" +
 	"\n" +
-	"\x1dconcord/core/v1/message.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"2\n" +
+	"\x1dconcord/core/v1/message.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"2\n" +
 	"\x06Header\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"y\n" +
 	"\x0fRecipientResult\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x128\n" +
 	"\x06status\x18\x02 \x01(\x0e2 .concord.core.v1.RecipientStatusR\x06status\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xeb\x02\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xc7\x03\n" +
 	"\x12SendMessageRequest\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x03(\tR\x02to\x12\x0e\n" +
@@ -1735,7 +1757,9 @@ const file_concord_core_v1_message_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\n" +
 	" \x01(\tR\x0eidempotencyKey\x12/\n" +
 	"\x06stream\x18\v \x01(\x0e2\x17.concord.core.v1.StreamR\x06stream\x12\x1f\n" +
-	"\btracking\x18\f \x01(\bH\x00R\btracking\x88\x01\x01B\v\n" +
+	"\btracking\x18\f \x01(\bH\x00R\btracking\x88\x01\x01\x12#\n" +
+	"\rtemplate_slug\x18\r \x01(\tR\ftemplateSlug\x125\n" +
+	"\tvariables\x18\x0e \x01(\v2\x17.google.protobuf.StructR\tvariablesB\v\n" +
 	"\t_tracking\"v\n" +
 	"\x13SendMessageResponse\x12\x1d\n" +
 	"\n" +
@@ -1910,51 +1934,53 @@ var file_concord_core_v1_message_proto_goTypes = []any{
 	(*SpamScore)(nil),                 // 20: concord.core.v1.SpamScore
 	(*LintMessageResponse)(nil),       // 21: concord.core.v1.LintMessageResponse
 	(Stream)(0),                       // 22: concord.core.v1.Stream
-	(*timestamppb.Timestamp)(nil),     // 23: google.protobuf.Timestamp
-	(*PageRequest)(nil),               // 24: concord.core.v1.PageRequest
-	(*PageResponse)(nil),              // 25: concord.core.v1.PageResponse
+	(*structpb.Struct)(nil),           // 23: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),     // 24: google.protobuf.Timestamp
+	(*PageRequest)(nil),               // 25: concord.core.v1.PageRequest
+	(*PageResponse)(nil),              // 26: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_message_proto_depIdxs = []int32{
 	1,  // 0: concord.core.v1.RecipientResult.status:type_name -> concord.core.v1.RecipientStatus
 	4,  // 1: concord.core.v1.SendMessageRequest.headers:type_name -> concord.core.v1.Header
 	22, // 2: concord.core.v1.SendMessageRequest.stream:type_name -> concord.core.v1.Stream
-	5,  // 3: concord.core.v1.SendMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
-	22, // 4: concord.core.v1.SubmitEnvelope.stream:type_name -> concord.core.v1.Stream
-	8,  // 5: concord.core.v1.SubmitMessageRequest.envelope:type_name -> concord.core.v1.SubmitEnvelope
-	5,  // 6: concord.core.v1.SubmitMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
-	0,  // 7: concord.core.v1.Recipient.type:type_name -> concord.core.v1.RecipientType
-	1,  // 8: concord.core.v1.Recipient.status:type_name -> concord.core.v1.RecipientStatus
-	23, // 9: concord.core.v1.Recipient.last_event_time:type_name -> google.protobuf.Timestamp
-	22, // 10: concord.core.v1.Message.stream:type_name -> concord.core.v1.Stream
-	11, // 11: concord.core.v1.Message.recipients:type_name -> concord.core.v1.Recipient
-	23, // 12: concord.core.v1.Message.create_time:type_name -> google.protobuf.Timestamp
-	2,  // 13: concord.core.v1.MessageEvent.type:type_name -> concord.core.v1.EventType
-	23, // 14: concord.core.v1.MessageEvent.occur_time:type_name -> google.protobuf.Timestamp
-	12, // 15: concord.core.v1.GetMessageResponse.message:type_name -> concord.core.v1.Message
-	24, // 16: concord.core.v1.ListMessageEventsRequest.page:type_name -> concord.core.v1.PageRequest
-	13, // 17: concord.core.v1.ListMessageEventsResponse.events:type_name -> concord.core.v1.MessageEvent
-	25, // 18: concord.core.v1.ListMessageEventsResponse.page:type_name -> concord.core.v1.PageResponse
-	4,  // 19: concord.core.v1.LintMessageRequest.headers:type_name -> concord.core.v1.Header
-	22, // 20: concord.core.v1.LintMessageRequest.stream:type_name -> concord.core.v1.Stream
-	3,  // 21: concord.core.v1.SpamScore.verdict:type_name -> concord.core.v1.ContentVerdict
-	3,  // 22: concord.core.v1.LintMessageResponse.verdict:type_name -> concord.core.v1.ContentVerdict
-	19, // 23: concord.core.v1.LintMessageResponse.findings:type_name -> concord.core.v1.ContentFinding
-	20, // 24: concord.core.v1.LintMessageResponse.spam:type_name -> concord.core.v1.SpamScore
-	6,  // 25: concord.core.v1.MessageService.SendMessage:input_type -> concord.core.v1.SendMessageRequest
-	9,  // 26: concord.core.v1.MessageService.SubmitMessage:input_type -> concord.core.v1.SubmitMessageRequest
-	14, // 27: concord.core.v1.MessageService.GetMessage:input_type -> concord.core.v1.GetMessageRequest
-	16, // 28: concord.core.v1.MessageService.ListMessageEvents:input_type -> concord.core.v1.ListMessageEventsRequest
-	18, // 29: concord.core.v1.MessageService.LintMessage:input_type -> concord.core.v1.LintMessageRequest
-	7,  // 30: concord.core.v1.MessageService.SendMessage:output_type -> concord.core.v1.SendMessageResponse
-	10, // 31: concord.core.v1.MessageService.SubmitMessage:output_type -> concord.core.v1.SubmitMessageResponse
-	15, // 32: concord.core.v1.MessageService.GetMessage:output_type -> concord.core.v1.GetMessageResponse
-	17, // 33: concord.core.v1.MessageService.ListMessageEvents:output_type -> concord.core.v1.ListMessageEventsResponse
-	21, // 34: concord.core.v1.MessageService.LintMessage:output_type -> concord.core.v1.LintMessageResponse
-	30, // [30:35] is the sub-list for method output_type
-	25, // [25:30] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	23, // 3: concord.core.v1.SendMessageRequest.variables:type_name -> google.protobuf.Struct
+	5,  // 4: concord.core.v1.SendMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
+	22, // 5: concord.core.v1.SubmitEnvelope.stream:type_name -> concord.core.v1.Stream
+	8,  // 6: concord.core.v1.SubmitMessageRequest.envelope:type_name -> concord.core.v1.SubmitEnvelope
+	5,  // 7: concord.core.v1.SubmitMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
+	0,  // 8: concord.core.v1.Recipient.type:type_name -> concord.core.v1.RecipientType
+	1,  // 9: concord.core.v1.Recipient.status:type_name -> concord.core.v1.RecipientStatus
+	24, // 10: concord.core.v1.Recipient.last_event_time:type_name -> google.protobuf.Timestamp
+	22, // 11: concord.core.v1.Message.stream:type_name -> concord.core.v1.Stream
+	11, // 12: concord.core.v1.Message.recipients:type_name -> concord.core.v1.Recipient
+	24, // 13: concord.core.v1.Message.create_time:type_name -> google.protobuf.Timestamp
+	2,  // 14: concord.core.v1.MessageEvent.type:type_name -> concord.core.v1.EventType
+	24, // 15: concord.core.v1.MessageEvent.occur_time:type_name -> google.protobuf.Timestamp
+	12, // 16: concord.core.v1.GetMessageResponse.message:type_name -> concord.core.v1.Message
+	25, // 17: concord.core.v1.ListMessageEventsRequest.page:type_name -> concord.core.v1.PageRequest
+	13, // 18: concord.core.v1.ListMessageEventsResponse.events:type_name -> concord.core.v1.MessageEvent
+	26, // 19: concord.core.v1.ListMessageEventsResponse.page:type_name -> concord.core.v1.PageResponse
+	4,  // 20: concord.core.v1.LintMessageRequest.headers:type_name -> concord.core.v1.Header
+	22, // 21: concord.core.v1.LintMessageRequest.stream:type_name -> concord.core.v1.Stream
+	3,  // 22: concord.core.v1.SpamScore.verdict:type_name -> concord.core.v1.ContentVerdict
+	3,  // 23: concord.core.v1.LintMessageResponse.verdict:type_name -> concord.core.v1.ContentVerdict
+	19, // 24: concord.core.v1.LintMessageResponse.findings:type_name -> concord.core.v1.ContentFinding
+	20, // 25: concord.core.v1.LintMessageResponse.spam:type_name -> concord.core.v1.SpamScore
+	6,  // 26: concord.core.v1.MessageService.SendMessage:input_type -> concord.core.v1.SendMessageRequest
+	9,  // 27: concord.core.v1.MessageService.SubmitMessage:input_type -> concord.core.v1.SubmitMessageRequest
+	14, // 28: concord.core.v1.MessageService.GetMessage:input_type -> concord.core.v1.GetMessageRequest
+	16, // 29: concord.core.v1.MessageService.ListMessageEvents:input_type -> concord.core.v1.ListMessageEventsRequest
+	18, // 30: concord.core.v1.MessageService.LintMessage:input_type -> concord.core.v1.LintMessageRequest
+	7,  // 31: concord.core.v1.MessageService.SendMessage:output_type -> concord.core.v1.SendMessageResponse
+	10, // 32: concord.core.v1.MessageService.SubmitMessage:output_type -> concord.core.v1.SubmitMessageResponse
+	15, // 33: concord.core.v1.MessageService.GetMessage:output_type -> concord.core.v1.GetMessageResponse
+	17, // 34: concord.core.v1.MessageService.ListMessageEvents:output_type -> concord.core.v1.ListMessageEventsResponse
+	21, // 35: concord.core.v1.MessageService.LintMessage:output_type -> concord.core.v1.LintMessageResponse
+	31, // [31:36] is the sub-list for method output_type
+	26, // [26:31] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_message_proto_init() }

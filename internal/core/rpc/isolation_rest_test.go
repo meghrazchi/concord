@@ -227,8 +227,21 @@ func restCases() []restCase {
 		restRoute("DELETE", "/v1/audiences/{id}", idArgs(func(v isolationOrg) string { return v.audienceID }), denied),
 		restRoute("POST", "/v1/audiences/{id}/members", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"contact_ids":["{victim_contact_id}"]}`),
 		restRoute("POST", "/v1/audiences/{id}/members/remove", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"contact_ids":["{victim_contact_id}"]}`),
+		// Templates.
+		restRoute("POST", "/v1/templates", noArgs, scoped).withBody(`{"slug":"new-{caller}","name":"New","subject":"Hi","html":"<p>Hi</p>"}`),
+		restRoute("GET", "/v1/templates", noArgs, scoped),
+		restRoute("POST", "/v1/templates/validate", noArgs, scoped).withBody(`{"subject":"Hi","html":"<p>Hi</p>"}`),
+		restRoute("GET", "/v1/templates/{id}", templateArgs, denied),
+		restRoute("DELETE", "/v1/templates/{id}", templateArgs, denied),
+		restRoute("GET", "/v1/templates/{id}/versions", templateArgs, denied),
+		restRoute("POST", "/v1/templates/{id}/preview", templateArgs, denied).withBody(`{}`),
+		restRoute("POST", "/v1/templates/{id}/versions/{version}/publish", func(v isolationOrg) map[string]string {
+			return map[string]string{"id": v.templateID, "version": "1"}
+		}, denied),
 	}
 }
+
+func templateArgs(v isolationOrg) map[string]string { return map[string]string{"id": v.templateID} }
 
 func shareArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.domainID, "mailbox_id": v.mailboxID, "grantee_mailbox_id": v.granteeID}

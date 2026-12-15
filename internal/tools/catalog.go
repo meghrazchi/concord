@@ -64,6 +64,7 @@ func Catalog(core Core) []Tool {
 		contactsGet(core.Contacts),
 		contactsList(core.Contacts),
 		audiencesList(core.Contacts),
+		templatesValidate(core.Templates),
 	}
 }
 

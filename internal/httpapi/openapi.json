@@ -743,6 +743,86 @@
         }
       }
     },
+    "/v1/templates": {
+      "post": {
+        "operationId": "upsertTemplate", "summary": "Store a template version (template:write)",
+        "description": "Stores the source as the next version of the template with this slug, creating the template when the slug is new. MJML is compiled to HTML; Liquid is checked in a sandbox. A version is a draft until published: `publish: true` does both. The response carries the content lint of the version rendered with placeholder values; findings are warnings and never fail the call. At most 500 templates and 1000 versions per template.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertTemplateRequest" } } } },
+        "responses": {
+          "201": { "description": "The stored version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SavedTemplate" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listTemplates", "summary": "List templates (template:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of templates, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/validate": {
+      "post": {
+        "operationId": "validateTemplate", "summary": "Check a template source without storing it (template:write)",
+        "description": "Compiles the source, renders it with the sample `variables` and lints the result. Nothing is stored. A source that does not compile is `422 TEMPLATE_INVALID`.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidateTemplateRequest" } } } },
+        "responses": {
+          "200": { "description": "The rendered source", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}": {
+      "get": {
+        "operationId": "getTemplate", "summary": "Get a template with one version (template:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "version", "in": "query", "description": "Version number. Default: the published version, or the newest when nothing is published.", "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "The template and the version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplateDetail" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteTemplate", "summary": "Delete a template and all its versions (template:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/templates/{id}/versions": {
+      "get": {
+        "operationId": "listTemplateVersions", "summary": "List a template's versions (template:read)",
+        "description": "Newest first, without the bodies; fetch one with `GET /v1/templates/{id}?version=N`.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of versions", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplateVersionPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}/preview": {
+      "post": {
+        "operationId": "previewTemplate", "summary": "Render a stored version with variables (template:read)",
+        "description": "A required variable that is not given shows as `[name]` and is listed in `missing_variables`. Nothing is stored or sent.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTemplateRequest" } } } },
+        "responses": {
+          "200": { "description": "The rendered message", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}/versions/{version}/publish": {
+      "post": {
+        "operationId": "publishTemplateVersion", "summary": "Make a version the one sends use (template:write)",
+        "description": "Publishing the active version again changes nothing.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "version", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": {
+          "200": { "description": "The template with its new active version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishedTemplate" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/usage": {
       "get": {
         "operationId": "getUsage", "summary": "Metered usage per UTC day and stream (usage:read)",
@@ -862,7 +942,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "TRACKING_NOT_READY", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -882,7 +962,9 @@
           "text": { "type": "string" }, "html": { "type": "string" },
           "headers": { "type": "object", "additionalProperties": { "type": "string" } },
           "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
-          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." }
+          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." },
+          "template_slug": { "type": "string", "description": "Send the published version of this template (`POST /v1/templates`) instead of `subject`, `text` and `html`, which must then be omitted. The template's stream must be transactional. `404 TEMPLATE_NOT_FOUND` when the slug is unknown or nothing is published; `422 TEMPLATE_VARIABLE_MISSING` when `variables` lacks a required value." },
+          "variables": { "type": "object", "description": "Values for the template's placeholders (at most 16 KiB as JSON).", "additionalProperties": true }
         }
       },
       "SendResponse": {
@@ -1573,6 +1655,103 @@
       "WebhookDeliveryPage": {
         "type": "object", "required": ["data", "next_cursor"],
         "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookDelivery" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "Template": {
+        "type": "object", "required": ["id", "slug", "name", "stream", "active_version", "created_at"],
+        "properties": {
+          "id": { "type": "string", "description": "tpl_..." },
+          "slug": { "type": "string", "description": "Stable handle: lowercase letters, digits, `-` and `_`, 1-64 characters, unique per organization." },
+          "name": { "type": "string", "maxLength": 200 },
+          "stream": { "$ref": "#/components/schemas/Stream" },
+          "active_version": { "type": "integer", "description": "Number of the published version; 0 when none is published." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "TemplateVersion": {
+        "type": "object", "required": ["id", "number", "subject", "required_variables", "created_at"],
+        "properties": {
+          "id": { "type": "string", "description": "tpv_..." },
+          "number": { "type": "integer", "minimum": 1 },
+          "subject": { "type": "string", "description": "Liquid subject line." },
+          "mjml": { "type": "string", "description": "MJML source; absent for an HTML template and in version lists." },
+          "html": { "type": "string", "description": "HTML with its Liquid markup (MJML compiled); absent in version lists." },
+          "text": { "type": "string", "description": "Liquid plain-text part, written or generated; absent in version lists." },
+          "required_variables": { "type": "array", "items": { "type": "string" }, "description": "Variables a send must supply." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "UpsertTemplateRequest": {
+        "type": "object", "additionalProperties": false, "required": ["slug", "name", "subject"],
+        "properties": {
+          "slug": { "type": "string", "maxLength": 64 },
+          "name": { "type": "string", "maxLength": 200 },
+          "stream": { "type": "string", "enum": ["transactional", "marketing"], "description": "Stream of a new template; default transactional. An existing template keeps its stream." },
+          "subject": { "type": "string", "maxLength": 998, "description": "Liquid subject line." },
+          "mjml": { "type": "string", "maxLength": 262144, "description": "MJML source. Exactly one of `mjml` and `html` is given." },
+          "html": { "type": "string", "maxLength": 262144, "description": "HTML source. Exactly one of `mjml` and `html` is given." },
+          "text": { "type": "string", "maxLength": 262144, "description": "Liquid plain-text part; generated from the HTML when omitted." },
+          "publish": { "type": "boolean", "description": "Make the new version the published one." }
+        }
+      },
+      "SavedTemplate": {
+        "type": "object", "required": ["template", "version", "lint"],
+        "properties": {
+          "template": { "$ref": "#/components/schemas/Template" },
+          "version": { "$ref": "#/components/schemas/TemplateVersion" },
+          "lint": { "oneOf": [{ "$ref": "#/components/schemas/LintResult" }, { "type": "null" }], "description": "Content lint of the version rendered with placeholder values; null when unavailable. Findings are warnings." }
+        }
+      },
+      "TemplateDetail": {
+        "type": "object", "required": ["template", "version"],
+        "properties": {
+          "template": { "$ref": "#/components/schemas/Template" },
+          "version": { "oneOf": [{ "$ref": "#/components/schemas/TemplateVersion" }, { "type": "null" }] }
+        }
+      },
+      "PublishedTemplate": {
+        "type": "object", "required": ["template"],
+        "properties": { "template": { "$ref": "#/components/schemas/Template" } }
+      },
+      "TemplatePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Template" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "TemplateVersionPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/TemplateVersion" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "PreviewTemplateRequest": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "version": { "type": "integer", "minimum": 1, "description": "Default: the published version, or the newest." },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Values for the placeholders (at most 16 KiB as JSON)." }
+        }
+      },
+      "ValidateTemplateRequest": {
+        "type": "object", "additionalProperties": false, "required": ["subject"],
+        "properties": {
+          "stream": { "type": "string", "enum": ["transactional", "marketing"] },
+          "subject": { "type": "string", "maxLength": 998 },
+          "mjml": { "type": "string", "maxLength": 262144 },
+          "html": { "type": "string", "maxLength": 262144 },
+          "text": { "type": "string", "maxLength": 262144 },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Sample values for the placeholders (at most 16 KiB as JSON)." }
+        }
+      },
+      "TemplatePreview": {
+        "type": "object", "required": ["subject", "html", "text", "required_variables", "missing_variables", "lint"],
+        "properties": {
+          "subject": { "type": "string" }, "html": { "type": "string" }, "text": { "type": "string" },
+          "required_variables": { "type": "array", "items": { "type": "string" } },
+          "missing_variables": { "type": "array", "items": { "type": "string" }, "description": "Required variables that were not given; the preview shows `[name]` for them." },
+          "lint": { "oneOf": [{ "$ref": "#/components/schemas/LintResult" }, { "type": "null" }], "description": "Content lint of the rendered message; null when unavailable. Findings are warnings." }
+        }
       },
       "UsageCounters": {
         "type": "object",

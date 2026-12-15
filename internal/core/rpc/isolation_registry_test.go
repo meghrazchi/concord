@@ -108,7 +108,7 @@ func procedure(service, method string) string { return "/" + service + "/" + met
 func isolationRegistry() map[string]isolationEntry {
 	registry := map[string]isolationEntry{}
 	for _, add := range []func(map[string]isolationEntry){
-		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases,
+		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases, addTemplateCases,
 		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases,
 	} {
 		add(registry)
@@ -241,6 +241,39 @@ func addContactCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.ContactServicePreviewSegmentProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.contacts.PreviewSegment, &corev1.PreviewSegmentRequest{AudienceId: victim.audienceID})
+	})
+}
+
+func addTemplateCases(registry map[string]isolationEntry) {
+	registry[corev1connect.TemplateServiceUpsertTemplateProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.UpsertTemplate, &corev1.UpsertTemplateRequest{
+			Slug: "new-" + strings.ToLower(caller.label), Name: "Copy", Subject: "Hi", Html: "<p>Hi</p>", IdempotencyKey: attackKey(caller, "upsert-template"),
+		})
+	})
+	registry[corev1connect.TemplateServiceGetTemplateProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.GetTemplate, &corev1.GetTemplateRequest{TemplateId: victim.templateID})
+	})
+	registry[corev1connect.TemplateServiceListTemplatesProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.ListTemplates, &corev1.ListTemplatesRequest{})
+	})
+	registry[corev1connect.TemplateServiceListTemplateVersionsProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.ListTemplateVersions, &corev1.ListTemplateVersionsRequest{TemplateId: victim.templateID})
+	})
+	registry[corev1connect.TemplateServicePreviewTemplateProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.PreviewTemplate, &corev1.PreviewTemplateRequest{TemplateId: victim.templateID})
+	})
+	registry[corev1connect.TemplateServiceValidateTemplateProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.ValidateTemplate, &corev1.ValidateTemplateRequest{Subject: "Hi", Html: "<p>Hi</p>"})
+	})
+	registry[corev1connect.TemplateServicePublishVersionProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.PublishVersion, &corev1.PublishVersionRequest{
+			TemplateId: victim.templateID, Version: 1, IdempotencyKey: attackKey(caller, "publish-template"),
+		})
+	})
+	registry[corev1connect.TemplateServiceDeleteTemplateProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.DeleteTemplate, &corev1.DeleteTemplateRequest{
+			TemplateId: victim.templateID, IdempotencyKey: attackKey(caller, "delete-template"),
+		})
 	})
 }
 

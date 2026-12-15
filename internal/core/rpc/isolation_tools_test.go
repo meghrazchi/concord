@@ -103,6 +103,7 @@ func toolCases() map[string]toolCase {
 		"deliverability.dmarc_summary": domainTool(nil),
 		"deliverability.tls_summary":   domainTool(nil),
 		"deliverability.health":        scopedTool(map[string]any{}),
+		"templates.validate":           scopedTool(map[string]any{"subject": "Hi", "html": "<p>Hi</p>"}),
 		"domains.apply_dns":            domainTool(map[string]any{"dry_run": false, "confirm": true}),
 		"domains.get_dns_plan":         domainTool(nil),
 		"domains.rotate_dkim":          domainTool(confirmed),
