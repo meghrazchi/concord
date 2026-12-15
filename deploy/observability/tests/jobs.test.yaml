@@ -146,15 +146,13 @@ tests:
               summary: Deleted organizations are not being purged after their 30-day grace period; their data is kept past it.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
 
-  - name: billing export failures warn when they persist, a stalled export and drift above 0.1% warn
+  - name: billing export failures warn when they persist and a stalled export warns
     interval: 1h
     input_series:
       - series: 'concord_billing_export_records_total{result="failed",pod="core-0"}'
         values: '0+1x12'
       - series: 'concord_billing_export_last_success_timestamp_seconds{pod="core-0"}'
         values: '3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600'
-      - series: 'concord_billing_reconciliation_drift_ppm{pod="core-0"}'
-        values: '0 0 5000 5000 5000 5000 5000 5000 5000 5000 5000 5000 5000'
     alert_rule_test:
       - eval_time: 1h
         alertname: ConcordBillingExportFailing
@@ -176,6 +174,15 @@ tests:
             exp_annotations:
               summary: No billing export pass has succeeded for six hours.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+
+  # A gauge sampled less often than every 5 minutes goes stale between
+  # samples and resets the rule's "for", so drift is sampled every 5 minutes.
+  - name: billing reconciliation drift above 0.1% warns after six hours
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_reconciliation_drift_ppm{pod="core-0"}'
+        values: '0x23 5000x120'
+    alert_rule_test:
       - eval_time: 4h
         alertname: ConcordBillingReconciliationDrift
         exp_alerts: []
