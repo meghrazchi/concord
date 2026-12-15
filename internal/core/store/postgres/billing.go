@@ -88,7 +88,7 @@ func (v *view) RecordBillingExport(ctx context.Context, orgID model.OrgID, expor
 		var err error
 		inserted, err = q.RecordBillingExport(ctx, storedb.RecordBillingExportParams{
 			OrgID: org, UsageDay: pgtype.Date{Time: model.UTCDay(export.Day), Valid: true}, Metric: export.Metric,
-			Revision: int32(export.Revision), //nolint:gosec // G115: a revision is a small count.
+			Revision: int64(export.Revision),
 			Quantity: export.Quantity, IdempotencyKey: export.IdempotencyKey, Provider: export.Provider, ExportedAt: export.ExportedAt,
 		})
 		return err

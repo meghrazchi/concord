@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS billing_exports (
     org_id          uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     usage_day       date NOT NULL,
     metric          text NOT NULL CHECK (metric IN ('recipients_accepted')),
-    revision        integer NOT NULL CHECK (revision >= 1),
+    revision        bigint NOT NULL CHECK (revision >= 1),
     quantity        bigint NOT NULL CHECK (quantity > 0),
     idempotency_key text NOT NULL,
     provider        text NOT NULL,

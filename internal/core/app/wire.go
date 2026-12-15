@@ -162,11 +162,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	plans, err := plan.Default()
-	if err != nil {
-		return nil, fmt.Errorf("app: plans: %w", err)
-	}
-	core := &Core{Credentials: creds, Domains: doms, Plans: plans}
+	core := &Core{Credentials: creds, Domains: doms}
 	pol, err := core.buildPolicy(cfg, drivers, reputationEvents(fanout), ids, clk, log)
 	if err != nil {
 		return nil, err
@@ -293,6 +289,9 @@ func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationE
 ) (policyParts, error) {
 	var parts policyParts
 	var err error
+	if c.Plans, err = plan.Default(); err != nil {
+		return parts, fmt.Errorf("app: plans: %w", err)
+	}
 	if parts.unsubHeaders, parts.unsubCodec, err = cfg.unsubscribeHeaders(); err != nil {
 		return parts, err
 	}
@@ -681,15 +680,7 @@ func (c *Core) loops() []loop {
 	if c.Reconciler != nil {
 		wired = append(wired, loop{"dns reconciler", c.Reconciler.Run})
 	}
-	if c.Aggregator != nil {
-		wired = append(wired, loop{"usage aggregator", c.Aggregator.Run})
-	}
-	if c.BillingExporter != nil {
-		wired = append(wired, loop{"billing export", c.BillingExporter.Run})
-	}
-	if c.Purger != nil {
-		wired = append(wired, loop{"body purge", c.Purger.Run})
-	}
+	wired = append(wired, c.meteringLoops()...)
 	if c.Rotator != nil {
 		wired = append(wired, loop{"dkim rotator", c.Rotator.Run})
 	}
@@ -710,6 +701,22 @@ func (c *Core) loops() []loop {
 	}
 	if c.Watchdog != nil {
 		wired = append(wired, loop{"dnsbl watchdog", c.Watchdog.Run})
+	}
+	return wired
+}
+
+// meteringLoops lists the usage aggregator, the billing export and the body
+// purge, whichever are wired.
+func (c *Core) meteringLoops() []loop {
+	var wired []loop
+	if c.Aggregator != nil {
+		wired = append(wired, loop{"usage aggregator", c.Aggregator.Run})
+	}
+	if c.BillingExporter != nil {
+		wired = append(wired, loop{"billing export", c.BillingExporter.Run})
+	}
+	if c.Purger != nil {
+		wired = append(wired, loop{"body purge", c.Purger.Run})
 	}
 	return wired
 }

@@ -75,7 +75,7 @@ type BillingExport struct {
 	OrgID          uuid.UUID
 	UsageDay       pgtype.Date
 	Metric         string
-	Revision       int32
+	Revision       int64
 	Quantity       int64
 	IdempotencyKey string
 	Provider       string
