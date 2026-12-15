@@ -227,6 +227,13 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 	return 0
 }
 
+// rawBody is a request body sent as it is, with its own content type (a CSV
+// import file), instead of being encoded as JSON.
+type rawBody struct {
+	data        []byte
+	contentType string
+}
+
 // prepare resolves call options, encodes the body and fixes the idempotency key.
 func (c *Client) prepare(method string, in any, opts []CallOption) ([]byte, string, error) {
 	var config callConfig
@@ -234,11 +241,15 @@ func (c *Client) prepare(method string, in any, opts []CallOption) ([]byte, stri
 		o(&config)
 	}
 	var payload []byte
-	if in != nil {
+	if raw, isRaw := in.(rawBody); isRaw {
+		payload = raw.data
+	} else if in != nil {
 		var err error
 		if payload, err = json.Marshal(in); err != nil {
 			return nil, "", fmt.Errorf("concord: encode request: %w", err)
 		}
+	}
+	if in != nil {
 		if len(payload) > maxRequestBytes {
 			return nil, "", errors.New("concord: request body too large")
 		}
@@ -259,6 +270,10 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 	if err != nil {
 		return err
 	}
+	contentType := "application/json"
+	if raw, isRaw := in.(rawBody); isRaw {
+		contentType = raw.contentType
+	}
 	// A POST is replayable only when it carries an idempotency key.
 	replayable := method != http.MethodPost || idemKey != ""
 
@@ -267,7 +282,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 		target += "?" + q.Encode()
 	}
 	for attempt := 0; ; attempt++ {
-		status, header, err := c.once(ctx, method, target, payload, idemKey, out)
+		status, header, err := c.once(ctx, method, target, payload, contentType, idemKey, out)
 		if err == nil {
 			return nil
 		}
@@ -315,7 +330,7 @@ type netError struct{ err error }
 func (e *netError) Error() string { return e.err.Error() }
 func (e *netError) Unwrap() error { return e.err }
 
-func (c *Client) once(ctx context.Context, method, target string, payload []byte, idemKey string, out any) (int, http.Header, error) {
+func (c *Client) once(ctx context.Context, method, target string, payload []byte, contentType, idemKey string, out any) (int, http.Header, error) {
 	var body io.Reader
 	if payload != nil {
 		body = bytes.NewReader(payload)
@@ -328,7 +343,7 @@ func (c *Client) once(ctx context.Context, method, target string, payload []byte
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
 	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
 	if idemKey != "" {
 		req.Header.Set(idempotencyHeader, idemKey)
