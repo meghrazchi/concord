@@ -76,6 +76,7 @@ var tenantTables = []string{
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
 	"mailbox_data_requests", "mailbox_shares",
+	"contacts", "audiences", "audience_members", "contact_import_jobs",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -205,6 +206,7 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	require.NoError(t, stores.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
 	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
 	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
+	seedContacts(t, stores, org.ID, org.CreatedAt)
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, store.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -217,6 +219,28 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 		return err
 	}))
 	return org.ID, msg, cred
+}
+
+// seedContacts writes a contact, a static audience with that contact as its
+// member and a queued import job.
+func seedContacts(t *testing.T, stores ports.Stores, org model.OrgID, createdAt time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	contact := model.ContactUpsert{
+		ID: model.NewContactID(uuid7(t)), Email: "contact-" + strings.ToLower(string(org)[len(org)-12:]) + "@example.org",
+		Attributes: map[string]any{"plan": "free"}, Status: model.ContactSubscribed,
+		Consent: model.Consent{Source: "api", At: createdAt}, At: createdAt,
+	}
+	_, err := stores.Contacts.UpsertContacts(ctx, org, []model.ContactUpsert{contact})
+	require.NoError(t, err)
+	audience := model.Audience{ID: model.NewAudienceID(uuid7(t)), OrgID: org, Name: "seed", Kind: model.AudienceStatic, CreatedAt: createdAt, UpdatedAt: createdAt}
+	require.NoError(t, stores.Contacts.CreateAudience(ctx, org, audience))
+	_, err = stores.Contacts.AddAudienceMembers(ctx, org, audience.ID, []model.ContactID{contact.ID}, createdAt)
+	require.NoError(t, err)
+	jobID := model.NewImportJobID(uuid7(t))
+	require.NoError(t, stores.Contacts.CreateImportJob(ctx, org, model.ImportJob{
+		ID: jobID, OrgID: org, Provenance: model.ProvenanceUnknown, BlobKey: "contact-imports/" + string(jobID) + ".csv", SizeBytes: 1, CreatedAt: createdAt,
+	}))
 }
 
 // seedMembers writes the identity plane's tenant rows of org (a member and

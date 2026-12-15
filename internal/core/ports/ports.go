@@ -339,6 +339,106 @@ type SuppressionStore interface {
 	RemoveGlobalSuppression(ctx context.Context, email string) error
 }
 
+// MaxContactUpsertBatch bounds one UpsertContacts call.
+const MaxContactUpsertBatch = model.MaxContactBatch
+
+// ContactStore persists marketing contacts, audiences and import jobs
+// (PLAN.md §3 block 14: contacts, audiences, audience_members; the import
+// jobs table is an addition). Contacts are personal data: an address,
+// attributes and the consent provenance. Addresses compare
+// case-insensitively (citext); callers pass model.NormalizeEmail output.
+// Every method is scoped to one organization.
+type ContactStore interface {
+	// UpsertContacts creates or updates contacts by address in one atomic
+	// step and returns the stored contacts in input order. An existing
+	// contact keeps its ID, status, double opt-in time and creation time;
+	// its attributes, timezone and consent provenance are replaced. A new
+	// contact takes the input's ID and status. Duplicate addresses in one
+	// call are ErrInvalid. Errors: ErrNotFound when the organization does
+	// not exist; ErrInvalid for an empty or oversized batch (at most
+	// MaxContactUpsertBatch), an empty address, ID, unknown status, a zero
+	// time, or a consent source or time missing.
+	UpsertContacts(ctx context.Context, orgID model.OrgID, contacts []model.ContactUpsert) ([]model.ContactUpsertResult, error)
+	// GetContact returns the contact. Errors: ErrNotFound.
+	GetContact(ctx context.Context, orgID model.OrgID, id model.ContactID) (model.Contact, error)
+	// FindContactByEmail returns the contact with the address. Errors:
+	// ErrNotFound.
+	FindContactByEmail(ctx context.Context, orgID model.OrgID, email string) (model.Contact, error)
+	// ListContacts returns the contacts matching filter, newest first
+	// (by creation time, then ID). Errors: ErrNotFound when the filter
+	// names an audience that does not exist; ErrInvalid for an invalid
+	// segment or status, or a malformed cursor.
+	ListContacts(ctx context.Context, orgID model.OrgID, filter model.ContactFilter, page model.PageRequest) (model.Page[model.Contact], error)
+	// CountContacts returns how many contacts match filter. Errors as
+	// ListContacts.
+	CountContacts(ctx context.Context, orgID model.OrgID, filter model.ContactFilter) (int, error)
+	// SetContactStatus moves a contact to another status when
+	// model.ContactStatus.CanTransition allows it, in one conditional
+	// update: concurrent changes never skip a rule. Changing to the current
+	// status succeeds and writes nothing but the optional confirmation and
+	// consent. Errors: ErrNotFound; ErrConflict when the move is not
+	// allowed; ErrInvalid for an unknown status or a zero time.
+	SetContactStatus(ctx context.Context, orgID model.OrgID, id model.ContactID, change model.ContactStatusChange) (model.Contact, error)
+	// SetContactStatusByEmail is SetContactStatus for the address of a
+	// delivery event (unsubscribe, bounce, complaint). It reports whether
+	// a contact changed: an unknown address, a move the rules forbid (for
+	// example from complained) and a contact already in the status are all
+	// (false, nil).
+	SetContactStatusByEmail(ctx context.Context, orgID model.OrgID, email string, to model.ContactStatus, at time.Time) (bool, error)
+	// DeleteContact deletes the contact and its audience memberships.
+	// Errors: ErrNotFound.
+	DeleteContact(ctx context.Context, orgID model.OrgID, id model.ContactID) error
+	// DeleteContactByEmail is DeleteContact for an address (erasure
+	// requests); it reports whether a contact existed.
+	DeleteContactByEmail(ctx context.Context, orgID model.OrgID, email string) (bool, error)
+
+	// CreateAudience stores a. Errors: ErrNotFound when the organization
+	// does not exist; ErrConflict when the ID or the name exists; ErrInvalid
+	// when a.Validate fails or a time is zero.
+	CreateAudience(ctx context.Context, orgID model.OrgID, a model.Audience) error
+	// UpdateAudience renames an audience and replaces the filter of a
+	// segment; the kind never changes. Errors: ErrNotFound; ErrConflict
+	// when the name exists; ErrInvalid.
+	UpdateAudience(ctx context.Context, orgID model.OrgID, a model.Audience) (model.Audience, error)
+	// GetAudience returns the audience. Errors: ErrNotFound.
+	GetAudience(ctx context.Context, orgID model.OrgID, id model.AudienceID) (model.Audience, error)
+	// ListAudiences returns the audiences, newest first.
+	ListAudiences(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Audience], error)
+	// DeleteAudience deletes the audience and its memberships; the contacts
+	// stay. Errors: ErrNotFound.
+	DeleteAudience(ctx context.Context, orgID model.OrgID, id model.AudienceID) error
+	// AddAudienceMembers adds contacts to a static audience and returns how
+	// many were new (contacts already members are skipped). Errors:
+	// ErrNotFound when the audience or any contact does not exist in the
+	// organization (nothing is added); ErrInvalid for a segment audience, an
+	// empty list or more than model.MaxAudienceMembersPerCall contacts.
+	AddAudienceMembers(ctx context.Context, orgID model.OrgID, id model.AudienceID, contacts []model.ContactID, at time.Time) (int, error)
+	// RemoveAudienceMembers removes contacts from a static audience and
+	// returns how many were members. Errors: ErrNotFound for the audience;
+	// ErrInvalid as AddAudienceMembers.
+	RemoveAudienceMembers(ctx context.Context, orgID model.OrgID, id model.AudienceID, contacts []model.ContactID) (int, error)
+
+	// CreateImportJob stores a queued import job (due at job.CreatedAt).
+	// Errors: ErrNotFound when the organization does not exist; ErrConflict
+	// when the ID exists; ErrInvalid.
+	CreateImportJob(ctx context.Context, orgID model.OrgID, job model.ImportJob) error
+	// GetImportJob returns the job. Errors: ErrNotFound.
+	GetImportJob(ctx context.Context, orgID model.OrgID, id model.ImportJobID) (model.ImportJob, error)
+	// ClaimImportJobs leases up to limit jobs that are queued or whose lease
+	// has ended at now, oldest lease first: it counts the attempt, marks
+	// them running and sets the lease to now+lease. It serves the import
+	// runner, a platform worker, and spans every organization (inside
+	// InTenantTx it only sees that organization's jobs). Errors: ErrInvalid
+	// for limit <= 0 or lease <= 0.
+	ClaimImportJobs(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]model.ImportJob, error)
+	// SaveImportJob writes the progress or the outcome of a claimed job
+	// (status, counts, errors, failure code, finish time and the lease), but
+	// only while job.Attempts still equals the stored attempts: a runner
+	// whose claim was lost changes nothing. Errors: ErrNotFound when the job
+	// does not exist or the claim was lost.
+	SaveImportJob(ctx context.Context, orgID model.OrgID, job model.ImportJob) error
+}
+
 // MessageStore is the message ledger and event timeline.
 type MessageStore interface {
 	// CreateMessage stores m with its recipients in orgID. Errors:
@@ -928,6 +1028,8 @@ type Stores struct {
 	Retention    RetentionStore
 	Feedback     FeedbackStore
 	Inbox        InboxStore
+	// Contacts keeps the marketing contacts, audiences and import jobs.
+	Contacts ContactStore
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore
