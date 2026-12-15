@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Messages and enums | Concord developer documentation</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to the content</a>
+<header class="site-header">
+<nav aria-label="Primary">
+<a class="brand" href="../index.html">Concord developers</a>
+<a href="../index.html">Home</a>
+<a href="../rest/index.html">REST API</a>
+<a href="index.html" aria-current="page">ConnectRPC</a>
+<a href="../tools/index.html">Agent tools</a>
+<a href="../errors.html">Errors</a>
+<a href="../guides/index.html">Guides</a>
+</nav>
+</header>
+<main id="content">
+<h1>Messages and enums</h1><section class="message"><h2 id="concord.fixture.v1.Empty">concord.fixture.v1.Empty</h2><p>No fields.</p></section><section class="message"><h2 id="concord.fixture.v1.HelloRequest">concord.fixture.v1.HelloRequest</h2><p>HelloRequest names who to greet.</p><div class="table-scroll"><table><caption>Fields of HelloRequest</caption><thead><tr><th scope="col">Field</th><th scope="col">Number</th><th scope="col">Type</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>name</code></td><td>1</td><td><code>string</code></td><td>The person&#39;s name.</td></tr><tr><td><code>tags</code></td><td>2</td><td>repeated <code>string</code></td><td></td></tr></tbody></table></div></section><section class="message"><h2 id="concord.fixture.v1.HelloResponse">concord.fixture.v1.HelloResponse</h2><div class="table-scroll"><table><caption>Fields of HelloResponse</caption><thead><tr><th scope="col">Field</th><th scope="col">Number</th><th scope="col">Type</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>greeting</code></td><td>1</td><td><code>string</code></td><td></td></tr><tr><td><code>mood</code></td><td>2</td><td><a href="#concord.fixture.v1.Mood"><code>Mood</code></a></td><td></td></tr><tr><td><code>request</code></td><td>3</td><td><a href="#concord.fixture.v1.HelloRequest"><code>HelloRequest</code></a></td><td></td></tr><tr><td><code>labels</code></td><td>4</td><td>map of <code>string</code> to <code>string</code></td><td></td></tr></tbody></table></div></section><section class="message"><h2 id="concord.fixture.v1.Mood">concord.fixture.v1.Mood (enum)</h2><p>Mood of a greeting.</p><div class="table-scroll"><table><caption>Values of Mood</caption><thead><tr><th scope="col">Name</th><th scope="col">Number</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>MOOD_UNSPECIFIED</code></td><td>0</td><td></td></tr><tr><td><code>MOOD_HAPPY</code></td><td>1</td><td>Cheerful.</td></tr></tbody></table></div></section>
+</main>
+<footer class="site-footer">
+<p>Concord developer documentation, version 1.2.3. Generated from the OpenAPI contract, the protobuf contracts and the tool registry.</p>
+</footer>
+</body>
+</html>

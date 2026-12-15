@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Tools: things | Concord developer documentation</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to the content</a>
+<header class="site-header">
+<nav aria-label="Primary">
+<a class="brand" href="../index.html">Concord developers</a>
+<a href="../index.html">Home</a>
+<a href="../rest/index.html">REST API</a>
+<a href="../rpc/index.html">ConnectRPC</a>
+<a href="index.html" aria-current="page">Agent tools</a>
+<a href="../errors.html">Errors</a>
+<a href="../guides/index.html">Guides</a>
+</nav>
+</header>
+<main id="content">
+<h1>Tools: things</h1><section class="tool"><h2 id="tool-things.list"><code>things.list</code></h2><p><strong>List things</strong></p><p>Lists things.</p><p>Never &lt;script&gt;x&lt;/script&gt;.</p><div class="table-scroll"><table><caption>Facts about things.list</caption><thead><tr><th scope="col">Property</th><th scope="col">Value</th></tr></thead><tbody><tr><td>Scope</td><td><code>thing:read</code></td></tr><tr><td>Risk class</td><td>read</td></tr><tr><td>Name in Anthropic and OpenAI formats</td><td><code>things_list</code></td></tr><tr><td>Human confirmation</td><td>never</td></tr></tbody></table></div><h3>Input</h3><div class="table-scroll"><table><caption>Input of things.list</caption><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>limit</code></td><td><code>integer</code></td><td>optional</td><td><span>Page size.</span><div class="meta">minimum 1; maximum 50</div></td></tr></tbody></table></div><details><summary>Input JSON Schema</summary><pre><code>{
+  &#34;additionalProperties&#34;: false,
+  &#34;properties&#34;: {
+    &#34;limit&#34;: {
+      &#34;description&#34;: &#34;Page size.&#34;,
+      &#34;maximum&#34;: 50,
+      &#34;minimum&#34;: 1,
+      &#34;type&#34;: &#34;integer&#34;
+    }
+  },
+  &#34;type&#34;: &#34;object&#34;
+}</code></pre></details><h3>Output</h3><div class="table-scroll"><table><caption>Output of things.list</caption><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>things</code></td><td>array of <code>thing</code></td><td>required</td><td></td></tr></tbody></table></div><details><summary>Output JSON Schema</summary><pre><code>{
+  &#34;$defs&#34;: {
+    &#34;thing&#34;: {
+      &#34;properties&#34;: {
+        &#34;id&#34;: {
+          &#34;type&#34;: &#34;string&#34;
+        }
+      },
+      &#34;type&#34;: &#34;object&#34;
+    }
+  },
+  &#34;additionalProperties&#34;: false,
+  &#34;properties&#34;: {
+    &#34;things&#34;: {
+      &#34;items&#34;: {
+        &#34;$ref&#34;: &#34;#/$defs/thing&#34;
+      },
+      &#34;type&#34;: &#34;array&#34;
+    }
+  },
+  &#34;required&#34;: [
+    &#34;things&#34;
+  ],
+  &#34;type&#34;: &#34;object&#34;
+}</code></pre></details></section><section class="tool"><h2 id="tool-things.send_one"><code>things.send_one</code></h2><p><strong>Send one thing</strong></p><p>Sends a thing.</p><div class="table-scroll"><table><caption>Facts about things.send_one</caption><thead><tr><th scope="col">Property</th><th scope="col">Value</th></tr></thead><tbody><tr><td>Scope</td><td><code>thing:send</code></td></tr><tr><td>Risk class</td><td>send</td></tr><tr><td>Name in Anthropic and OpenAI formats</td><td><code>things_send_one</code></td></tr><tr><td>Human confirmation</td><td>when the call is large (see the description)</td></tr></tbody></table></div><h3>Input</h3><div class="table-scroll"><table><caption>Input of things.send_one</caption><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>nested</code></td><td><code>object</code></td><td>optional</td><td></td></tr><tr><td><code>nested.deep</code></td><td><code>string</code></td><td>optional</td><td></td></tr><tr><td><code>to</code></td><td>array of <code>string (email)</code></td><td>required</td><td><div class="meta">maxItems 10</div></td></tr></tbody></table></div><details><summary>Input JSON Schema</summary><pre><code>{
+  &#34;additionalProperties&#34;: false,
+  &#34;properties&#34;: {
+    &#34;nested&#34;: {
+      &#34;properties&#34;: {
+        &#34;deep&#34;: {
+          &#34;type&#34;: &#34;string&#34;
+        }
+      },
+      &#34;type&#34;: &#34;object&#34;
+    },
+    &#34;to&#34;: {
+      &#34;items&#34;: {
+        &#34;format&#34;: &#34;email&#34;,
+        &#34;type&#34;: &#34;string&#34;
+      },
+      &#34;maxItems&#34;: 10,
+      &#34;type&#34;: &#34;array&#34;
+    }
+  },
+  &#34;required&#34;: [
+    &#34;to&#34;
+  ],
+  &#34;type&#34;: &#34;object&#34;
+}</code></pre></details><h3>Output</h3><div class="table-scroll"><table><caption>Output of things.send_one</caption><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>status</code></td><td><code>string</code> (one of <code>queued</code>)</td><td>optional</td><td></td></tr></tbody></table></div><details><summary>Output JSON Schema</summary><pre><code>{
+  &#34;additionalProperties&#34;: false,
+  &#34;properties&#34;: {
+    &#34;status&#34;: {
+      &#34;enum&#34;: [
+        &#34;queued&#34;
+      ],
+      &#34;type&#34;: &#34;string&#34;
+    }
+  },
+  &#34;type&#34;: &#34;object&#34;
+}</code></pre></details></section>
+</main>
+<footer class="site-footer">
+<p>Concord developer documentation, version 1.2.3. Generated from the OpenAPI contract, the protobuf contracts and the tool registry.</p>
+</footer>
+</body>
+</html>

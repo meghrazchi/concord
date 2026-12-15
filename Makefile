@@ -30,6 +30,7 @@ GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 SLOTH         ?= go run github.com/slok/sloth/cmd/sloth@v0.16.0
 export SLOTH
 
+DOCS_SITE_DIR ?= dist/docs-site
 SQL_QUERIES   := $(wildcard internal/core/store/postgres/queries/*.sql)
 MIGRATIONS    := $(wildcard internal/core/store/postgres/migrations/*.sql)
 MUTATION_PKGS := internal/core/policy internal/core/tenancy
@@ -65,6 +66,13 @@ else
 endif
 	go generate ./...
 	$(MAKE) observability
+
+## docs-site: build the developer documentation site into dist/docs-site (open dist/docs-site/index.html)
+docs-site:
+	mkdir -p dist
+	go tool buf build -o dist/docs-proto-image.binpb
+	test -n '$(DOCS_SITE_DIR)' && rm -rf -- '$(DOCS_SITE_DIR)'
+	go run ./internal/devtools/docsite/cmd/docsite -proto-image dist/docs-proto-image.binpb -out '$(DOCS_SITE_DIR)'
 
 ## observability: Sloth SLO rules and Grafana dashboards from deploy/observability (committed, drift-checked)
 observability:
@@ -225,6 +233,6 @@ dns-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
+.PHONY: help setup hooks preflight e2e-local generate docs-site observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
 	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit
