@@ -104,6 +104,22 @@ var toolRequests = map[string]toolRequest{
 		message: &corev1.CreateAliasRequest{}, renamed: domainArgument,
 		toolOnly: map[string]string{"confirm": reasonConfirm},
 	},
+	"schedules.create": {
+		message: &corev1.CreateScheduleRequest{},
+		renamed: map[string]string{
+			"domain": "domain_id", "local_run_at": "local_run_time", "from": "payload.from", "recipients": "payload.recipients",
+			"subject": "payload.subject", "text": "payload.text", "html": "payload.html", "tags": "payload.tags",
+			"tracking": "payload.tracking",
+		},
+		toolOnly: map[string]string{
+			"confirm": reasonConfirm,
+			"run_at":  "RFC 3339 string parsed by the handler into run_time (a message, not a string, in proto)",
+			"zones":   "recipient time zones by address, folded by the handler into payload.recipients[].timezone",
+		},
+		handlerSet: map[string]string{"run_time": "set by the handler from run_at"},
+	},
+	"schedules.list":   {message: &corev1.ListSchedulesRequest{}, renamed: map[string]string{"limit": "page.page_size", "cursor": "page.page_token"}},
+	"schedules.cancel": {message: &corev1.CancelScheduleRequest{}, renamed: map[string]string{"schedule_id": "id"}},
 }
 
 // schemaNode is the part of a JSON Schema the drift check reads.

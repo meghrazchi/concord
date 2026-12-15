@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schedule_id"],
+  "properties": {
+    "schedule_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Schedule ID (sch_...) from schedules.create or schedules.list."
+    }
+  }
+}
