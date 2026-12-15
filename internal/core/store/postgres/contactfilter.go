@@ -105,15 +105,15 @@ func (b *sqlBuilder) condition(condition *model.SegmentCondition) error {
 	case model.FieldEmail:
 		return b.emailCondition(condition)
 	case model.FieldStatus:
-		return b.textCondition(condition, "condition.status")
+		return b.textCondition(condition, "c.status")
 	case model.FieldTimezone:
-		return b.textCondition(condition, "COALESCE(condition.timezone, '')")
+		return b.textCondition(condition, "COALESCE(c.timezone, '')")
 	case model.FieldConsentSource:
-		return b.textCondition(condition, "condition.consent_source")
+		return b.textCondition(condition, "c.consent_source")
 	case model.FieldConsentAt:
-		return b.timeCondition(condition, "condition.consent_at")
+		return b.timeCondition(condition, "c.consent_at")
 	case model.FieldCreatedAt:
-		return b.timeCondition(condition, "condition.created_at")
+		return b.timeCondition(condition, "c.created_at")
 	default:
 		return model.Invalid("filter", "unknown field")
 	}
@@ -188,8 +188,8 @@ func (b *sqlBuilder) timeCondition(c *model.SegmentCondition, column string) err
 // is a parameter too. Type checks use CASE, which PostgreSQL evaluates in
 // order, so a cast never sees a value of the wrong type.
 func (b *sqlBuilder) attributeCondition(condition *model.SegmentCondition, name string) error {
-	value := "(condition.attributes -> " + b.param(name) + "::text)"
-	text := "(condition.attributes ->> $" + strconv.Itoa(len(b.args)) + "::text)"
+	value := "(c.attributes -> " + b.param(name) + "::text)"
+	text := "(c.attributes ->> $" + strconv.Itoa(len(b.args)) + "::text)"
 	switch condition.Op {
 	case model.OpExists:
 		b.write("COALESCE(jsonb_typeof(%s) <> 'null', false)", value)

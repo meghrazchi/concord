@@ -143,3 +143,18 @@ func TestAudienceValidate(t *testing.T) {
 	assert.True(t, model.ProvenanceKnown.Valid())
 	assert.False(t, model.Provenance("x").Valid())
 }
+
+func FuzzNormalizeConsentIP(f *testing.F) {
+	for _, seed := range []string{"", "203.0.113.7", "2001:db8::1", "::ffff:203.0.113.7", "not an ip", "2001:DB8:0:0:0:0:0:1", "1.2.3"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, ip string) {
+		once, err := model.NormalizeConsentIP(ip)
+		if err != nil {
+			return
+		}
+		twice, err := model.NormalizeConsentIP(once)
+		require.NoError(t, err, "the normalised form is accepted")
+		assert.Equal(t, once, twice, "normalising is idempotent")
+	})
+}
