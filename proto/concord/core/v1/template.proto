@@ -1,0 +1,249 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "concord/core/v1/message.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// TemplateService manages email templates (docs/API.md §7): MJML or HTML
+// with Liquid placeholders, immutable numbered versions, and one published
+// version per template that transactional sends select with template_slug.
+// Rendering runs in a sandbox with fixed limits (ADR-007 addendum).
+//
+// Scopes: template:read for the Get, List and Preview RPCs, template:write
+// for the others. Errors: TEMPLATE_INVALID, TEMPLATE_NOT_FOUND (see
+// docs/API.md §1).
+service TemplateService {
+  // UpsertTemplate stores the source as the next version of the template
+  // with this slug, creating the template when the slug is new. The version
+  // is a draft until it is published (publish=true does both). The response
+  // carries the content lint of the version rendered with placeholder
+  // values; findings are warnings, never errors. Errors: TEMPLATE_INVALID.
+  rpc UpsertTemplate(UpsertTemplateRequest) returns (UpsertTemplateResponse) {}
+  // GetTemplate returns a template with one version: the published one by
+  // default, or the newest when nothing is published. Errors:
+  // TEMPLATE_NOT_FOUND.
+  rpc GetTemplate(GetTemplateRequest) returns (GetTemplateResponse) {}
+  // ListTemplates lists the organization's templates, newest first.
+  rpc ListTemplates(ListTemplatesRequest) returns (ListTemplatesResponse) {}
+  // ListTemplateVersions lists the versions of a template, newest first
+  // (without their bodies). Errors: TEMPLATE_NOT_FOUND.
+  rpc ListTemplateVersions(ListTemplateVersionsRequest) returns (ListTemplateVersionsResponse) {}
+  // PreviewTemplate renders a stored version with the given variables and
+  // lints the result. A required variable that is not given shows as
+  // "[name]" and is listed in missing_variables. Nothing is stored or sent.
+  // Errors: TEMPLATE_NOT_FOUND, TEMPLATE_INVALID.
+  rpc PreviewTemplate(PreviewTemplateRequest) returns (PreviewTemplateResponse) {}
+  // ValidateTemplate compiles a source, renders it with sample variables
+  // and lints it, storing nothing. Errors: TEMPLATE_INVALID.
+  rpc ValidateTemplate(ValidateTemplateRequest) returns (ValidateTemplateResponse) {}
+  // PublishVersion makes a version the one transactional sends use.
+  // Publishing the active version again changes nothing. Errors:
+  // TEMPLATE_NOT_FOUND.
+  rpc PublishVersion(PublishVersionRequest) returns (PublishVersionResponse) {}
+  // DeleteTemplate deletes a template and all its versions. Errors:
+  // TEMPLATE_NOT_FOUND.
+  rpc DeleteTemplate(DeleteTemplateRequest) returns (DeleteTemplateResponse) {}
+}
+
+// Template is a template without its version bodies.
+message Template {
+  // Template ID ("tpl_...").
+  string id = 1;
+  // Stable handle sends refer to: lowercase letters, digits, "-" and "_",
+  // 1-64 characters, unique per organization.
+  string slug = 2;
+  // Display name.
+  string name = 3;
+  // Stream the template is for; fixed at creation.
+  Stream stream = 4;
+  // Number of the published version; 0 when none is published.
+  int32 active_version = 5;
+  // When the template was created.
+  google.protobuf.Timestamp created_at = 6;
+}
+
+// TemplateVersion is one immutable version of a template.
+message TemplateVersion {
+  // Version ID ("tpv_...").
+  string id = 1;
+  // Number, counted from 1 per template.
+  int32 number = 2;
+  // Liquid subject line.
+  string subject = 3;
+  // MJML source; empty for an HTML template. Omitted in version lists.
+  string mjml = 4;
+  // HTML with its Liquid markup (MJML compiled). Omitted in version lists.
+  string html = 5;
+  // Liquid plain-text part, written or generated. Omitted in version lists.
+  string text = 6;
+  // Variables a send must supply, sorted.
+  repeated string required_variables = 7;
+  // When the version was stored.
+  google.protobuf.Timestamp created_at = 8;
+}
+
+// TemplatePreview is a template rendered with variables.
+message TemplatePreview {
+  // Rendered subject on one line.
+  string subject = 1;
+  // Rendered HTML part (Liquid output is HTML-escaped).
+  string html = 2;
+  // Rendered plain-text part.
+  string text = 3;
+  // Variables the version needs, sorted.
+  repeated string required_variables = 4;
+  // Required variables the request did not give, sorted.
+  repeated string missing_variables = 5;
+  // Content lint of the rendered message; unset when the lint is not
+  // available. Findings are warnings.
+  LintMessageResponse lint = 6;
+}
+
+// UpsertTemplateRequest is the source of a new version.
+message UpsertTemplateRequest {
+  // Template slug; a new slug creates the template.
+  string slug = 1;
+  // Display name, 1-200 characters.
+  string name = 2;
+  // Stream of a new template; UNSPECIFIED means transactional. An existing
+  // template keeps its stream and a different value is refused.
+  Stream stream = 3;
+  // Liquid subject line, required.
+  string subject = 4;
+  // MJML source. Exactly one of mjml and html is given.
+  string mjml = 5;
+  // HTML source. Exactly one of mjml and html is given.
+  string html = 6;
+  // Liquid plain-text part; generated from the HTML when empty.
+  string text = 7;
+  // Publish the new version at once.
+  bool publish = 8;
+  // Idempotency key for safe retries.
+  string idempotency_key = 9;
+}
+
+// UpsertTemplateResponse is the stored version.
+message UpsertTemplateResponse {
+  // The template after the change.
+  Template template = 1;
+  // The version that was stored.
+  TemplateVersion version = 2;
+  // Content lint of the version rendered with placeholder values; unset
+  // when the lint is not available.
+  LintMessageResponse lint = 3;
+}
+
+// GetTemplateRequest selects a template and a version.
+message GetTemplateRequest {
+  // Template ID ("tpl_...").
+  string template_id = 1;
+  // Version number; 0 means the published version (or the newest).
+  int32 version = 2;
+}
+
+// GetTemplateResponse is a template with one version.
+message GetTemplateResponse {
+  // The template.
+  Template template = 1;
+  // The version; unset when the template has none.
+  TemplateVersion version = 2;
+}
+
+// ListTemplatesRequest pages through the organization's templates.
+message ListTemplatesRequest {
+  // Pagination.
+  PageRequest page = 1;
+}
+
+// ListTemplatesResponse is one page of templates.
+message ListTemplatesResponse {
+  // Templates, newest first.
+  repeated Template templates = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// ListTemplateVersionsRequest pages through a template's versions.
+message ListTemplateVersionsRequest {
+  // Template ID ("tpl_...").
+  string template_id = 1;
+  // Pagination.
+  PageRequest page = 2;
+}
+
+// ListTemplateVersionsResponse is one page of versions.
+message ListTemplateVersionsResponse {
+  // Versions, newest first, without bodies.
+  repeated TemplateVersion versions = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// PreviewTemplateRequest renders a stored version.
+message PreviewTemplateRequest {
+  // Template ID ("tpl_...").
+  string template_id = 1;
+  // Version number; 0 means the published version (or the newest).
+  int32 version = 2;
+  // Values for the variables; at most 16 KiB as JSON.
+  google.protobuf.Struct variables = 3;
+}
+
+// PreviewTemplateResponse is the rendered message.
+message PreviewTemplateResponse {
+  // The rendered message.
+  TemplatePreview preview = 1;
+}
+
+// ValidateTemplateRequest is a source to check without storing it.
+message ValidateTemplateRequest {
+  // Stream the lint judges the content for; UNSPECIFIED means
+  // transactional.
+  Stream stream = 1;
+  // Liquid subject line, required.
+  string subject = 2;
+  // MJML source. Exactly one of mjml and html is given.
+  string mjml = 3;
+  // HTML source. Exactly one of mjml and html is given.
+  string html = 4;
+  // Liquid plain-text part; generated from the HTML when empty.
+  string text = 5;
+  // Sample values for the variables; at most 16 KiB as JSON.
+  google.protobuf.Struct variables = 6;
+}
+
+// ValidateTemplateResponse is the source rendered with the sample values.
+message ValidateTemplateResponse {
+  // The rendered message.
+  TemplatePreview preview = 1;
+}
+
+// PublishVersionRequest selects the version to publish.
+message PublishVersionRequest {
+  // Template ID ("tpl_...").
+  string template_id = 1;
+  // Version number, from 1.
+  int32 version = 2;
+  // Idempotency key for safe retries.
+  string idempotency_key = 3;
+}
+
+// PublishVersionResponse is the template after publishing.
+message PublishVersionResponse {
+  // The template, with the new active version.
+  Template template = 1;
+}
+
+// DeleteTemplateRequest identifies the template to delete.
+message DeleteTemplateRequest {
+  // Template ID ("tpl_...").
+  string template_id = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// DeleteTemplateResponse is empty.
+message DeleteTemplateResponse {}
