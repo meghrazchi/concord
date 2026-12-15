@@ -229,6 +229,12 @@ components:
           description: When a pending deletion's data will be purged; unset without
             one.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        plan:
+          type: string
+          title: plan
+          description: |-
+            Name of the plan whose limits govern the organization (UsageService.
+             GetPlanLimits); empty for an organization that predates plans.
       title: Organization
       additionalProperties: false
       description: Organization is an organization as its members see it.

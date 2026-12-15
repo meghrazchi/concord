@@ -320,6 +320,9 @@ func addAccountCases(registry map[string]isolationEntry) {
 	registry[corev1connect.UsageServiceGetUsageProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.usage.GetUsage, &corev1.GetUsageRequest{})
 	})
+	registry[corev1connect.UsageServiceGetPlanLimitsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.usage.GetPlanLimits, &corev1.GetPlanLimitsRequest{})
+	})
 	registry[corev1connect.ReputationServiceGetReputationProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.reputation.GetReputation, &corev1.GetReputationRequest{})
 	})

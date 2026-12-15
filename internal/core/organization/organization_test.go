@@ -17,6 +17,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/organization"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -62,7 +63,9 @@ func newFixture(t *testing.T) *fixture {
 	fix := &fixture{store: memory.New(), blobs: blobmemory.New(), clock: clk, inval: &invalidations{}}
 	fix.audit = audit.NewRecorder(idgen.New(clk), clk)
 	var err error
-	fix.svc, err = organization.New(organization.Deps{Tx: fix.store, Audit: fix.audit, Clock: clk, Invalidator: fix.inval})
+	plans, err := plan.Default()
+	require.NoError(t, err)
+	fix.svc, err = organization.New(organization.Deps{Tx: fix.store, Audit: fix.audit, Clock: clk, Invalidator: fix.inval, Plans: plans})
 	require.NoError(t, err)
 	fix.org = fix.newOrg(t, "acme")
 	fix.other = fix.newOrg(t, "other")
@@ -208,6 +211,28 @@ func TestSuspendResumeIsAuditedByTheServiceAndInvalidates(t *testing.T) {
 	assert.Equal(t, "admin", page.Items[0].ActorID)
 }
 
+func TestSetPlanIsAuditedAndValidated(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	got, err := fix.svc.SetPlan(t.Context(), fix.org, "admin", "starter", "req-9")
+	require.NoError(t, err)
+	assert.Equal(t, "starter", got.Plan)
+	assert.Equal(t, []string{organization.ActionSetPlanPrefix + "starter"}, fix.actions(t, fix.org))
+
+	_, err = fix.svc.SetPlan(t.Context(), fix.org, "admin", "platinum", "")
+	require.ErrorIs(t, err, model.ErrInvalid, "a plan outside the catalog is refused")
+	_, err = fix.svc.SetPlan(t.Context(), fix.org, " ", "growth", "")
+	require.ErrorIs(t, err, model.ErrInvalid)
+	_, err = fix.svc.SetPlan(t.Context(), model.NewOrgID(uuid7(t)), "admin", "growth", "")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	assert.Equal(t, []string{organization.ActionSetPlanPrefix + "starter"}, fix.actions(t, fix.org), "refused changes leave no trace")
+
+	withoutCatalog, err := organization.New(organization.Deps{Tx: fix.store, Audit: fix.audit, Clock: fix.clock, Invalidator: fix.inval})
+	require.NoError(t, err)
+	_, err = withoutCatalog.SetPlan(t.Context(), fix.org, "admin", "growth", "")
+	require.ErrorIs(t, err, model.ErrUnavailable)
+}
+
 func TestSuspendRefusesBadInput(t *testing.T) {
 	t.Parallel()
 	fix := newFixture(t)
@@ -268,7 +293,7 @@ func TestEveryOrganizationStateChangeIsClassified(t *testing.T) {
 		"MarkOrganizationDeleted": true, "RestoreOrganization": true,
 	}
 	noEffectOnAuthentication := map[string]bool{
-		"CreateOrganization": true, "GetOrganization": true, "UpdateOrganization": true,
+		"CreateOrganization": true, "GetOrganization": true, "UpdateOrganization": true, "SetOrganizationPlan": true,
 	}
 	typ := reflect.TypeFor[ports.OrganizationStore]()
 	for i := range typ.NumMethod() {

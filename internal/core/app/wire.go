@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/billingexport"
 	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/credential"
@@ -29,6 +31,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/oauth"
 	"github.com/meghrazchi/concord/internal/core/organization"
 	"github.com/meghrazchi/concord/internal/core/outbox"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/ratelimit"
@@ -76,6 +79,14 @@ type Core struct {
 	// Usage reads the usage record (GetUsage, and the day and
 	// month-to-date totals for the quota gate).
 	Usage *metering.Service
+	// Plans is the catalog of plans (internal/core/plan) the quota gate,
+	// GetPlanLimits and SetOrganizationPlan read.
+	Plans *plan.Catalog
+	// BillingExporter reports closed usage days to the billing provider; nil
+	// when CONCORD_BILLING_DRIVER is empty. Start runs it.
+	BillingExporter *billingexport.Exporter
+	// billingCloser closes the billing driver (the file driver holds a file).
+	billingCloser io.Closer
 	// Aggregator rolls the message ledger up into the usage record; nil
 	// when CONCORD_USAGE_AGGREGATOR is false.
 	Aggregator *metering.Aggregator
@@ -250,7 +261,7 @@ func (c *Core) addConsoleServices(cfg Config, d Drivers, services *rpc.Services,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	var err error
-	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log); err != nil {
+	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans.DefaultName()); err != nil {
 		return err
 	}
 	c.OAuth, err = addOAuthService(cfg, d, services, c.identity, limiter, ids, clk, rec, log)
@@ -278,6 +289,9 @@ func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationE
 ) (policyParts, error) {
 	var parts policyParts
 	var err error
+	if c.Plans, err = plan.Default(); err != nil {
+		return parts, fmt.Errorf("app: plans: %w", err)
+	}
 	if parts.unsubHeaders, parts.unsubCodec, err = cfg.unsubscribeHeaders(); err != nil {
 		return parts, err
 	}
@@ -291,7 +305,7 @@ func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationE
 	parts.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
 		Limiter: parts.limiter, Scanner: drivers.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: drivers.Meter,
-		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox,
+		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox, Plans: c.Plans,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 		PlatformUnsubscribe: parts.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,
@@ -316,6 +330,10 @@ func (c *Core) addLoops(cfg Config, drivers Drivers, clk clock.Clock, log *slog.
 	}
 	if c.Usage, err = metering.New(metering.Deps{Usage: drivers.Stores.Usage, Clock: clk}); err != nil {
 		return fmt.Errorf("app: usage: %w", err)
+	}
+	c.Usage.WithPlans(drivers.Stores.Organizations, c.Plans)
+	if err := c.addBilling(cfg, drivers, clk, log); err != nil {
+		return err
 	}
 	if cfg.UsageAggregator {
 		c.Aggregator, err = metering.NewAggregator(metering.AggregatorDeps{
@@ -630,10 +648,11 @@ func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(contex
 	return func(ctx context.Context) error {
 		cancel()
 		wg.Wait()
+		closeErr := c.closeBilling()
 		if c.identity != nil {
-			return c.identity.Close(ctx)
+			return errors.Join(closeErr, c.identity.Close(ctx))
 		}
-		return nil
+		return closeErr
 	}
 }
 
@@ -661,12 +680,7 @@ func (c *Core) loops() []loop {
 	if c.Reconciler != nil {
 		wired = append(wired, loop{"dns reconciler", c.Reconciler.Run})
 	}
-	if c.Aggregator != nil {
-		wired = append(wired, loop{"usage aggregator", c.Aggregator.Run})
-	}
-	if c.Purger != nil {
-		wired = append(wired, loop{"body purge", c.Purger.Run})
-	}
+	wired = append(wired, c.meteringLoops()...)
 	if c.Rotator != nil {
 		wired = append(wired, loop{"dkim rotator", c.Rotator.Run})
 	}
@@ -687,6 +701,22 @@ func (c *Core) loops() []loop {
 	}
 	if c.Watchdog != nil {
 		wired = append(wired, loop{"dnsbl watchdog", c.Watchdog.Run})
+	}
+	return wired
+}
+
+// meteringLoops lists the usage aggregator, the billing export and the body
+// purge, whichever are wired.
+func (c *Core) meteringLoops() []loop {
+	var wired []loop
+	if c.Aggregator != nil {
+		wired = append(wired, loop{"usage aggregator", c.Aggregator.Run})
+	}
+	if c.BillingExporter != nil {
+		wired = append(wired, loop{"billing export", c.BillingExporter.Run})
+	}
+	if c.Purger != nil {
+		wired = append(wired, loop{"body purge", c.Purger.Run})
 	}
 	return wired
 }

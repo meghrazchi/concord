@@ -16,6 +16,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 )
 
@@ -25,6 +26,7 @@ const (
 	ActionDeleteRequest = "organization.delete_request"
 	ActionRestore       = "organization.restore"
 	ActionResume        = "organization.resume"
+	ActionSetPlanPrefix = "organization.plan."
 	ActionSuspendPrefix = "organization.suspend."
 	ActionPurgeStarted  = "organization.purge_started"
 )
@@ -58,6 +60,8 @@ type Deps struct {
 	Clock ports.Clock
 	// Invalidator ends the organization's cached authentications.
 	Invalidator Invalidator
+	// Plans validates plan names for SetPlan; nil refuses SetPlan.
+	Plans *plan.Catalog
 }
 
 // Service changes organizations.
@@ -144,6 +148,23 @@ func (s *Service) Suspend(ctx context.Context, org model.OrgID, service string, 
 	}
 	return s.staffChange(ctx, org, service, ActionSuspendPrefix+string(code), requestID, func(ctx context.Context, tx ports.Stores) (model.Organization, error) {
 		return tx.Organizations.SuspendOrganization(ctx, org, code, s.d.Clock.Now())
+	})
+}
+
+// SetPlan assigns the plan called name on behalf of the named platform
+// service (ADR-027). The change is audited as "organization.plan.<name>" and
+// takes effect on the organization's next send on every replica: the quota
+// gate reads the plan from the organization row. Errors: ErrInvalid for an
+// unknown plan, ErrUnavailable without a catalog, ErrNotFound.
+func (s *Service) SetPlan(ctx context.Context, org model.OrgID, service, name, requestID string) (model.Organization, error) {
+	if s.d.Plans == nil {
+		return model.Organization{}, fmt.Errorf("organization: plans are not configured: %w", model.ErrUnavailable)
+	}
+	if _, err := s.d.Plans.Lookup(name); err != nil {
+		return model.Organization{}, fmt.Errorf("organization: set plan: %w", err)
+	}
+	return s.staffChange(ctx, org, service, ActionSetPlanPrefix+name, requestID, func(ctx context.Context, tx ports.Stores) (model.Organization, error) {
+		return tx.Organizations.SetOrganizationPlan(ctx, org, name)
 	})
 }
 

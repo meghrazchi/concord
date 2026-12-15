@@ -153,6 +153,7 @@ type Querier interface {
 	GetAppPassword(ctx context.Context, arg GetAppPasswordParams) (AppPassword, error)
 	GetAppPasswordByKeyID(ctx context.Context, arg GetAppPasswordByKeyIDParams) (AppPassword, error)
 	GetAudience(ctx context.Context, arg GetAudienceParams) (Audience, error)
+	GetBillingCustomer(ctx context.Context, orgID uuid.UUID) (string, error)
 	GetBlob(ctx context.Context, arg GetBlobParams) ([]byte, error)
 	GetCertificate(ctx context.Context, arg GetCertificateParams) (DomainCertificate, error)
 	GetContact(ctx context.Context, arg GetContactParams) (GetContactRow, error)
@@ -209,6 +210,10 @@ type Querier interface {
 	ListAppPasswords(ctx context.Context, arg ListAppPasswordsParams) ([]AppPassword, error)
 	ListAudiences(ctx context.Context, arg ListAudiencesParams) ([]Audience, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
+	// Billing export ledger and customers (migration 00040, ADR-027).
+	// Cross-tenant through the SECURITY DEFINER function (the billing exporter);
+	// a JSON array of at most row_limit balances, ordered by organization, day.
+	ListBillingBalances(ctx context.Context, arg ListBillingBalancesParams) ([]byte, error)
 	// Cross-tenant through the SECURITY DEFINER function (the edge reconciler).
 	ListCertificateWork(ctx context.Context, arg ListCertificateWorkParams) ([]ListCertificateWorkRow, error)
 	ListCertificates(ctx context.Context, arg ListCertificatesParams) ([]DomainCertificate, error)
@@ -337,6 +342,8 @@ type Querier interface {
 	// one of them is not found. A second grant of the pair changes its rights.
 	PutMailboxShare(ctx context.Context, arg PutMailboxShareParams) (int64, error)
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
+	// One row per revision: a second writer of the same revision inserts nothing.
+	RecordBillingExport(ctx context.Context, arg RecordBillingExportParams) (int64, error)
 	RecordPasskeyUse(ctx context.Context, arg RecordPasskeyUseParams) (int64, error)
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.
@@ -387,6 +394,7 @@ type Querier interface {
 	SetDomainTrackingEnabled(ctx context.Context, arg SetDomainTrackingEnabledParams) (Domain, error)
 	SetMailboxStatus(ctx context.Context, arg SetMailboxStatusParams) (int64, error)
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
+	SetOrganizationPlan(ctx context.Context, arg SetOrganizationPlanParams) (SetOrganizationPlanRow, error)
 	SetPasskeyEnabled(ctx context.Context, arg SetPasskeyEnabledParams) (int64, error)
 	SetPassword(ctx context.Context, arg SetPasswordParams) (int64, error)
 	// Transaction context. Both settings are transaction-local (is_local =
@@ -410,6 +418,7 @@ type Querier interface {
 	// Organization lifecycle (migration 00027). Every statement returns the
 	// row it changed in the same shape as GetOrganization.
 	UpdateOrganization(ctx context.Context, arg UpdateOrganizationParams) (UpdateOrganizationRow, error)
+	UpsertBillingCustomer(ctx context.Context, arg UpsertBillingCustomerParams) error
 	// The conflict target is the address of the tenant. An existing contact keeps
 	// its ID, status, confirmation and creation time; the caller recognizes a
 	// created contact by the returned ID being the one it proposed.

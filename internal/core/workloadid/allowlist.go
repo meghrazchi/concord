@@ -55,6 +55,7 @@ var allowList = map[string][]Workload{
 	corev1connect.AdminServiceSuspendOrganizationProcedure:          {Operator},
 	corev1connect.AdminServiceResumeOrganizationProcedure:           {Operator},
 	corev1connect.AdminServiceRestoreOrganizationProcedure:          {Operator},
+	corev1connect.AdminServiceSetOrganizationPlanProcedure:          {Operator},
 	corev1connect.AdminServiceSetDomainTrackingCertificateProcedure: {Operator},
 
 	// AuditService
@@ -265,7 +266,8 @@ var allowList = map[string][]Workload{
 	corev1connect.TemplateServiceDeleteTemplateProcedure:       {API},
 
 	// UsageService
-	corev1connect.UsageServiceGetUsageProcedure: {API, MCP},
+	corev1connect.UsageServiceGetUsageProcedure:      {API, MCP},
+	corev1connect.UsageServiceGetPlanLimitsProcedure: {API, MCP},
 
 	// WebhookService
 	corev1connect.WebhookServiceCreateWebhookEndpointProcedure: {API},

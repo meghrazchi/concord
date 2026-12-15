@@ -124,6 +124,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.SetDomainTrackingCertificateResponse'
+  /concord.core.v1.AdminService/SetOrganizationPlan:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SetOrganizationPlan
+      description: |-
+        SetOrganizationPlan assigns the plan named in the catalog that ships
+         with the core (internal/core/plan/plans.yaml). The plan's limits apply
+         to the organization's next send on every replica. Non-payment moves an
+         organization to the restricted plan this way; no data is deleted.
+         Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+      operationId: concord.core.v1.AdminService.SetOrganizationPlan
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SetOrganizationPlanRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SetOrganizationPlanResponse'
   /concord.core.v1.AdminService/SuspendOrganization:
     post:
       tags:
@@ -267,6 +308,12 @@ components:
           description: When a pending deletion's data will be purged; unset without
             one.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        plan:
+          type: string
+          title: plan
+          description: |-
+            Name of the plan whose limits govern the organization (UsageService.
+             GetPlanLimits); empty for an organization that predates plans.
       title: Organization
       additionalProperties: false
       description: Organization is an organization as its members see it.
@@ -346,6 +393,34 @@ components:
       title: SetDomainTrackingCertificateResponse
       additionalProperties: false
       description: SetDomainTrackingCertificateResponse returns the domain.
+    concord.core.v1.SetOrganizationPlanRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        plan:
+          type: string
+          title: plan
+          description: Plan name from the catalog, for example "starter".
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the audit log (optional).
+      title: SetOrganizationPlanRequest
+      additionalProperties: false
+      description: SetOrganizationPlanRequest names the organization and the plan.
+    concord.core.v1.SetOrganizationPlanResponse:
+      type: object
+      properties:
+        organization:
+          title: organization
+          description: The organization after the change.
+          $ref: '#/components/schemas/concord.core.v1.Organization'
+      title: SetOrganizationPlanResponse
+      additionalProperties: false
+      description: SetOrganizationPlanResponse returns the organization.
     concord.core.v1.SuspendOrganizationRequest:
       type: object
       properties:

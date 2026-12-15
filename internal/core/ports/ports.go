@@ -90,6 +90,11 @@ type OrganizationStore interface {
 	// Restoring an organization with no pending deletion changes nothing.
 	// Errors: ErrNotFound.
 	RestoreOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+	// SetOrganizationPlan assigns the plan named plan (a plan of the
+	// internal/core/plan catalog; the caller validates the name) and returns
+	// the organization. Errors: ErrNotFound; ErrInvalid for an empty name or
+	// one longer than model.MaxPlanNameLen.
+	SetOrganizationPlan(ctx context.Context, id model.OrgID, plan string) (model.Organization, error)
 }
 
 // MaxOrganizationPurgeBatch bounds the organizations one
@@ -1036,6 +1041,32 @@ type Stores struct {
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore
+	// Billing keeps the billing export ledger and the provider customers.
+	Billing BillingStore
+}
+
+// BillingStore is the billing export ledger and the provider customer
+// references (ADR-027). The ledger is what makes the export exactly-once in
+// effect: a revision of a day is recorded once, however often it is
+// reported. The contract suite is porttest.RunBillingStoreSuite.
+type BillingStore interface {
+	// ListBillingBalances returns, across every organization (inside a
+	// tenant transaction: only that tenant), the days in filter with the
+	// usage record's recipients accepted next to what the ledger holds,
+	// ordered by organization, then day, after the filter's cursor.
+	// Errors: ErrInvalid when filter is invalid.
+	ListBillingBalances(ctx context.Context, filter model.BillingBalanceFilter) ([]model.BillingBalance, error)
+	// RecordBillingExport records one reported revision of orgID's day. It
+	// reports whether the row is new: false means this revision (or this
+	// idempotency key) was already recorded and nothing changed. Errors:
+	// ErrInvalid when export is invalid; ErrNotFound for another tenant.
+	RecordBillingExport(ctx context.Context, orgID model.OrgID, export model.BillingExport) (recorded bool, err error)
+	// GetBillingCustomer returns the provider reference of orgID. Errors:
+	// ErrNotFound when none is stored.
+	GetBillingCustomer(ctx context.Context, orgID model.OrgID) (string, error)
+	// SetBillingCustomer stores or replaces the provider reference. Errors:
+	// ErrInvalid for an empty reference or provider; ErrNotFound.
+	SetBillingCustomer(ctx context.Context, orgID model.OrgID, customerRef, provider string, at time.Time) error
 }
 
 // Transactor runs units of work atomically (the data-access skill's

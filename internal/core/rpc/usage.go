@@ -17,6 +17,8 @@ import (
 type UsageUseCases interface {
 	// Get returns the principal's organization's usage.
 	Get(ctx context.Context, p model.Principal, q usage.Query) (usage.Report, error)
+	// PlanLimits returns the principal's organization's plan and use.
+	PlanLimits(ctx context.Context, p model.Principal) (usage.PlanReport, error)
 }
 
 // UsageHandler implements corev1connect.UsageServiceHandler.
@@ -65,4 +67,27 @@ func usageCounters(c model.UsageCounters) *corev1.UsageCounters {
 		SizeBytes: c.SizeBytes, Sent: c.Sent, Delivered: c.Delivered, Deferred: c.Deferred,
 		Bounced: c.Bounced, Complained: c.Complained,
 	}
+}
+
+// GetPlanLimits returns the limits of the organization's plan and the use so
+// far (usage:read).
+func (h *UsageHandler) GetPlanLimits(ctx context.Context, _ *connect.Request[corev1.GetPlanLimitsRequest]) (*connect.Response[corev1.GetPlanLimitsResponse], error) {
+	const proc = corev1connect.UsageServiceGetPlanLimitsProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeUsageRead)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	report, err := h.uc.PlanLimits(ctx, p)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.GetPlanLimitsResponse{
+		Plan: report.Plan.Name,
+		Limits: &corev1.PlanLimits{
+			DailySends: int64(report.Plan.DailySends), Mailboxes: int64(report.Plan.Mailboxes),
+			StorageBytes: report.Plan.StorageBytes, McpHourlyBudget: int64(report.Plan.MCPHourlyBudget),
+			MaxBodyRetentionDays: int64(report.Plan.MaxBodyRetentionDays),
+		},
+		AcceptedToday: report.AcceptedToday, AcceptedMonthToDate: report.AcceptedMonthToDate,
+	}), nil
 }

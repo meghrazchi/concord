@@ -106,6 +106,38 @@ spec:
           annotations:
             summary: Usage metering passes are failing; billing usage is behind.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
+        - alert: ConcordBillingExportFailing
+          # Records the provider or the ledger refused: nothing is lost, the
+          # next pass retries the same idempotency keys.
+          expr: sum(increase(concord_billing_export_records_total{result="failed"}[6h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Usage records could not be reported to the billing provider; invoices will be late.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+        - alert: ConcordBillingExportStalled
+          # The gauge exists only while billing is on, so a deployment
+          # without billing never fires. 0 means no pass has succeeded yet.
+          expr: (time() - max(concord_billing_export_last_success_timestamp_seconds)) > 6 * 3600 and max(concord_billing_export_last_success_timestamp_seconds) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: No billing export pass has succeeded for six hours.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+        - alert: ConcordBillingReconciliationDrift
+          # ADR-027: alert when the ledger and usage_daily differ by more than
+          # 0.1% (1000 ppm) over the lookback window.
+          expr: max(concord_billing_reconciliation_drift_ppm) > 1000
+          for: 6h
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The billing export ledger differs from usage_daily by more than 0.1%.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
         - alert: ConcordCredentialInvalidationDown
           # A replica that cannot hear revocations serves cached keys for at
           # most 5 s (degraded cache), so this is a degradation, not an outage.

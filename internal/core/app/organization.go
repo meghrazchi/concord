@@ -55,7 +55,7 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 	if c.OAuth != nil {
 		invalidator = append(invalidator, c.OAuth)
 	}
-	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: invalidator})
+	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: invalidator, Plans: c.Plans})
 	if err != nil {
 		return fmt.Errorf("app: organizations: %w", err)
 	}

@@ -35,6 +35,9 @@ const (
 const (
 	// UsageServiceGetUsageProcedure is the fully-qualified name of the UsageService's GetUsage RPC.
 	UsageServiceGetUsageProcedure = "/concord.core.v1.UsageService/GetUsage"
+	// UsageServiceGetPlanLimitsProcedure is the fully-qualified name of the UsageService's
+	// GetPlanLimits RPC.
+	UsageServiceGetPlanLimitsProcedure = "/concord.core.v1.UsageService/GetPlanLimits"
 )
 
 // UsageServiceClient is a client for the concord.core.v1.UsageService service.
@@ -43,6 +46,10 @@ type UsageServiceClient interface {
 	// INVALID_ARGUMENT for a malformed date, a reversed range, a range of more
 	// than 366 days or an unknown stream.
 	GetUsage(context.Context, *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error)
+	// GetPlanLimits returns the limits of the organization's plan next to what
+	// it has used today and this month (ADR-027). Errors: none beyond
+	// authentication and scope.
+	GetPlanLimits(context.Context, *connect.Request[v1.GetPlanLimitsRequest]) (*connect.Response[v1.GetPlanLimitsResponse], error)
 }
 
 // NewUsageServiceClient constructs a client for the concord.core.v1.UsageService service. By
@@ -62,17 +69,29 @@ func NewUsageServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(usageServiceMethods.ByName("GetUsage")),
 			connect.WithClientOptions(opts...),
 		),
+		getPlanLimits: connect.NewClient[v1.GetPlanLimitsRequest, v1.GetPlanLimitsResponse](
+			httpClient,
+			baseURL+UsageServiceGetPlanLimitsProcedure,
+			connect.WithSchema(usageServiceMethods.ByName("GetPlanLimits")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // usageServiceClient implements UsageServiceClient.
 type usageServiceClient struct {
-	getUsage *connect.Client[v1.GetUsageRequest, v1.GetUsageResponse]
+	getUsage      *connect.Client[v1.GetUsageRequest, v1.GetUsageResponse]
+	getPlanLimits *connect.Client[v1.GetPlanLimitsRequest, v1.GetPlanLimitsResponse]
 }
 
 // GetUsage calls concord.core.v1.UsageService.GetUsage.
 func (c *usageServiceClient) GetUsage(ctx context.Context, req *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error) {
 	return c.getUsage.CallUnary(ctx, req)
+}
+
+// GetPlanLimits calls concord.core.v1.UsageService.GetPlanLimits.
+func (c *usageServiceClient) GetPlanLimits(ctx context.Context, req *connect.Request[v1.GetPlanLimitsRequest]) (*connect.Response[v1.GetPlanLimitsResponse], error) {
+	return c.getPlanLimits.CallUnary(ctx, req)
 }
 
 // UsageServiceHandler is an implementation of the concord.core.v1.UsageService service.
@@ -81,6 +100,10 @@ type UsageServiceHandler interface {
 	// INVALID_ARGUMENT for a malformed date, a reversed range, a range of more
 	// than 366 days or an unknown stream.
 	GetUsage(context.Context, *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error)
+	// GetPlanLimits returns the limits of the organization's plan next to what
+	// it has used today and this month (ADR-027). Errors: none beyond
+	// authentication and scope.
+	GetPlanLimits(context.Context, *connect.Request[v1.GetPlanLimitsRequest]) (*connect.Response[v1.GetPlanLimitsResponse], error)
 }
 
 // NewUsageServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -96,10 +119,18 @@ func NewUsageServiceHandler(svc UsageServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(usageServiceMethods.ByName("GetUsage")),
 		connect.WithHandlerOptions(opts...),
 	)
+	usageServiceGetPlanLimitsHandler := connect.NewUnaryHandler(
+		UsageServiceGetPlanLimitsProcedure,
+		svc.GetPlanLimits,
+		connect.WithSchema(usageServiceMethods.ByName("GetPlanLimits")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.UsageService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case UsageServiceGetUsageProcedure:
 			usageServiceGetUsageHandler.ServeHTTP(w, r)
+		case UsageServiceGetPlanLimitsProcedure:
+			usageServiceGetPlanLimitsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -111,4 +142,8 @@ type UnimplementedUsageServiceHandler struct{}
 
 func (UnimplementedUsageServiceHandler) GetUsage(context.Context, *connect.Request[v1.GetUsageRequest]) (*connect.Response[v1.GetUsageResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.UsageService.GetUsage is not implemented"))
+}
+
+func (UnimplementedUsageServiceHandler) GetPlanLimits(context.Context, *connect.Request[v1.GetPlanLimitsRequest]) (*connect.Response[v1.GetPlanLimitsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.UsageService.GetPlanLimits is not implemented"))
 }

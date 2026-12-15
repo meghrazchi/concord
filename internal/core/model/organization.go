@@ -23,6 +23,9 @@ func (t TrustTier) Valid() bool {
 	}
 }
 
+// MaxPlanNameLen bounds a plan name.
+const MaxPlanNameLen = 32
+
 // Organization is a tenant.
 type Organization struct {
 	// ID is the organization ID.
@@ -35,6 +38,10 @@ type Organization struct {
 	TrustTier TrustTier
 	// DailySendQuota is the maximum number of recipients per day.
 	DailySendQuota int
+	// Plan names the plan whose limits govern the organization (ADR-027,
+	// internal/core/plan). Empty for an organization created before plans
+	// existed: it keeps DailySendQuota until staff assign a plan.
+	Plan string
 	// CreatedAt is the creation time.
 	CreatedAt time.Time
 	// TxBodyPurgeDays is how long transactional message bodies are kept, 0
