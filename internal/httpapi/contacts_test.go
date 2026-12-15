@@ -87,6 +87,49 @@ func TestContactReads(t *testing.T) {
 	assert.Equal(t, "tok", decode(t, res)["token"])
 }
 
+func TestRequestContactConfirmation(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	res := do(t, api, reqSpec{
+		method: "POST", path: "/v1/contacts/ctc_1/confirmation", body: `{"from":"News <news@acme.example>","template_slug":"optin"}`,
+		headers: map[string]string{"Idempotency-Key": "conf-1"},
+	})
+	require.Equal(t, 202, res.Code, res.Body.String())
+	assert.Equal(t, "msg_1", decode(t, res)["message_id"])
+	sent, isRequest := core.last().msg.(*corev1.RequestConfirmationRequest)
+	require.True(t, isRequest)
+	assert.Equal(t, "ctc_1", sent.GetContactId())
+	assert.Equal(t, "News <news@acme.example>", sent.GetFrom())
+	assert.Equal(t, "optin", sent.GetTemplateSlug())
+	assert.Equal(t, "conf-1", sent.GetIdempotencyKey())
+
+	calls := core.callCount()
+	missingKey := do(t, api, reqSpec{method: "POST", path: "/v1/contacts/ctc_1/confirmation", body: `{"from":"a@acme.example"}`})
+	assert.Equal(t, 400, missingKey.Code, "sending needs an Idempotency-Key")
+	unknownField := do(t, api, reqSpec{
+		method: "POST", path: "/v1/contacts/ctc_1/confirmation", body: `{"to":"x@example.com"}`, headers: map[string]string{"Idempotency-Key": "conf-2"},
+	})
+	assert.Equal(t, 400, unknownField.Code)
+	assert.Equal(t, calls, core.callCount(), "validation never reaches the core")
+}
+
+func TestExportAndEraseContact(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	res := do(t, api, reqSpec{method: "POST", path: "/v1/contacts/ctc_1/export"})
+	require.Equal(t, 200, res.Code, res.Body.String())
+	exported, isMap := decode(t, res)["contact"].(map[string]any)
+	require.True(t, isMap)
+	assert.Equal(t, "ada@example.com", exported["email"])
+
+	res = do(t, api, reqSpec{method: "POST", path: "/v1/contacts/ctc_1/erase", headers: map[string]string{"Idempotency-Key": "erase-1"}})
+	assert.Equal(t, 204, res.Code, res.Body.String())
+	erased, isErase := core.last().msg.(*corev1.EraseContactRequest)
+	require.True(t, isErase)
+	assert.Equal(t, "ctc_1", erased.GetContactId())
+	assert.Equal(t, "erase-1", erased.GetIdempotencyKey())
+}
+
 func TestImportContacts(t *testing.T) {
 	t.Parallel()
 	api, core := newAPI(t, nil)

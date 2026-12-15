@@ -990,6 +990,321 @@ func (x *IssueConfirmationTokenResponse) GetExpireTime() *timestamppb.Timestamp 
 	return nil
 }
 
+// RequestConfirmationRequest asks Concord to send the confirmation email.
+type RequestConfirmationRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Contact ID; the contact must be PENDING.
+	ContactId string `protobuf:"bytes,1,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	// Sender address, on a verified domain of the organization ("addr" or
+	// "Name <addr>").
+	From string `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	// Slug of a published template to send instead of the built-in text. It
+	// is rendered with the variables confirmation_url and
+	// confirmation_expires_at (RFC 3339); it must not be a marketing template.
+	TemplateSlug string `protobuf:"bytes,3,opt,name=template_slug,json=templateSlug,proto3" json:"template_slug,omitempty"`
+	// Idempotency key for safe retries.
+	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RequestConfirmationRequest) Reset() {
+	*x = RequestConfirmationRequest{}
+	mi := &file_concord_core_v1_contact_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestConfirmationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestConfirmationRequest) ProtoMessage() {}
+
+func (x *RequestConfirmationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_contact_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestConfirmationRequest.ProtoReflect.Descriptor instead.
+func (*RequestConfirmationRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RequestConfirmationRequest) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+func (x *RequestConfirmationRequest) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *RequestConfirmationRequest) GetTemplateSlug() string {
+	if x != nil {
+		return x.TemplateSlug
+	}
+	return ""
+}
+
+func (x *RequestConfirmationRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+// RequestConfirmationResponse says the email was accepted.
+type RequestConfirmationResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the confirmation message ("msg_...").
+	MessageId string `protobuf:"bytes,1,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// When the link in the email stops working.
+	ExpireTime    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestConfirmationResponse) Reset() {
+	*x = RequestConfirmationResponse{}
+	mi := &file_concord_core_v1_contact_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestConfirmationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestConfirmationResponse) ProtoMessage() {}
+
+func (x *RequestConfirmationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_contact_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestConfirmationResponse.ProtoReflect.Descriptor instead.
+func (*RequestConfirmationResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *RequestConfirmationResponse) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *RequestConfirmationResponse) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+// ExportContactRequest names a contact.
+type ExportContactRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Contact ID.
+	ContactId     string `protobuf:"bytes,1,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportContactRequest) Reset() {
+	*x = ExportContactRequest{}
+	mi := &file_concord_core_v1_contact_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportContactRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportContactRequest) ProtoMessage() {}
+
+func (x *ExportContactRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_contact_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportContactRequest.ProtoReflect.Descriptor instead.
+func (*ExportContactRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ExportContactRequest) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+// ExportContactResponse carries everything stored about the contact.
+type ExportContactResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The contact.
+	Contact       *Contact `protobuf:"bytes,1,opt,name=contact,proto3" json:"contact,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportContactResponse) Reset() {
+	*x = ExportContactResponse{}
+	mi := &file_concord_core_v1_contact_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportContactResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportContactResponse) ProtoMessage() {}
+
+func (x *ExportContactResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_contact_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportContactResponse.ProtoReflect.Descriptor instead.
+func (*ExportContactResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ExportContactResponse) GetContact() *Contact {
+	if x != nil {
+		return x.Contact
+	}
+	return nil
+}
+
+// EraseContactRequest names a contact.
+type EraseContactRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Contact ID.
+	ContactId string `protobuf:"bytes,1,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	// Idempotency key for safe retries.
+	IdempotencyKey string `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *EraseContactRequest) Reset() {
+	*x = EraseContactRequest{}
+	mi := &file_concord_core_v1_contact_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseContactRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseContactRequest) ProtoMessage() {}
+
+func (x *EraseContactRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_contact_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseContactRequest.ProtoReflect.Descriptor instead.
+func (*EraseContactRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *EraseContactRequest) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+func (x *EraseContactRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+// EraseContactResponse is empty on success.
+type EraseContactResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EraseContactResponse) Reset() {
+	*x = EraseContactResponse{}
+	mi := &file_concord_core_v1_contact_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseContactResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseContactResponse) ProtoMessage() {}
+
+func (x *EraseContactResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_contact_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseContactResponse.ProtoReflect.Descriptor instead.
+func (*EraseContactResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{17}
+}
+
 // ImportContactsRequest carries the CSV file.
 type ImportContactsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1005,7 +1320,7 @@ type ImportContactsRequest struct {
 
 func (x *ImportContactsRequest) Reset() {
 	*x = ImportContactsRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[12]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1017,7 +1332,7 @@ func (x *ImportContactsRequest) String() string {
 func (*ImportContactsRequest) ProtoMessage() {}
 
 func (x *ImportContactsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[12]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1030,7 +1345,7 @@ func (x *ImportContactsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportContactsRequest.ProtoReflect.Descriptor instead.
 func (*ImportContactsRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{12}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ImportContactsRequest) GetCsv() []byte {
@@ -1070,7 +1385,7 @@ type ImportRowError struct {
 
 func (x *ImportRowError) Reset() {
 	*x = ImportRowError{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[13]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1082,7 +1397,7 @@ func (x *ImportRowError) String() string {
 func (*ImportRowError) ProtoMessage() {}
 
 func (x *ImportRowError) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[13]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1095,7 +1410,7 @@ func (x *ImportRowError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportRowError.ProtoReflect.Descriptor instead.
 func (*ImportRowError) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{13}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ImportRowError) GetRow() int32 {
@@ -1158,7 +1473,7 @@ type ImportJob struct {
 
 func (x *ImportJob) Reset() {
 	*x = ImportJob{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[14]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1170,7 +1485,7 @@ func (x *ImportJob) String() string {
 func (*ImportJob) ProtoMessage() {}
 
 func (x *ImportJob) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[14]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1183,7 +1498,7 @@ func (x *ImportJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportJob.ProtoReflect.Descriptor instead.
 func (*ImportJob) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{14}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ImportJob) GetId() string {
@@ -1295,7 +1610,7 @@ type ImportContactsResponse struct {
 
 func (x *ImportContactsResponse) Reset() {
 	*x = ImportContactsResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[15]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1307,7 +1622,7 @@ func (x *ImportContactsResponse) String() string {
 func (*ImportContactsResponse) ProtoMessage() {}
 
 func (x *ImportContactsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[15]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1320,7 +1635,7 @@ func (x *ImportContactsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportContactsResponse.ProtoReflect.Descriptor instead.
 func (*ImportContactsResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{15}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ImportContactsResponse) GetJob() *ImportJob {
@@ -1341,7 +1656,7 @@ type GetImportJobRequest struct {
 
 func (x *GetImportJobRequest) Reset() {
 	*x = GetImportJobRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[16]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1353,7 +1668,7 @@ func (x *GetImportJobRequest) String() string {
 func (*GetImportJobRequest) ProtoMessage() {}
 
 func (x *GetImportJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[16]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1366,7 +1681,7 @@ func (x *GetImportJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetImportJobRequest.ProtoReflect.Descriptor instead.
 func (*GetImportJobRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{16}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetImportJobRequest) GetImportId() string {
@@ -1387,7 +1702,7 @@ type GetImportJobResponse struct {
 
 func (x *GetImportJobResponse) Reset() {
 	*x = GetImportJobResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[17]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1399,7 +1714,7 @@ func (x *GetImportJobResponse) String() string {
 func (*GetImportJobResponse) ProtoMessage() {}
 
 func (x *GetImportJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[17]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1412,7 +1727,7 @@ func (x *GetImportJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetImportJobResponse.ProtoReflect.Descriptor instead.
 func (*GetImportJobResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{17}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetImportJobResponse) GetJob() *ImportJob {
@@ -1447,7 +1762,7 @@ type Audience struct {
 
 func (x *Audience) Reset() {
 	*x = Audience{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[18]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1459,7 +1774,7 @@ func (x *Audience) String() string {
 func (*Audience) ProtoMessage() {}
 
 func (x *Audience) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[18]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1472,7 +1787,7 @@ func (x *Audience) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Audience.ProtoReflect.Descriptor instead.
 func (*Audience) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{18}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Audience) GetId() string {
@@ -1536,7 +1851,7 @@ type UpsertAudienceRequest struct {
 
 func (x *UpsertAudienceRequest) Reset() {
 	*x = UpsertAudienceRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[19]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1548,7 +1863,7 @@ func (x *UpsertAudienceRequest) String() string {
 func (*UpsertAudienceRequest) ProtoMessage() {}
 
 func (x *UpsertAudienceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[19]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1561,7 +1876,7 @@ func (x *UpsertAudienceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertAudienceRequest.ProtoReflect.Descriptor instead.
 func (*UpsertAudienceRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{19}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *UpsertAudienceRequest) GetAudienceId() string {
@@ -1610,7 +1925,7 @@ type UpsertAudienceResponse struct {
 
 func (x *UpsertAudienceResponse) Reset() {
 	*x = UpsertAudienceResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[20]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1622,7 +1937,7 @@ func (x *UpsertAudienceResponse) String() string {
 func (*UpsertAudienceResponse) ProtoMessage() {}
 
 func (x *UpsertAudienceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[20]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1635,7 +1950,7 @@ func (x *UpsertAudienceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertAudienceResponse.ProtoReflect.Descriptor instead.
 func (*UpsertAudienceResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{20}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *UpsertAudienceResponse) GetAudience() *Audience {
@@ -1656,7 +1971,7 @@ type GetAudienceRequest struct {
 
 func (x *GetAudienceRequest) Reset() {
 	*x = GetAudienceRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[21]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1668,7 +1983,7 @@ func (x *GetAudienceRequest) String() string {
 func (*GetAudienceRequest) ProtoMessage() {}
 
 func (x *GetAudienceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[21]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1681,7 +1996,7 @@ func (x *GetAudienceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAudienceRequest.ProtoReflect.Descriptor instead.
 func (*GetAudienceRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{21}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetAudienceRequest) GetAudienceId() string {
@@ -1702,7 +2017,7 @@ type GetAudienceResponse struct {
 
 func (x *GetAudienceResponse) Reset() {
 	*x = GetAudienceResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[22]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1714,7 +2029,7 @@ func (x *GetAudienceResponse) String() string {
 func (*GetAudienceResponse) ProtoMessage() {}
 
 func (x *GetAudienceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[22]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1727,7 +2042,7 @@ func (x *GetAudienceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAudienceResponse.ProtoReflect.Descriptor instead.
 func (*GetAudienceResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{22}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetAudienceResponse) GetAudience() *Audience {
@@ -1748,7 +2063,7 @@ type ListAudiencesRequest struct {
 
 func (x *ListAudiencesRequest) Reset() {
 	*x = ListAudiencesRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[23]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1760,7 +2075,7 @@ func (x *ListAudiencesRequest) String() string {
 func (*ListAudiencesRequest) ProtoMessage() {}
 
 func (x *ListAudiencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[23]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1773,7 +2088,7 @@ func (x *ListAudiencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAudiencesRequest.ProtoReflect.Descriptor instead.
 func (*ListAudiencesRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{23}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListAudiencesRequest) GetPage() *PageRequest {
@@ -1796,7 +2111,7 @@ type ListAudiencesResponse struct {
 
 func (x *ListAudiencesResponse) Reset() {
 	*x = ListAudiencesResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[24]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1808,7 +2123,7 @@ func (x *ListAudiencesResponse) String() string {
 func (*ListAudiencesResponse) ProtoMessage() {}
 
 func (x *ListAudiencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[24]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1821,7 +2136,7 @@ func (x *ListAudiencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAudiencesResponse.ProtoReflect.Descriptor instead.
 func (*ListAudiencesResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{24}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListAudiencesResponse) GetAudiences() []*Audience {
@@ -1849,7 +2164,7 @@ type DeleteAudienceRequest struct {
 
 func (x *DeleteAudienceRequest) Reset() {
 	*x = DeleteAudienceRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[25]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1861,7 +2176,7 @@ func (x *DeleteAudienceRequest) String() string {
 func (*DeleteAudienceRequest) ProtoMessage() {}
 
 func (x *DeleteAudienceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[25]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1874,7 +2189,7 @@ func (x *DeleteAudienceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAudienceRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAudienceRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{25}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *DeleteAudienceRequest) GetAudienceId() string {
@@ -1893,7 +2208,7 @@ type DeleteAudienceResponse struct {
 
 func (x *DeleteAudienceResponse) Reset() {
 	*x = DeleteAudienceResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[26]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1905,7 +2220,7 @@ func (x *DeleteAudienceResponse) String() string {
 func (*DeleteAudienceResponse) ProtoMessage() {}
 
 func (x *DeleteAudienceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[26]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1918,7 +2233,7 @@ func (x *DeleteAudienceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAudienceResponse.ProtoReflect.Descriptor instead.
 func (*DeleteAudienceResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{26}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{32}
 }
 
 // AddAudienceMembersRequest names the contacts to add.
@@ -1934,7 +2249,7 @@ type AddAudienceMembersRequest struct {
 
 func (x *AddAudienceMembersRequest) Reset() {
 	*x = AddAudienceMembersRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[27]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1946,7 +2261,7 @@ func (x *AddAudienceMembersRequest) String() string {
 func (*AddAudienceMembersRequest) ProtoMessage() {}
 
 func (x *AddAudienceMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[27]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1959,7 +2274,7 @@ func (x *AddAudienceMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddAudienceMembersRequest.ProtoReflect.Descriptor instead.
 func (*AddAudienceMembersRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{27}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *AddAudienceMembersRequest) GetAudienceId() string {
@@ -1987,7 +2302,7 @@ type AddAudienceMembersResponse struct {
 
 func (x *AddAudienceMembersResponse) Reset() {
 	*x = AddAudienceMembersResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[28]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1999,7 +2314,7 @@ func (x *AddAudienceMembersResponse) String() string {
 func (*AddAudienceMembersResponse) ProtoMessage() {}
 
 func (x *AddAudienceMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[28]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2012,7 +2327,7 @@ func (x *AddAudienceMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddAudienceMembersResponse.ProtoReflect.Descriptor instead.
 func (*AddAudienceMembersResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{28}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *AddAudienceMembersResponse) GetAdded() int32 {
@@ -2035,7 +2350,7 @@ type RemoveAudienceMembersRequest struct {
 
 func (x *RemoveAudienceMembersRequest) Reset() {
 	*x = RemoveAudienceMembersRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[29]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2047,7 +2362,7 @@ func (x *RemoveAudienceMembersRequest) String() string {
 func (*RemoveAudienceMembersRequest) ProtoMessage() {}
 
 func (x *RemoveAudienceMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[29]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2060,7 +2375,7 @@ func (x *RemoveAudienceMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveAudienceMembersRequest.ProtoReflect.Descriptor instead.
 func (*RemoveAudienceMembersRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{29}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *RemoveAudienceMembersRequest) GetAudienceId() string {
@@ -2088,7 +2403,7 @@ type RemoveAudienceMembersResponse struct {
 
 func (x *RemoveAudienceMembersResponse) Reset() {
 	*x = RemoveAudienceMembersResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[30]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2100,7 +2415,7 @@ func (x *RemoveAudienceMembersResponse) String() string {
 func (*RemoveAudienceMembersResponse) ProtoMessage() {}
 
 func (x *RemoveAudienceMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[30]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2113,7 +2428,7 @@ func (x *RemoveAudienceMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveAudienceMembersResponse.ProtoReflect.Descriptor instead.
 func (*RemoveAudienceMembersResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{30}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *RemoveAudienceMembersResponse) GetRemoved() int32 {
@@ -2136,7 +2451,7 @@ type PreviewSegmentRequest struct {
 
 func (x *PreviewSegmentRequest) Reset() {
 	*x = PreviewSegmentRequest{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[31]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2148,7 +2463,7 @@ func (x *PreviewSegmentRequest) String() string {
 func (*PreviewSegmentRequest) ProtoMessage() {}
 
 func (x *PreviewSegmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[31]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2161,7 +2476,7 @@ func (x *PreviewSegmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewSegmentRequest.ProtoReflect.Descriptor instead.
 func (*PreviewSegmentRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{31}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *PreviewSegmentRequest) GetAudienceId() string {
@@ -2191,7 +2506,7 @@ type PreviewSegmentResponse struct {
 
 func (x *PreviewSegmentResponse) Reset() {
 	*x = PreviewSegmentResponse{}
-	mi := &file_concord_core_v1_contact_proto_msgTypes[32]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2203,7 +2518,7 @@ func (x *PreviewSegmentResponse) String() string {
 func (*PreviewSegmentResponse) ProtoMessage() {}
 
 func (x *PreviewSegmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_contact_proto_msgTypes[32]
+	mi := &file_concord_core_v1_contact_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2216,7 +2531,7 @@ func (x *PreviewSegmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewSegmentResponse.ProtoReflect.Descriptor instead.
 func (*PreviewSegmentResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{32}
+	return file_concord_core_v1_contact_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PreviewSegmentResponse) GetCount() int32 {
@@ -2294,7 +2609,28 @@ const file_concord_core_v1_contact_proto_rawDesc = "" +
 	"\x1eIssueConfirmationTokenResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12;\n" +
 	"\vexpire_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"expireTime\"\x96\x01\n" +
+	"expireTime\"\x9d\x01\n" +
+	"\x1aRequestConfirmationRequest\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\x01 \x01(\tR\tcontactId\x12\x12\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\x12#\n" +
+	"\rtemplate_slug\x18\x03 \x01(\tR\ftemplateSlug\x12'\n" +
+	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\"y\n" +
+	"\x1bRequestConfirmationResponse\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x01 \x01(\tR\tmessageId\x12;\n" +
+	"\vexpire_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\"5\n" +
+	"\x14ExportContactRequest\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\x01 \x01(\tR\tcontactId\"K\n" +
+	"\x15ExportContactResponse\x122\n" +
+	"\acontact\x18\x01 \x01(\v2\x18.concord.core.v1.ContactR\acontact\"]\n" +
+	"\x13EraseContactRequest\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\x01 \x01(\tR\tcontactId\x12'\n" +
+	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"\x16\n" +
+	"\x14EraseContactResponse\"\x96\x01\n" +
 	"\x15ImportContactsRequest\x12\x10\n" +
 	"\x03csv\x18\x01 \x01(\fR\x03csv\x12B\n" +
 	"\n" +
@@ -2410,14 +2746,17 @@ const file_concord_core_v1_contact_proto_rawDesc = "" +
 	"\x14IMPORT_STATUS_QUEUED\x10\x01\x12\x19\n" +
 	"\x15IMPORT_STATUS_RUNNING\x10\x02\x12\x1b\n" +
 	"\x17IMPORT_STATUS_SUCCEEDED\x10\x03\x12\x18\n" +
-	"\x14IMPORT_STATUS_FAILED\x10\x042\xb7\v\n" +
+	"\x14IMPORT_STATUS_FAILED\x10\x042\xef\r\n" +
 	"\x0eContactService\x12`\n" +
 	"\rUpsertContact\x12%.concord.core.v1.UpsertContactRequest\x1a&.concord.core.v1.UpsertContactResponse\"\x00\x12Z\n" +
 	"\n" +
 	"GetContact\x12\".concord.core.v1.GetContactRequest\x1a#.concord.core.v1.GetContactResponse\"\x03\x90\x02\x01\x12`\n" +
 	"\fListContacts\x12$.concord.core.v1.ListContactsRequest\x1a%.concord.core.v1.ListContactsResponse\"\x03\x90\x02\x01\x12`\n" +
 	"\rDeleteContact\x12%.concord.core.v1.DeleteContactRequest\x1a&.concord.core.v1.DeleteContactResponse\"\x00\x12{\n" +
-	"\x16IssueConfirmationToken\x12..concord.core.v1.IssueConfirmationTokenRequest\x1a/.concord.core.v1.IssueConfirmationTokenResponse\"\x00\x12c\n" +
+	"\x16IssueConfirmationToken\x12..concord.core.v1.IssueConfirmationTokenRequest\x1a/.concord.core.v1.IssueConfirmationTokenResponse\"\x00\x12r\n" +
+	"\x13RequestConfirmation\x12+.concord.core.v1.RequestConfirmationRequest\x1a,.concord.core.v1.RequestConfirmationResponse\"\x00\x12c\n" +
+	"\rExportContact\x12%.concord.core.v1.ExportContactRequest\x1a&.concord.core.v1.ExportContactResponse\"\x03\x90\x02\x01\x12]\n" +
+	"\fEraseContact\x12$.concord.core.v1.EraseContactRequest\x1a%.concord.core.v1.EraseContactResponse\"\x00\x12c\n" +
 	"\x0eImportContacts\x12&.concord.core.v1.ImportContactsRequest\x1a'.concord.core.v1.ImportContactsResponse\"\x00\x12`\n" +
 	"\fGetImportJob\x12$.concord.core.v1.GetImportJobRequest\x1a%.concord.core.v1.GetImportJobResponse\"\x03\x90\x02\x01\x12c\n" +
 	"\x0eUpsertAudience\x12&.concord.core.v1.UpsertAudienceRequest\x1a'.concord.core.v1.UpsertAudienceResponse\"\x00\x12]\n" +
@@ -2442,7 +2781,7 @@ func file_concord_core_v1_contact_proto_rawDescGZIP() []byte {
 }
 
 var file_concord_core_v1_contact_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_concord_core_v1_contact_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_concord_core_v1_contact_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_concord_core_v1_contact_proto_goTypes = []any{
 	(ContactStatus)(0),                     // 0: concord.core.v1.ContactStatus
 	(ConsentProvenance)(0),                 // 1: concord.core.v1.ConsentProvenance
@@ -2460,106 +2799,120 @@ var file_concord_core_v1_contact_proto_goTypes = []any{
 	(*DeleteContactResponse)(nil),          // 13: concord.core.v1.DeleteContactResponse
 	(*IssueConfirmationTokenRequest)(nil),  // 14: concord.core.v1.IssueConfirmationTokenRequest
 	(*IssueConfirmationTokenResponse)(nil), // 15: concord.core.v1.IssueConfirmationTokenResponse
-	(*ImportContactsRequest)(nil),          // 16: concord.core.v1.ImportContactsRequest
-	(*ImportRowError)(nil),                 // 17: concord.core.v1.ImportRowError
-	(*ImportJob)(nil),                      // 18: concord.core.v1.ImportJob
-	(*ImportContactsResponse)(nil),         // 19: concord.core.v1.ImportContactsResponse
-	(*GetImportJobRequest)(nil),            // 20: concord.core.v1.GetImportJobRequest
-	(*GetImportJobResponse)(nil),           // 21: concord.core.v1.GetImportJobResponse
-	(*Audience)(nil),                       // 22: concord.core.v1.Audience
-	(*UpsertAudienceRequest)(nil),          // 23: concord.core.v1.UpsertAudienceRequest
-	(*UpsertAudienceResponse)(nil),         // 24: concord.core.v1.UpsertAudienceResponse
-	(*GetAudienceRequest)(nil),             // 25: concord.core.v1.GetAudienceRequest
-	(*GetAudienceResponse)(nil),            // 26: concord.core.v1.GetAudienceResponse
-	(*ListAudiencesRequest)(nil),           // 27: concord.core.v1.ListAudiencesRequest
-	(*ListAudiencesResponse)(nil),          // 28: concord.core.v1.ListAudiencesResponse
-	(*DeleteAudienceRequest)(nil),          // 29: concord.core.v1.DeleteAudienceRequest
-	(*DeleteAudienceResponse)(nil),         // 30: concord.core.v1.DeleteAudienceResponse
-	(*AddAudienceMembersRequest)(nil),      // 31: concord.core.v1.AddAudienceMembersRequest
-	(*AddAudienceMembersResponse)(nil),     // 32: concord.core.v1.AddAudienceMembersResponse
-	(*RemoveAudienceMembersRequest)(nil),   // 33: concord.core.v1.RemoveAudienceMembersRequest
-	(*RemoveAudienceMembersResponse)(nil),  // 34: concord.core.v1.RemoveAudienceMembersResponse
-	(*PreviewSegmentRequest)(nil),          // 35: concord.core.v1.PreviewSegmentRequest
-	(*PreviewSegmentResponse)(nil),         // 36: concord.core.v1.PreviewSegmentResponse
-	(*timestamppb.Timestamp)(nil),          // 37: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),                // 38: google.protobuf.Struct
-	(*PageRequest)(nil),                    // 39: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                   // 40: concord.core.v1.PageResponse
+	(*RequestConfirmationRequest)(nil),     // 16: concord.core.v1.RequestConfirmationRequest
+	(*RequestConfirmationResponse)(nil),    // 17: concord.core.v1.RequestConfirmationResponse
+	(*ExportContactRequest)(nil),           // 18: concord.core.v1.ExportContactRequest
+	(*ExportContactResponse)(nil),          // 19: concord.core.v1.ExportContactResponse
+	(*EraseContactRequest)(nil),            // 20: concord.core.v1.EraseContactRequest
+	(*EraseContactResponse)(nil),           // 21: concord.core.v1.EraseContactResponse
+	(*ImportContactsRequest)(nil),          // 22: concord.core.v1.ImportContactsRequest
+	(*ImportRowError)(nil),                 // 23: concord.core.v1.ImportRowError
+	(*ImportJob)(nil),                      // 24: concord.core.v1.ImportJob
+	(*ImportContactsResponse)(nil),         // 25: concord.core.v1.ImportContactsResponse
+	(*GetImportJobRequest)(nil),            // 26: concord.core.v1.GetImportJobRequest
+	(*GetImportJobResponse)(nil),           // 27: concord.core.v1.GetImportJobResponse
+	(*Audience)(nil),                       // 28: concord.core.v1.Audience
+	(*UpsertAudienceRequest)(nil),          // 29: concord.core.v1.UpsertAudienceRequest
+	(*UpsertAudienceResponse)(nil),         // 30: concord.core.v1.UpsertAudienceResponse
+	(*GetAudienceRequest)(nil),             // 31: concord.core.v1.GetAudienceRequest
+	(*GetAudienceResponse)(nil),            // 32: concord.core.v1.GetAudienceResponse
+	(*ListAudiencesRequest)(nil),           // 33: concord.core.v1.ListAudiencesRequest
+	(*ListAudiencesResponse)(nil),          // 34: concord.core.v1.ListAudiencesResponse
+	(*DeleteAudienceRequest)(nil),          // 35: concord.core.v1.DeleteAudienceRequest
+	(*DeleteAudienceResponse)(nil),         // 36: concord.core.v1.DeleteAudienceResponse
+	(*AddAudienceMembersRequest)(nil),      // 37: concord.core.v1.AddAudienceMembersRequest
+	(*AddAudienceMembersResponse)(nil),     // 38: concord.core.v1.AddAudienceMembersResponse
+	(*RemoveAudienceMembersRequest)(nil),   // 39: concord.core.v1.RemoveAudienceMembersRequest
+	(*RemoveAudienceMembersResponse)(nil),  // 40: concord.core.v1.RemoveAudienceMembersResponse
+	(*PreviewSegmentRequest)(nil),          // 41: concord.core.v1.PreviewSegmentRequest
+	(*PreviewSegmentResponse)(nil),         // 42: concord.core.v1.PreviewSegmentResponse
+	(*timestamppb.Timestamp)(nil),          // 43: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                // 44: google.protobuf.Struct
+	(*PageRequest)(nil),                    // 45: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                   // 46: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_contact_proto_depIdxs = []int32{
-	37, // 0: concord.core.v1.Consent.time:type_name -> google.protobuf.Timestamp
-	38, // 1: concord.core.v1.Contact.attributes:type_name -> google.protobuf.Struct
+	43, // 0: concord.core.v1.Consent.time:type_name -> google.protobuf.Timestamp
+	44, // 1: concord.core.v1.Contact.attributes:type_name -> google.protobuf.Struct
 	0,  // 2: concord.core.v1.Contact.status:type_name -> concord.core.v1.ContactStatus
 	4,  // 3: concord.core.v1.Contact.consent:type_name -> concord.core.v1.Consent
-	37, // 4: concord.core.v1.Contact.double_opt_in_time:type_name -> google.protobuf.Timestamp
-	37, // 5: concord.core.v1.Contact.create_time:type_name -> google.protobuf.Timestamp
-	37, // 6: concord.core.v1.Contact.update_time:type_name -> google.protobuf.Timestamp
-	38, // 7: concord.core.v1.UpsertContactRequest.attributes:type_name -> google.protobuf.Struct
+	43, // 4: concord.core.v1.Contact.double_opt_in_time:type_name -> google.protobuf.Timestamp
+	43, // 5: concord.core.v1.Contact.create_time:type_name -> google.protobuf.Timestamp
+	43, // 6: concord.core.v1.Contact.update_time:type_name -> google.protobuf.Timestamp
+	44, // 7: concord.core.v1.UpsertContactRequest.attributes:type_name -> google.protobuf.Struct
 	4,  // 8: concord.core.v1.UpsertContactRequest.consent:type_name -> concord.core.v1.Consent
 	1,  // 9: concord.core.v1.UpsertContactRequest.provenance:type_name -> concord.core.v1.ConsentProvenance
 	0,  // 10: concord.core.v1.UpsertContactRequest.status:type_name -> concord.core.v1.ContactStatus
 	5,  // 11: concord.core.v1.UpsertContactResponse.contact:type_name -> concord.core.v1.Contact
 	5,  // 12: concord.core.v1.GetContactResponse.contact:type_name -> concord.core.v1.Contact
-	39, // 13: concord.core.v1.ListContactsRequest.page:type_name -> concord.core.v1.PageRequest
+	45, // 13: concord.core.v1.ListContactsRequest.page:type_name -> concord.core.v1.PageRequest
 	0,  // 14: concord.core.v1.ListContactsRequest.status:type_name -> concord.core.v1.ContactStatus
 	5,  // 15: concord.core.v1.ListContactsResponse.contacts:type_name -> concord.core.v1.Contact
-	40, // 16: concord.core.v1.ListContactsResponse.page:type_name -> concord.core.v1.PageResponse
-	37, // 17: concord.core.v1.IssueConfirmationTokenResponse.expire_time:type_name -> google.protobuf.Timestamp
-	1,  // 18: concord.core.v1.ImportContactsRequest.provenance:type_name -> concord.core.v1.ConsentProvenance
-	3,  // 19: concord.core.v1.ImportJob.status:type_name -> concord.core.v1.ImportStatus
-	1,  // 20: concord.core.v1.ImportJob.provenance:type_name -> concord.core.v1.ConsentProvenance
-	17, // 21: concord.core.v1.ImportJob.errors:type_name -> concord.core.v1.ImportRowError
-	37, // 22: concord.core.v1.ImportJob.create_time:type_name -> google.protobuf.Timestamp
-	37, // 23: concord.core.v1.ImportJob.start_time:type_name -> google.protobuf.Timestamp
-	37, // 24: concord.core.v1.ImportJob.finish_time:type_name -> google.protobuf.Timestamp
-	18, // 25: concord.core.v1.ImportContactsResponse.job:type_name -> concord.core.v1.ImportJob
-	18, // 26: concord.core.v1.GetImportJobResponse.job:type_name -> concord.core.v1.ImportJob
-	2,  // 27: concord.core.v1.Audience.kind:type_name -> concord.core.v1.AudienceKind
-	38, // 28: concord.core.v1.Audience.filter:type_name -> google.protobuf.Struct
-	37, // 29: concord.core.v1.Audience.create_time:type_name -> google.protobuf.Timestamp
-	37, // 30: concord.core.v1.Audience.update_time:type_name -> google.protobuf.Timestamp
-	2,  // 31: concord.core.v1.UpsertAudienceRequest.kind:type_name -> concord.core.v1.AudienceKind
-	38, // 32: concord.core.v1.UpsertAudienceRequest.filter:type_name -> google.protobuf.Struct
-	22, // 33: concord.core.v1.UpsertAudienceResponse.audience:type_name -> concord.core.v1.Audience
-	22, // 34: concord.core.v1.GetAudienceResponse.audience:type_name -> concord.core.v1.Audience
-	39, // 35: concord.core.v1.ListAudiencesRequest.page:type_name -> concord.core.v1.PageRequest
-	22, // 36: concord.core.v1.ListAudiencesResponse.audiences:type_name -> concord.core.v1.Audience
-	40, // 37: concord.core.v1.ListAudiencesResponse.page:type_name -> concord.core.v1.PageResponse
-	38, // 38: concord.core.v1.PreviewSegmentRequest.filter:type_name -> google.protobuf.Struct
-	5,  // 39: concord.core.v1.PreviewSegmentResponse.sample:type_name -> concord.core.v1.Contact
-	6,  // 40: concord.core.v1.ContactService.UpsertContact:input_type -> concord.core.v1.UpsertContactRequest
-	8,  // 41: concord.core.v1.ContactService.GetContact:input_type -> concord.core.v1.GetContactRequest
-	10, // 42: concord.core.v1.ContactService.ListContacts:input_type -> concord.core.v1.ListContactsRequest
-	12, // 43: concord.core.v1.ContactService.DeleteContact:input_type -> concord.core.v1.DeleteContactRequest
-	14, // 44: concord.core.v1.ContactService.IssueConfirmationToken:input_type -> concord.core.v1.IssueConfirmationTokenRequest
-	16, // 45: concord.core.v1.ContactService.ImportContacts:input_type -> concord.core.v1.ImportContactsRequest
-	20, // 46: concord.core.v1.ContactService.GetImportJob:input_type -> concord.core.v1.GetImportJobRequest
-	23, // 47: concord.core.v1.ContactService.UpsertAudience:input_type -> concord.core.v1.UpsertAudienceRequest
-	25, // 48: concord.core.v1.ContactService.GetAudience:input_type -> concord.core.v1.GetAudienceRequest
-	27, // 49: concord.core.v1.ContactService.ListAudiences:input_type -> concord.core.v1.ListAudiencesRequest
-	29, // 50: concord.core.v1.ContactService.DeleteAudience:input_type -> concord.core.v1.DeleteAudienceRequest
-	31, // 51: concord.core.v1.ContactService.AddAudienceMembers:input_type -> concord.core.v1.AddAudienceMembersRequest
-	33, // 52: concord.core.v1.ContactService.RemoveAudienceMembers:input_type -> concord.core.v1.RemoveAudienceMembersRequest
-	35, // 53: concord.core.v1.ContactService.PreviewSegment:input_type -> concord.core.v1.PreviewSegmentRequest
-	7,  // 54: concord.core.v1.ContactService.UpsertContact:output_type -> concord.core.v1.UpsertContactResponse
-	9,  // 55: concord.core.v1.ContactService.GetContact:output_type -> concord.core.v1.GetContactResponse
-	11, // 56: concord.core.v1.ContactService.ListContacts:output_type -> concord.core.v1.ListContactsResponse
-	13, // 57: concord.core.v1.ContactService.DeleteContact:output_type -> concord.core.v1.DeleteContactResponse
-	15, // 58: concord.core.v1.ContactService.IssueConfirmationToken:output_type -> concord.core.v1.IssueConfirmationTokenResponse
-	19, // 59: concord.core.v1.ContactService.ImportContacts:output_type -> concord.core.v1.ImportContactsResponse
-	21, // 60: concord.core.v1.ContactService.GetImportJob:output_type -> concord.core.v1.GetImportJobResponse
-	24, // 61: concord.core.v1.ContactService.UpsertAudience:output_type -> concord.core.v1.UpsertAudienceResponse
-	26, // 62: concord.core.v1.ContactService.GetAudience:output_type -> concord.core.v1.GetAudienceResponse
-	28, // 63: concord.core.v1.ContactService.ListAudiences:output_type -> concord.core.v1.ListAudiencesResponse
-	30, // 64: concord.core.v1.ContactService.DeleteAudience:output_type -> concord.core.v1.DeleteAudienceResponse
-	32, // 65: concord.core.v1.ContactService.AddAudienceMembers:output_type -> concord.core.v1.AddAudienceMembersResponse
-	34, // 66: concord.core.v1.ContactService.RemoveAudienceMembers:output_type -> concord.core.v1.RemoveAudienceMembersResponse
-	36, // 67: concord.core.v1.ContactService.PreviewSegment:output_type -> concord.core.v1.PreviewSegmentResponse
-	54, // [54:68] is the sub-list for method output_type
-	40, // [40:54] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	46, // 16: concord.core.v1.ListContactsResponse.page:type_name -> concord.core.v1.PageResponse
+	43, // 17: concord.core.v1.IssueConfirmationTokenResponse.expire_time:type_name -> google.protobuf.Timestamp
+	43, // 18: concord.core.v1.RequestConfirmationResponse.expire_time:type_name -> google.protobuf.Timestamp
+	5,  // 19: concord.core.v1.ExportContactResponse.contact:type_name -> concord.core.v1.Contact
+	1,  // 20: concord.core.v1.ImportContactsRequest.provenance:type_name -> concord.core.v1.ConsentProvenance
+	3,  // 21: concord.core.v1.ImportJob.status:type_name -> concord.core.v1.ImportStatus
+	1,  // 22: concord.core.v1.ImportJob.provenance:type_name -> concord.core.v1.ConsentProvenance
+	23, // 23: concord.core.v1.ImportJob.errors:type_name -> concord.core.v1.ImportRowError
+	43, // 24: concord.core.v1.ImportJob.create_time:type_name -> google.protobuf.Timestamp
+	43, // 25: concord.core.v1.ImportJob.start_time:type_name -> google.protobuf.Timestamp
+	43, // 26: concord.core.v1.ImportJob.finish_time:type_name -> google.protobuf.Timestamp
+	24, // 27: concord.core.v1.ImportContactsResponse.job:type_name -> concord.core.v1.ImportJob
+	24, // 28: concord.core.v1.GetImportJobResponse.job:type_name -> concord.core.v1.ImportJob
+	2,  // 29: concord.core.v1.Audience.kind:type_name -> concord.core.v1.AudienceKind
+	44, // 30: concord.core.v1.Audience.filter:type_name -> google.protobuf.Struct
+	43, // 31: concord.core.v1.Audience.create_time:type_name -> google.protobuf.Timestamp
+	43, // 32: concord.core.v1.Audience.update_time:type_name -> google.protobuf.Timestamp
+	2,  // 33: concord.core.v1.UpsertAudienceRequest.kind:type_name -> concord.core.v1.AudienceKind
+	44, // 34: concord.core.v1.UpsertAudienceRequest.filter:type_name -> google.protobuf.Struct
+	28, // 35: concord.core.v1.UpsertAudienceResponse.audience:type_name -> concord.core.v1.Audience
+	28, // 36: concord.core.v1.GetAudienceResponse.audience:type_name -> concord.core.v1.Audience
+	45, // 37: concord.core.v1.ListAudiencesRequest.page:type_name -> concord.core.v1.PageRequest
+	28, // 38: concord.core.v1.ListAudiencesResponse.audiences:type_name -> concord.core.v1.Audience
+	46, // 39: concord.core.v1.ListAudiencesResponse.page:type_name -> concord.core.v1.PageResponse
+	44, // 40: concord.core.v1.PreviewSegmentRequest.filter:type_name -> google.protobuf.Struct
+	5,  // 41: concord.core.v1.PreviewSegmentResponse.sample:type_name -> concord.core.v1.Contact
+	6,  // 42: concord.core.v1.ContactService.UpsertContact:input_type -> concord.core.v1.UpsertContactRequest
+	8,  // 43: concord.core.v1.ContactService.GetContact:input_type -> concord.core.v1.GetContactRequest
+	10, // 44: concord.core.v1.ContactService.ListContacts:input_type -> concord.core.v1.ListContactsRequest
+	12, // 45: concord.core.v1.ContactService.DeleteContact:input_type -> concord.core.v1.DeleteContactRequest
+	14, // 46: concord.core.v1.ContactService.IssueConfirmationToken:input_type -> concord.core.v1.IssueConfirmationTokenRequest
+	16, // 47: concord.core.v1.ContactService.RequestConfirmation:input_type -> concord.core.v1.RequestConfirmationRequest
+	18, // 48: concord.core.v1.ContactService.ExportContact:input_type -> concord.core.v1.ExportContactRequest
+	20, // 49: concord.core.v1.ContactService.EraseContact:input_type -> concord.core.v1.EraseContactRequest
+	22, // 50: concord.core.v1.ContactService.ImportContacts:input_type -> concord.core.v1.ImportContactsRequest
+	26, // 51: concord.core.v1.ContactService.GetImportJob:input_type -> concord.core.v1.GetImportJobRequest
+	29, // 52: concord.core.v1.ContactService.UpsertAudience:input_type -> concord.core.v1.UpsertAudienceRequest
+	31, // 53: concord.core.v1.ContactService.GetAudience:input_type -> concord.core.v1.GetAudienceRequest
+	33, // 54: concord.core.v1.ContactService.ListAudiences:input_type -> concord.core.v1.ListAudiencesRequest
+	35, // 55: concord.core.v1.ContactService.DeleteAudience:input_type -> concord.core.v1.DeleteAudienceRequest
+	37, // 56: concord.core.v1.ContactService.AddAudienceMembers:input_type -> concord.core.v1.AddAudienceMembersRequest
+	39, // 57: concord.core.v1.ContactService.RemoveAudienceMembers:input_type -> concord.core.v1.RemoveAudienceMembersRequest
+	41, // 58: concord.core.v1.ContactService.PreviewSegment:input_type -> concord.core.v1.PreviewSegmentRequest
+	7,  // 59: concord.core.v1.ContactService.UpsertContact:output_type -> concord.core.v1.UpsertContactResponse
+	9,  // 60: concord.core.v1.ContactService.GetContact:output_type -> concord.core.v1.GetContactResponse
+	11, // 61: concord.core.v1.ContactService.ListContacts:output_type -> concord.core.v1.ListContactsResponse
+	13, // 62: concord.core.v1.ContactService.DeleteContact:output_type -> concord.core.v1.DeleteContactResponse
+	15, // 63: concord.core.v1.ContactService.IssueConfirmationToken:output_type -> concord.core.v1.IssueConfirmationTokenResponse
+	17, // 64: concord.core.v1.ContactService.RequestConfirmation:output_type -> concord.core.v1.RequestConfirmationResponse
+	19, // 65: concord.core.v1.ContactService.ExportContact:output_type -> concord.core.v1.ExportContactResponse
+	21, // 66: concord.core.v1.ContactService.EraseContact:output_type -> concord.core.v1.EraseContactResponse
+	25, // 67: concord.core.v1.ContactService.ImportContacts:output_type -> concord.core.v1.ImportContactsResponse
+	27, // 68: concord.core.v1.ContactService.GetImportJob:output_type -> concord.core.v1.GetImportJobResponse
+	30, // 69: concord.core.v1.ContactService.UpsertAudience:output_type -> concord.core.v1.UpsertAudienceResponse
+	32, // 70: concord.core.v1.ContactService.GetAudience:output_type -> concord.core.v1.GetAudienceResponse
+	34, // 71: concord.core.v1.ContactService.ListAudiences:output_type -> concord.core.v1.ListAudiencesResponse
+	36, // 72: concord.core.v1.ContactService.DeleteAudience:output_type -> concord.core.v1.DeleteAudienceResponse
+	38, // 73: concord.core.v1.ContactService.AddAudienceMembers:output_type -> concord.core.v1.AddAudienceMembersResponse
+	40, // 74: concord.core.v1.ContactService.RemoveAudienceMembers:output_type -> concord.core.v1.RemoveAudienceMembersResponse
+	42, // 75: concord.core.v1.ContactService.PreviewSegment:output_type -> concord.core.v1.PreviewSegmentResponse
+	59, // [59:76] is the sub-list for method output_type
+	42, // [42:59] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_contact_proto_init() }
@@ -2574,7 +2927,7 @@ func file_concord_core_v1_contact_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_contact_proto_rawDesc), len(file_concord_core_v1_contact_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   33,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

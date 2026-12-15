@@ -301,6 +301,83 @@ func (a *API) issueConfirmationToken(w http.ResponseWriter, r *http.Request) {
 	}{Token: res.GetToken(), ExpiresAt: rfc3339(res.GetExpireTime())})
 }
 
+type requestConfirmationRequest struct {
+	From         string `json:"from"`
+	TemplateSlug string `json:"template_slug"`
+}
+
+// requestConfirmation serves POST /v1/contacts/{id}/confirmation: Concord
+// sends the double opt-in email of a pending contact. The answer is 202 with
+// the message; the Idempotency-Key header is required because it sends mail.
+func (a *API) requestConfirmation(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	key, ok := idempotencyKey(w, r, true)
+	if !ok {
+		return
+	}
+	var in requestConfirmationRequest
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.RequestConfirmationRequest{
+		ContactId: id, From: in.From, TemplateSlug: in.TemplateSlug, IdempotencyKey: key,
+	}, a.contacts.RequestConfirmation)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusAccepted, struct {
+		MessageID string  `json:"message_id"`
+		ExpiresAt *string `json:"expires_at"`
+	}{MessageID: res.GetMessageId(), ExpiresAt: rfc3339(res.GetExpireTime())})
+}
+
+// exportContact serves POST /v1/contacts/{id}/export: everything stored about
+// the contact (the access request of a data subject). It is a POST, a read
+// with no side effects, because GET /v1/contacts/{id}/... would collide with
+// GET /v1/contacts/imports/{id}.
+func (a *API) exportContact(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.ExportContactRequest{ContactId: id}, a.contacts.ExportContact)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusOK, struct {
+		Contact contactJSON `json:"contact"`
+	}{Contact: toContact(res.GetContact())})
+}
+
+// eraseContact serves POST /v1/contacts/{id}/erase: the erasure of a data
+// subject request. The address stays suppressed when the person opted out.
+func (a *API) eraseContact(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	key, ok := idempotencyKey(w, r, false)
+	if !ok {
+		return
+	}
+	if _, ok := call(a, w, r, &corev1.EraseContactRequest{ContactId: id, IdempotencyKey: key}, a.contacts.EraseContact); !ok {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // importContacts serves POST /v1/contacts:import: the body is the CSV file
 // itself (Content-Type text/csv), ?provenance=known|unknown says whether
 // the caller vouches for the consent of every row. The answer is 202 with

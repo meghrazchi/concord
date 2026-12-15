@@ -196,8 +196,8 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 }
 
 // IssueConfirmationToken returns the double opt-in link token of a pending
-// contact (POST /v1/contacts/{id}/confirmation-token). Concord does not send
-// the confirmation email: put the token in your own message.
+// contact (POST /v1/contacts/{id}/confirmation-token), for your own
+// confirmation email. To let Concord send it, use RequestConfirmation.
 func (c *Client) IssueConfirmationToken(ctx context.Context, id string) (*ConfirmationToken, error) {
 	if err := requireID("contact id", id); err != nil {
 		return nil, err
@@ -207,6 +207,70 @@ func (c *Client) IssueConfirmationToken(ctx context.Context, id string) (*Confir
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ConfirmationRequest asks Concord to send the double opt-in email.
+type ConfirmationRequest struct {
+	// From is the sender, on a verified domain of the organization (addr or
+	// "Name <addr>").
+	From string `json:"from"`
+	// TemplateSlug optionally names a published, non-marketing template to
+	// send instead of the built-in text. It is rendered with the variables
+	// confirmation_url and confirmation_expires_at.
+	TemplateSlug string `json:"template_slug,omitempty"`
+}
+
+// ConfirmationSent says the confirmation email was accepted for sending.
+type ConfirmationSent struct {
+	// MessageID is the confirmation message.
+	MessageID string `json:"message_id"`
+	// ExpiresAt is when the link in the email stops working.
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+// RequestConfirmation sends the double opt-in email of a pending contact
+// (POST /v1/contacts/{id}/confirmation). It is a transactional message through
+// the normal send path, so the key needs the contact:write and send:tx scopes
+// and req.From must be on a verified domain. At most one email per contact
+// every 10 minutes and five a day (a *Error with reason RATE_LIMITED and
+// RetryAfter).
+func (c *Client) RequestConfirmation(ctx context.Context, id string, req *ConfirmationRequest, opts ...CallOption) (*ConfirmationSent, error) {
+	if err := requireID("contact id", id); err != nil {
+		return nil, err
+	}
+	if req == nil || req.From == "" {
+		return nil, errors.New("concord: the confirmation sender (from) is required")
+	}
+	var out ConfirmationSent
+	if err := c.do(ctx, http.MethodPost, "/v1/contacts/"+esc(id)+"/confirmation", nil, req, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ExportContact returns everything stored about a contact: the access request
+// of a data subject (POST /v1/contacts/{id}/export).
+func (c *Client) ExportContact(ctx context.Context, id string) (*Contact, error) {
+	if err := requireID("contact id", id); err != nil {
+		return nil, err
+	}
+	var out struct {
+		Contact Contact `json:"contact"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/v1/contacts/"+esc(id)+"/export", nil, nil, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out.Contact, nil
+}
+
+// EraseContact erases a contact and its audience memberships: the erasure of
+// a data subject request (POST /v1/contacts/{id}/erase). The address stays on
+// the suppression list when the person unsubscribed, bounced or complained.
+func (c *Client) EraseContact(ctx context.Context, id string, opts ...CallOption) error {
+	if err := requireID("contact id", id); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v1/contacts/"+esc(id)+"/erase", nil, nil, nil, opts)
 }
 
 // ImportContacts queues a CSV import (POST /v1/contacts:import). csv is the

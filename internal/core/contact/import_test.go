@@ -81,14 +81,14 @@ func TestImportUnknownProvenanceStaysPending(t *testing.T) {
 	fix := newFixture(t)
 	done := fix.runImport(t, fix.adminA, importHeader+"ada@example.com,signup_form,2026-11-01,,,Ada\n", "")
 	require.Equal(t, model.ImportSucceeded, done.Status)
-	found, err := fix.svc.ExportContact(t.Context(), fix.adminA, "ada@example.com")
+	found, err := fix.stores.Contacts.FindContactByEmail(t.Context(), fix.orgA, "ada@example.com")
 	require.NoError(t, err)
 	assert.Equal(t, model.ContactPending, found.Status)
 	assert.Equal(t, map[string]any{"first_name": "Ada"}, found.Attributes)
 
 	again := fix.runImport(t, fix.adminA, importHeader+"ada@example.com,signup_form,2026-11-05,,,Ada B\n", model.ProvenanceKnown)
 	assert.Equal(t, 1, again.Updated)
-	found, err = fix.svc.ExportContact(t.Context(), fix.adminA, "ada@example.com")
+	found, err = fix.stores.Contacts.FindContactByEmail(t.Context(), fix.orgA, "ada@example.com")
 	require.NoError(t, err)
 	assert.Equal(t, model.ContactPending, found.Status, "a re-import does not subscribe an existing contact")
 }

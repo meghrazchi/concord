@@ -579,12 +579,43 @@
     "/v1/contacts/{id}/confirmation-token": {
       "post": {
         "operationId": "issueConfirmationToken",
-        "summary": "Issue the double opt-in link token of a pending contact (contact:write). The platform does not send the confirmation email: put the token in your own email as https://<unsubscribe host>/c/<token>.",
+        "summary": "Issue the double opt-in link token of a pending contact (contact:write), for your own confirmation email: put the token in it as https://<unsubscribe host>/c/<token>. To let Concord send the email, use POST /v1/contacts/{id}/confirmation.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "responses": {
           "201": { "description": "The token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmationToken" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
+      }
+    },
+    "/v1/contacts/{id}/confirmation": {
+      "post": {
+        "operationId": "requestConfirmation",
+        "summary": "Send the double opt-in confirmation email of a pending contact (contact:write and send:tx). A transactional message through the normal send path: the from address must be on a verified domain of the organization and the send policy applies. It holds the link https://<unsubscribe host>/c/<token>, valid 7 days. At most one email per contact every 10 minutes and five per day (429 RATE_LIMITED with Retry-After). 409 when the contact is not pending, 422 SUPPRESSED for a suppressed address, 503 UNAVAILABLE when confirmation mail is not configured.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RequestConfirmation" } } } },
+        "responses": {
+          "202": { "description": "The email was accepted for sending", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmationSent" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/{id}/export": {
+      "post": {
+        "operationId": "exportContact",
+        "summary": "Export everything stored about a contact: the access request of a data subject (contact:read). 404 for another organization's ID.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The contact", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ContactExport" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/{id}/erase": {
+      "post": {
+        "operationId": "eraseContact",
+        "summary": "Erase a contact and its audience memberships: the erasure of a data subject request (contact:write). The address stays on the suppression list when the person unsubscribed, bounced or complained, so a later import cannot mail them again.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": { "204": { "description": "Erased" }, "default": { "$ref": "#/components/responses/Problem" } }
       }
     },
     "/v1/audiences": {
@@ -1358,6 +1389,21 @@
       "ConfirmationToken": {
         "type": "object", "required": ["token", "expires_at"],
         "properties": { "token": { "type": "string" }, "expires_at": { "type": ["string", "null"], "format": "date-time" } }
+      },
+      "RequestConfirmation": {
+        "type": "object", "additionalProperties": false, "required": ["from"],
+        "properties": {
+          "from": { "type": "string", "description": "Sender, on a verified domain of the organization: addr or Name <addr>." },
+          "template_slug": { "type": "string", "description": "A published, non-marketing template to send instead of the built-in text. Variables: confirmation_url and confirmation_expires_at (RFC 3339)." }
+        }
+      },
+      "ConfirmationSent": {
+        "type": "object", "required": ["message_id", "expires_at"],
+        "properties": { "message_id": { "type": "string" }, "expires_at": { "type": ["string", "null"], "format": "date-time" } }
+      },
+      "ContactExport": {
+        "type": "object", "required": ["contact"],
+        "properties": { "contact": { "$ref": "#/components/schemas/Contact" } }
       },
       "ImportRowError": {
         "type": "object", "required": ["row", "code"],

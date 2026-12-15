@@ -1,6 +1,7 @@
 package contact_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/core/unsubscribe"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -29,6 +31,7 @@ type fixture struct {
 	runner  *contact.Runner
 	blobs   *blobmemory.Store
 	codec   *contact.ConfirmCodec
+	mailer  *fakeMailer
 	clock   *clock.Manual
 	orgA    model.OrgID
 	orgB    model.OrgID
@@ -47,16 +50,18 @@ func newFixture(t *testing.T) fixture {
 	require.NoError(t, err)
 	codec, err := contact.NewConfirmCodec(keyring)
 	require.NoError(t, err)
+	mailer := &fakeMailer{}
 	svc, err := contact.NewService(contact.Deps{
 		Tx: store, Idempotency: store.Stores().Idempotency, IDs: ids, Clock: clk,
 		Audit: audit.NewRecorder(ids, clk), Blobs: blobs, Confirm: codec,
+		Mailer: mailer, Limiter: ratememory.New(clk), ConfirmBaseURL: confirmBaseURL,
 	})
 	require.NoError(t, err)
 	runner, err := contact.NewRunner(contact.RunnerDeps{
 		Contacts: store.Stores().Contacts, Tx: store, Blobs: blobs, IDs: ids, Clock: clk,
 	}, contact.RunnerConfig{})
 	require.NoError(t, err)
-	fix := fixture{store: store, stores: store.Stores(), svc: svc, runner: runner, blobs: blobs, codec: codec, clock: clk}
+	fix := fixture{store: store, stores: store.Stores(), svc: svc, runner: runner, blobs: blobs, codec: codec, mailer: mailer, clock: clk}
 	for i, slug := range []string{"acme", "globex"} {
 		u, err := ids.NewUUID()
 		require.NoError(t, err)
@@ -73,6 +78,25 @@ func newFixture(t *testing.T) fixture {
 		}
 	}
 	return fix
+}
+
+const confirmBaseURL = "https://unsub.example.test"
+
+// fakeMailer records the confirmation emails the service asks for; failWith
+// makes it refuse them like the send policy would.
+type fakeMailer struct {
+	sent       []contact.ConfirmationMail
+	principals []model.Principal
+	failWith   error
+}
+
+func (m *fakeMailer) SendConfirmation(_ context.Context, principal model.Principal, mail contact.ConfirmationMail) (model.MessageID, error) {
+	if m.failWith != nil {
+		return "", m.failWith
+	}
+	m.sent = append(m.sent, mail)
+	m.principals = append(m.principals, principal)
+	return model.MessageID("msg_test" + string(rune('0'+len(m.sent)))), nil
 }
 
 func consent() model.Consent {
@@ -264,23 +288,253 @@ func TestEraseAndExport(t *testing.T) {
 	t.Parallel()
 	fix := newFixture(t)
 	ctx := t.Context()
-	_, err := fix.svc.UpsertContact(ctx, fix.adminA, upsertInput("ada@example.com", model.ProvenanceKnown))
+	stored, err := fix.svc.UpsertContact(ctx, fix.adminA, upsertInput("ada@example.com", model.ProvenanceKnown))
 	require.NoError(t, err)
+	id := stored.Contact.ID
 
-	exported, err := fix.svc.ExportContact(ctx, fix.readerA, "ADA@example.com")
+	exported, err := fix.svc.ExportContact(ctx, fix.readerA, id)
 	require.NoError(t, err)
 	assert.Equal(t, "ada@example.com", exported.Email)
+	_, err = fix.svc.ExportContact(ctx, fix.adminB, id)
+	require.ErrorIs(t, err, model.ErrNotFound, "another organization cannot export it")
+	require.ErrorIs(t, fix.svc.EraseContact(ctx, fix.adminB, id, ""), model.ErrNotFound, "nor erase it")
+	require.ErrorIs(t, fix.svc.EraseContact(ctx, fix.readerA, id, ""), model.ErrPermissionDenied)
 
-	existed, err := fix.svc.EraseContact(ctx, fix.adminA, "ada@example.com")
-	require.NoError(t, err)
-	assert.True(t, existed)
-	existed, err = fix.svc.EraseContact(ctx, fix.adminA, "ada@example.com")
-	require.NoError(t, err)
-	assert.False(t, existed)
-	_, err = fix.svc.ExportContact(ctx, fix.adminA, "ada@example.com")
+	require.NoError(t, fix.svc.EraseContact(ctx, fix.adminA, id, "erase-1"))
+	require.NoError(t, fix.svc.EraseContact(ctx, fix.adminA, id, "erase-1"), "a retry with the same key succeeds")
+	require.ErrorIs(t, fix.svc.EraseContact(ctx, fix.adminA, id, ""), model.ErrNotFound)
+	_, err = fix.svc.ExportContact(ctx, fix.adminA, id)
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = fix.svc.EraseContact(ctx, fix.readerA, "ada@example.com")
-	require.ErrorIs(t, err, model.ErrPermissionDenied)
+	require.ErrorIs(t, fix.svc.EraseContact(ctx, fix.adminA, id, "erase-1-other"), model.ErrNotFound)
+}
+
+func TestEraseKeepsAnOptOutSuppressed(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		status     model.ContactStatus
+		wantReason model.SuppressionReason
+		wantEntry  bool
+	}{
+		{"unsubscribed through the API", model.ContactUnsubscribed, model.SuppressUnsubscribed, true},
+		{"subscribed leaves no entry", model.ContactSubscribed, "", false},
+		{"pending leaves no entry", model.ContactPending, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fix := newFixture(t)
+			input := upsertInput("ada@example.com", model.ProvenanceKnown)
+			input.Status = tt.status
+			if tt.status == model.ContactPending {
+				input.Provenance = model.ProvenanceUnknown
+			}
+			stored, err := fix.svc.UpsertContact(t.Context(), fix.adminA, input)
+			require.NoError(t, err)
+			require.Equal(t, tt.status, stored.Contact.Status)
+
+			require.NoError(t, fix.svc.EraseContact(t.Context(), fix.adminA, stored.Contact.ID, ""))
+
+			entry, err := fix.stores.Suppressions.FindSuppression(t.Context(), fix.orgA, "ada@example.com", model.StreamMarketing)
+			if !tt.wantEntry {
+				require.ErrorIs(t, err, model.ErrNotFound)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantReason, entry.Reason)
+			// The next import of the address cannot subscribe it again.
+			again, err := fix.svc.UpsertContact(t.Context(), fix.adminA, upsertInput("ada@example.com", model.ProvenanceKnown))
+			require.NoError(t, err)
+			assert.Equal(t, model.ContactUnsubscribed, again.Contact.Status)
+		})
+	}
+}
+
+func TestEraseKeepsAnExistingSuppression(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	fix.suppress(t, fix.orgA, "ada@example.com", model.SuppressUnsubscribed)
+	stored, err := fix.svc.UpsertContact(t.Context(), fix.adminA, upsertInput("ada@example.com", model.ProvenanceKnown))
+	require.NoError(t, err)
+	require.Equal(t, model.ContactUnsubscribed, stored.Contact.Status)
+
+	require.NoError(t, fix.svc.EraseContact(t.Context(), fix.adminA, stored.Contact.ID, ""))
+
+	page, err := fix.stores.Suppressions.ListSuppressions(t.Context(), fix.orgA, model.SuppressionFilter{}, model.PageRequest{Size: 10})
+	require.NoError(t, err)
+	assert.Len(t, page.Items, 1, "no second entry")
+}
+
+func (f fixture) pendingContact(t *testing.T) model.ContactID {
+	t.Helper()
+	stored, err := f.svc.UpsertContact(t.Context(), f.adminA, upsertInput("ada@example.com", model.ProvenanceUnknown))
+	require.NoError(t, err)
+	require.Equal(t, model.ContactPending, stored.Contact.Status)
+	return stored.Contact.ID
+}
+
+func TestRequestConfirmationSendsTheLink(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	id := fix.pendingContact(t)
+
+	sent, err := fix.svc.RequestConfirmation(t.Context(), fix.adminA, contact.ConfirmationRequest{ContactID: id, From: "News <news@acme.example>"})
+	require.NoError(t, err)
+	assert.Equal(t, epoch.Add(contact.ConfirmTokenTTL), sent.Expires)
+	require.Len(t, fix.mailer.sent, 1)
+	mail := fix.mailer.sent[0]
+	assert.Equal(t, "ada@example.com", mail.To)
+	assert.Equal(t, "News <news@acme.example>", mail.From)
+	assert.NotEmpty(t, mail.IdempotencyKey)
+	_, afterLink, found := strings.Cut(mail.Text, confirmBaseURL+"/c/")
+	require.True(t, found, "the email carries the confirmation link")
+	token := strings.Fields(afterLink)[0]
+
+	// The link in the email confirms the contact.
+	already, err := fix.svc.Confirm(t.Context(), token)
+	require.NoError(t, err)
+	assert.False(t, already)
+	got, err := fix.svc.GetContact(t.Context(), fix.adminA, id)
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactSubscribed, got.Status)
+}
+
+func TestRequestConfirmationWithATemplate(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	id := fix.pendingContact(t)
+
+	_, err := fix.svc.RequestConfirmation(t.Context(), fix.adminA, contact.ConfirmationRequest{ContactID: id, From: "news@acme.example", TemplateSlug: "optin"})
+	require.NoError(t, err)
+	mail := fix.mailer.sent[0]
+	assert.Equal(t, "optin", mail.TemplateSlug)
+	assert.Empty(t, mail.Text)
+	assert.Contains(t, mail.Variables[contact.TemplateVarConfirmationURL], confirmBaseURL+"/c/")
+	assert.Equal(t, epoch.Add(contact.ConfirmTokenTTL).Format(time.RFC3339), mail.Variables[contact.TemplateVarConfirmationExpires])
+}
+
+func TestRequestConfirmationRefusals(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	id := fix.pendingContact(t)
+	known, err := fix.svc.UpsertContact(t.Context(), fix.adminA, upsertInput("bob@example.com", model.ProvenanceKnown))
+	require.NoError(t, err)
+	fix.suppress(t, fix.orgA, "eve@example.com", model.SuppressUnsubscribed)
+	suppressed, err := fix.svc.UpsertContact(t.Context(), fix.adminA, upsertInput("eve@example.com", model.ProvenanceUnknown))
+	require.NoError(t, err)
+	onlyContact := model.Principal{OrgID: fix.orgA, CredentialID: "key_c", Kind: model.CredentialLive, Scopes: []model.Scope{model.ScopeContactWrite}}
+	onlySend := model.Principal{OrgID: fix.orgA, CredentialID: "key_s", Kind: model.CredentialLive, Scopes: []model.Scope{model.ScopeSendTx}}
+
+	tests := []struct {
+		name      string
+		principal model.Principal
+		req       contact.ConfirmationRequest
+		is        error
+	}{
+		{"needs send:tx too", onlyContact, contact.ConfirmationRequest{ContactID: id, From: "a@acme.example"}, model.ErrPermissionDenied},
+		{"needs contact:write too", onlySend, contact.ConfirmationRequest{ContactID: id, From: "a@acme.example"}, model.ErrPermissionDenied},
+		{"read only", fix.readerA, contact.ConfirmationRequest{ContactID: id, From: "a@acme.example"}, model.ErrPermissionDenied},
+		{"from is required", fix.adminA, contact.ConfirmationRequest{ContactID: id}, model.ErrInvalid},
+		{"another organization's contact", fix.adminB, contact.ConfirmationRequest{ContactID: id, From: "a@acme.example"}, model.ErrNotFound},
+		{"an unknown contact", fix.adminA, contact.ConfirmationRequest{ContactID: model.NewContactID(model.UUID{9}), From: "a@acme.example"}, model.ErrNotFound},
+		{"a contact that is not pending", fix.adminA, contact.ConfirmationRequest{ContactID: known.Contact.ID, From: "a@acme.example"}, model.ErrConflict},
+		{"a suppressed address", fix.adminA, contact.ConfirmationRequest{ContactID: suppressed.Contact.ID, From: "a@acme.example"}, nil},
+	}
+	for _, tt := range tests { //nolint:paralleltest // shared fixture; the check after the loop needs every case done
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := fix.svc.RequestConfirmation(t.Context(), tt.principal, tt.req)
+			require.Error(t, err)
+			if tt.is != nil {
+				require.ErrorIs(t, err, tt.is)
+			}
+		})
+	}
+	assert.Empty(t, fix.mailer.sent, "nothing was sent")
+}
+
+func TestRequestConfirmationRateLimit(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	id := fix.pendingContact(t)
+	request := contact.ConfirmationRequest{ContactID: id, From: "news@acme.example"}
+
+	_, err := fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	require.NoError(t, err)
+	_, err = fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	var rejection *model.RejectionError
+	require.ErrorAs(t, err, &rejection)
+	assert.Equal(t, reason.RateLimited, rejection.Reason)
+	assert.Equal(t, "600", rejection.Metadata["retry_after"])
+
+	// Five a day: after the burst window the next four go out, the sixth does not.
+	for range 4 {
+		fix.clock.Advance(11 * time.Minute)
+		_, err = fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+		require.NoError(t, err)
+	}
+	fix.clock.Advance(11 * time.Minute)
+	_, err = fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	require.ErrorAs(t, err, &rejection)
+	assert.Equal(t, reason.RateLimited, rejection.Reason)
+	assert.Len(t, fix.mailer.sent, 5)
+
+	fix.clock.Advance(24 * time.Hour)
+	_, err = fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	require.NoError(t, err, "the next day allows more")
+}
+
+func TestRequestConfirmationRefusedByThePolicy(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	id := fix.pendingContact(t)
+	request := contact.ConfirmationRequest{ContactID: id, From: "news@other.example", IdempotencyKey: "req-1"}
+	fix.mailer.failWith = &model.RejectionError{Reason: reason.Suppressed}
+
+	_, err := fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	var rejection *model.RejectionError
+	require.ErrorAs(t, err, &rejection)
+	assert.Equal(t, reason.Suppressed, rejection.Reason, "the policy's reason reaches the caller")
+	assert.Empty(t, fix.mailer.sent)
+
+	// The key was released and the attempt counted against the rate limit:
+	// the retry reaches the limiter, not an "in progress" or conflict answer.
+	_, err = fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	require.ErrorAs(t, err, &rejection)
+	assert.Equal(t, reason.RateLimited, rejection.Reason)
+	fix.clock.Advance(11 * time.Minute)
+	fix.mailer.failWith = nil
+	_, err = fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	require.NoError(t, err)
+}
+
+func TestRequestConfirmationIdempotency(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	id := fix.pendingContact(t)
+	request := contact.ConfirmationRequest{ContactID: id, From: "news@acme.example", IdempotencyKey: "req-1"}
+
+	first, err := fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	require.NoError(t, err)
+	replay, err := fix.svc.RequestConfirmation(t.Context(), fix.adminA, request)
+	require.NoError(t, err)
+	assert.Equal(t, first, replay)
+	assert.Len(t, fix.mailer.sent, 1, "a replay sends nothing")
+}
+
+func TestRequestConfirmationNeedsAMailer(t *testing.T) {
+	t.Parallel()
+	store := memory.New()
+	clk := clock.NewManual(epoch)
+	svc, err := contact.NewService(contact.Deps{
+		Tx: store, Idempotency: store.Stores().Idempotency, IDs: idgen.New(clk), Clock: clk,
+		Audit: audit.NewRecorder(idgen.New(clk), clk), Blobs: blobmemory.New(),
+	})
+	require.NoError(t, err)
+	admin := model.Principal{OrgID: "org_x", Kind: model.CredentialLive, Scopes: model.AllScopes()}
+	_, err = svc.RequestConfirmation(t.Context(), admin, contact.ConfirmationRequest{ContactID: model.NewContactID(model.UUID{1}), From: "a@acme.example"})
+	var rejection *model.RejectionError
+	require.ErrorAs(t, err, &rejection)
+	assert.Equal(t, reason.Unavailable, rejection.Reason)
 }
 
 func TestDoubleOptIn(t *testing.T) {

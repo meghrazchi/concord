@@ -79,6 +79,27 @@ func (f *fakeCore) IssueConfirmationToken(_ context.Context, request *connect.Re
 	return connect.NewResponse(&corev1.IssueConfirmationTokenResponse{Token: "tok", ExpireTime: timestamppb.New(fixedTime)}), nil
 }
 
+func (f *fakeCore) RequestConfirmation(_ context.Context, request *connect.Request[corev1.RequestConfirmationRequest]) (*connect.Response[corev1.RequestConfirmationResponse], error) {
+	if err := f.record("RequestConfirmation", request.Header(), request.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.RequestConfirmationResponse{MessageId: "msg_1", ExpireTime: timestamppb.New(fixedTime)}), nil
+}
+
+func (f *fakeCore) ExportContact(_ context.Context, request *connect.Request[corev1.ExportContactRequest]) (*connect.Response[corev1.ExportContactResponse], error) {
+	if err := f.record("ExportContact", request.Header(), request.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.ExportContactResponse{Contact: testContact()}), nil
+}
+
+func (f *fakeCore) EraseContact(_ context.Context, request *connect.Request[corev1.EraseContactRequest]) (*connect.Response[corev1.EraseContactResponse], error) {
+	if err := f.record("EraseContact", request.Header(), request.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.EraseContactResponse{}), nil
+}
+
 func (f *fakeCore) ImportContacts(_ context.Context, request *connect.Request[corev1.ImportContactsRequest]) (*connect.Response[corev1.ImportContactsResponse], error) {
 	if err := f.record("ImportContacts", request.Header(), request.Msg); err != nil {
 		return nil, err
