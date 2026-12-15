@@ -438,6 +438,29 @@ type SuppressionList struct {
 	CreatedAt    time.Time
 }
 
+type Template struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	Slug            string
+	Name            string
+	Stream          string
+	ActiveVersionID *uuid.UUID
+	CreatedAt       time.Time
+}
+
+type TemplateVersion struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	TemplateID    uuid.UUID
+	VersionNum    int32
+	SubjectLiquid string
+	MjmlSource    *string
+	CompiledHtml  string
+	PlainText     string
+	RequiredVars  []string
+	CreatedAt     time.Time
+}
+
 type TlsReportRow struct {
 	OrgID      uuid.UUID
 	ReportID   uuid.UUID

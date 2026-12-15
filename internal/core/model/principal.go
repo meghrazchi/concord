@@ -16,6 +16,7 @@ const (
 	ScopeSendMkt         Scope = "send:mkt"
 	ScopeSendRead        Scope = "send:read"
 	ScopeTemplateWrite   Scope = "template:write"
+	ScopeTemplateRead    Scope = "template:read"
 	ScopeDNSRead         Scope = "dns:read"
 	ScopeAnalyticsRead   Scope = "analytics:read"
 	ScopeSuppressionRead Scope = "suppression:read"
@@ -60,7 +61,7 @@ const (
 
 var allScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
-	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
+	ScopeTemplateWrite, ScopeTemplateRead, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
 	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential,

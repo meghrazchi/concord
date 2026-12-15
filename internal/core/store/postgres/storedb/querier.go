@@ -17,6 +17,7 @@ type Querier interface {
 	// Takes the lease when it is free, expired or already the holder's. Zero
 	// rows: another holder's lease is live.
 	AcquireDNSApplyLease(ctx context.Context, arg AcquireDNSApplyLeaseParams) (int64, error)
+	ActivateTemplateVersion(ctx context.Context, arg ActivateTemplateVersionParams) (int64, error)
 	AddGlobalSuppression(ctx context.Context, arg AddGlobalSuppressionParams) (int64, error)
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	// Blocking order (ports.SuppressionStore.FindSuppression): the tenant's entry
@@ -62,6 +63,7 @@ type Querier interface {
 	CountPasskeys(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountSharesGrantedTo(ctx context.Context, arg CountSharesGrantedToParams) (int64, error)
+	CountTemplates(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
 	CreateAlias(ctx context.Context, arg CreateAliasParams) error
@@ -92,6 +94,8 @@ type Querier interface {
 	CreatePasskey(ctx context.Context, arg CreatePasskeyParams) error
 	CreatePasskeyChallenge(ctx context.Context, arg CreatePasskeyChallengeParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	CreateTemplate(ctx context.Context, arg CreateTemplateParams) error
+	CreateTemplateVersion(ctx context.Context, arg CreateTemplateVersionParams) error
 	CreateToken(ctx context.Context, arg CreateTokenParams) error
 	// Console identity (ports.IdentityStore), reached by the identity pool as
 	// concord_identity. Users, sessions, tokens and recovery codes are platform
@@ -112,6 +116,7 @@ type Querier interface {
 	DeleteMailboxShare(ctx context.Context, arg DeleteMailboxShareParams) (int64, error)
 	DeletePasskey(ctx context.Context, arg DeletePasskeyParams) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
+	DeleteTemplate(ctx context.Context, arg DeleteTemplateParams) (int64, error)
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
 	DomainExists(ctx context.Context, arg DomainExistsParams) (bool, error)
@@ -151,6 +156,10 @@ type Querier interface {
 	GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (WebauthnCredential, error)
 	GetPendingMailboxDataRequest(ctx context.Context, arg GetPendingMailboxDataRequestParams) (MailboxDataRequest, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
+	GetTemplate(ctx context.Context, arg GetTemplateParams) (GetTemplateRow, error)
+	GetTemplateBySlug(ctx context.Context, arg GetTemplateBySlugParams) (GetTemplateBySlugRow, error)
+	GetTemplateVersion(ctx context.Context, arg GetTemplateVersionParams) (TemplateVersion, error)
+	GetTemplateVersionByID(ctx context.Context, arg GetTemplateVersionByIDParams) (TemplateVersion, error)
 	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
 	GetUser(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
@@ -220,6 +229,8 @@ type Querier interface {
 	ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
 	ListTLSResults(ctx context.Context, arg ListTLSResultsParams) ([]ListTLSResultsRow, error)
+	ListTemplateVersions(ctx context.Context, arg ListTemplateVersionsParams) ([]TemplateVersion, error)
+	ListTemplates(ctx context.Context, arg ListTemplatesParams) ([]ListTemplatesRow, error)
 	ListUsage(ctx context.Context, arg ListUsageParams) ([]ListUsageRow, error)
 	ListUserMemberships(ctx context.Context, arg ListUserMembershipsParams) ([]ListUserMembershipsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
@@ -233,6 +244,10 @@ type Querier interface {
 	// mailbox elsewhere).
 	LockMailboxForAppPasswords(ctx context.Context, arg LockMailboxForAppPasswordsParams) (uuid.UUID, error)
 	LockMemberRole(ctx context.Context, arg LockMemberRoleParams) (string, error)
+	// Serializes template creates of one organization until the transaction
+	// ends, so the count before an insert cannot go stale (the limit of
+	// ports.MaxTemplates).
+	LockOrgTemplates(ctx context.Context, lockKey string) error
 	// Serializes endpoint creates of one organization until the transaction
 	// ends, so the count before an insert cannot go stale (the limit of
 	// ports.MaxWebhookEndpoints). A hash collision only serializes the creates
@@ -241,6 +256,9 @@ type Querier interface {
 	// Locks every owner of the organization, so two concurrent demotions of the
 	// last two owners serialize and the second sees the first.
 	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
+	// Row lock that serializes the version inserts of one template, so the
+	// number computed by NextTemplateVersion cannot be taken twice.
+	LockTemplate(ctx context.Context, arg LockTemplateParams) (uuid.UUID, error)
 	// Passkeys (WebAuthn credentials and ceremony challenges), migration 00029.
 	LockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
@@ -256,6 +274,7 @@ type Querier interface {
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
 	// Cross-tenant through the SECURITY DEFINER function (the usage aggregator).
 	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
+	NextTemplateVersion(ctx context.Context, arg NextTemplateVersionParams) (NextTemplateVersionRow, error)
 	OAuthClientExists(ctx context.Context, id uuid.UUID) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PasskeyExists(ctx context.Context, id uuid.UUID) (bool, error)
@@ -285,6 +304,7 @@ type Querier interface {
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
 	RemoveMember(ctx context.Context, arg RemoveMemberParams) error
 	RemoveSuppression(ctx context.Context, arg RemoveSuppressionParams) (int64, error)
+	RenameTemplate(ctx context.Context, arg RenameTemplateParams) (int64, error)
 	// Inserts a reservation or takes over an expired record atomically; no row
 	// means a live record holds the key.
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)

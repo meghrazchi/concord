@@ -87,6 +87,9 @@ type state struct {
 
 	// inbox is the inbox desired state (inbox.go).
 	inbox inboxTables
+
+	// templates holds the templates and their versions (templates.go).
+	templates templateTables
 }
 
 type supKey struct {
@@ -131,6 +134,7 @@ func newState() *state {
 		feedback:        map[model.UUID]*feedbackEntry{},
 		feedbackKeys:    map[feedbackKey]model.UUID{},
 		inbox:           newInboxTables(),
+		templates:       newTemplateTables(),
 	}
 }
 
@@ -190,6 +194,7 @@ var (
 	_ ports.RetentionStore     = (*Store)(nil)
 	_ ports.FeedbackStore      = (*Store)(nil)
 	_ ports.InboxStore         = (*Store)(nil)
+	_ ports.TemplateStore      = (*Store)(nil)
 	_ ports.EgressStore        = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
@@ -209,7 +214,7 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s,
-		Retention: s, Feedback: s, Inbox: s, OrganizationPurge: s,
+		Retention: s, Feedback: s, Inbox: s, Templates: s, OrganizationPurge: s,
 	}
 }
 
