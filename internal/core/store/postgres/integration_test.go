@@ -204,6 +204,7 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	}))
 	require.NoError(t, stores.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
 	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
+	seedSchedule(t, stores, dom, org.CreatedAt)
 	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
@@ -217,6 +218,23 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 		return err
 	}))
 	return org.ID, msg, cred
+}
+
+// seedSchedule writes a recipient_tz schedule with one slot, which fills both
+// schedules and schedule_slots.
+func seedSchedule(t *testing.T, stores ports.Stores, dom model.Domain, now time.Time) {
+	t.Helper()
+	sched := model.Schedule{
+		ID: model.NewScheduleID(uuid7(t)), OrgID: dom.OrgID, DomainID: dom.ID, Kind: model.ScheduleRecipientTZ, Timezone: "Europe/Berlin",
+		LocalRunAt: time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), NextRunAt: now.Add(time.Hour), Status: model.ScheduleActive,
+		CreatedAt: now, UpdatedAt: now,
+		Payload: model.SchedulePayload{
+			From: "hello@" + dom.Name, Recipients: []model.ScheduleRecipient{{Email: "ana@example.com", Timezone: "Asia/Tokyo"}},
+			Subject: "Hi", Text: "Body",
+		},
+	}
+	slots := []model.ScheduleSlot{{Timezone: "Asia/Tokyo", DueAt: now.Add(time.Hour)}}
+	require.NoError(t, stores.Schedules.CreateSchedule(t.Context(), dom.OrgID, sched, slots))
 }
 
 // seedMembers writes the identity plane's tenant rows of org (a member and
