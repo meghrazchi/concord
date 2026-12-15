@@ -1,0 +1,47 @@
+# Concord plans (ADR-027 addendum 2026-12-15). A plan is a named set of
+# limits; organizations.plan selects one. Changing a limit is a pull request
+# to this file, never a hand-edited database row. Counts are per organization.
+#
+#   daily_sends             recipients accepted per UTC day, all streams
+#                           (the unit of the daily quota gate)
+#   mailboxes               mailboxes (reported; see ADR-027 addendum)
+#   storage_bytes           mailbox storage in bytes (reported)
+#   mcp_hourly_budget       recipients one MCP credential may send to per hour
+#   max_body_retention_days upper bound of the transactional body retention
+#
+# "restricted" is where non-payment moves an organization (ADR-027 point 6):
+# the normal quota gate then keeps sending to a trickle; no data is deleted.
+version: 1
+default_plan: free
+restricted_plan: restricted
+plans:
+  free:
+    daily_sends: 1000
+    mailboxes: 1
+    storage_bytes: 1073741824
+    mcp_hourly_budget: 50
+    max_body_retention_days: 30
+  starter:
+    daily_sends: 10000
+    mailboxes: 10
+    storage_bytes: 10737418240
+    mcp_hourly_budget: 200
+    max_body_retention_days: 60
+  growth:
+    daily_sends: 100000
+    mailboxes: 100
+    storage_bytes: 107374182400
+    mcp_hourly_budget: 1000
+    max_body_retention_days: 90
+  scale:
+    daily_sends: 1000000
+    mailboxes: 1000
+    storage_bytes: 1099511627776
+    mcp_hourly_budget: 5000
+    max_body_retention_days: 90
+  restricted:
+    daily_sends: 50
+    mailboxes: 1
+    storage_bytes: 1073741824
+    mcp_hourly_budget: 10
+    max_body_retention_days: 30
