@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/core/usage"
@@ -177,6 +178,39 @@ func TestTotals(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	_, err = broken.Get(t.Context(), reader(fixture.org, model.ScopeUsageRead), usage.Query{})
 	require.ErrorIs(t, err, model.ErrUnavailable)
+}
+
+func TestPlanLimits(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	catalog, err := plan.Default()
+	require.NoError(t, err)
+	fixture.send(t, fixture.org, day("2026-12-06"), model.StreamTransactional, 3)
+	fixture.send(t, fixture.org, day("2026-12-01"), model.StreamTransactional, 2)
+	fixture.meter(t)
+	principal := reader(fixture.org, model.ScopeUsageRead)
+
+	_, err = fixture.svc.PlanLimits(t.Context(), principal)
+	require.ErrorIs(t, err, model.ErrUnavailable, "plans are opt-in")
+
+	fixture.svc.WithPlans(fixture.store.Stores().Organizations, catalog)
+	legacy, err := fixture.svc.PlanLimits(t.Context(), principal)
+	require.NoError(t, err)
+	assert.Empty(t, legacy.Plan.Name, "an organization without a plan reports none")
+	assert.Equal(t, int64(3), legacy.AcceptedToday)
+	assert.Equal(t, int64(5), legacy.AcceptedMonthToDate)
+
+	_, err = fixture.store.Stores().Organizations.SetOrganizationPlan(t.Context(), fixture.org, "growth")
+	require.NoError(t, err)
+	planned, err := fixture.svc.PlanLimits(t.Context(), principal)
+	require.NoError(t, err)
+	assert.Equal(t, "growth", planned.Plan.Name)
+	assert.Equal(t, 100000, planned.Plan.DailySends)
+
+	_, err = fixture.svc.PlanLimits(t.Context(), reader(fixture.org))
+	require.ErrorIs(t, err, model.ErrPermissionDenied)
+	_, err = fixture.svc.PlanLimits(t.Context(), model.Principal{Scopes: []model.Scope{model.ScopeUsageRead}})
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
 }
 
 func TestParseAndFormatDay(t *testing.T) {

@@ -42,6 +42,9 @@ message Organization {
   bool suspended = 5;
   // When a pending deletion's data will be purged; unset without one.
   google.protobuf.Timestamp purge_time = 6;
+  // Name of the plan whose limits govern the organization (UsageService.
+  // GetPlanLimits); empty for an organization that predates plans.
+  string plan = 7;
 }
 
 // GetOrganizationRequest identifies the organization.

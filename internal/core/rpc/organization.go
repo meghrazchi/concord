@@ -22,6 +22,7 @@ type OrganizationUseCases interface {
 	Suspend(ctx context.Context, org model.OrgID, service string, code model.SuspensionCode, requestID string) (model.Organization, error)
 	Resume(ctx context.Context, org model.OrgID, service, requestID string) (model.Organization, error)
 	Restore(ctx context.Context, org model.OrgID, service, requestID string) (model.Organization, error)
+	SetPlan(ctx context.Context, org model.OrgID, service, plan, requestID string) (model.Organization, error)
 }
 
 var _ OrganizationUseCases = (*organization.Service)(nil)
@@ -77,6 +78,7 @@ func organizationMessage(org *model.Organization) *corev1.Organization {
 		Id: string(org.ID), Slug: org.Slug, Name: org.Name,
 		TxBodyPurgeDays: int32(org.TxBodyPurgeDays), //nolint:gosec // G115: validated to 0 to 90.
 		Suspended:       org.Suspended(),
+		Plan:            org.Plan,
 		PurgeTime:       identTimestamp(org.PurgeAfter()),
 	}
 }
@@ -264,4 +266,18 @@ func (h *AdminHandler) RestoreOrganization(ctx context.Context, req *connect.Req
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	return connect.NewResponse(&corev1.RestoreOrganizationResponse{Organization: organizationMessage(&got)}), nil
+}
+
+// SetOrganizationPlan assigns a plan to an organization.
+func (h *AdminHandler) SetOrganizationPlan(ctx context.Context, req *connect.Request[corev1.SetOrganizationPlanRequest]) (*connect.Response[corev1.SetOrganizationPlanResponse], error) {
+	const proc = corev1connect.AdminServiceSetOrganizationPlanProcedure
+	org, service, err := h.admit(ctx, proc, req.Msg.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	got, err := h.uc.SetPlan(ctx, org, service, req.Msg.GetPlan(), req.Msg.GetRequestId())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.SetOrganizationPlanResponse{Organization: organizationMessage(&got)}), nil
 }

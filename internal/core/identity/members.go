@@ -110,7 +110,7 @@ func (s *Service) CreateOrganization(ctx context.Context, client Client, token, 
 		return model.Organization{}, model.Membership{}, err
 	}
 	now := s.d.Clock.Now()
-	org := model.Organization{ID: model.NewOrgID(u), Slug: slug, Name: name, TrustTier: model.TrustProbation, CreatedAt: now}
+	org := model.Organization{ID: model.NewOrgID(u), Slug: slug, Name: name, TrustTier: model.TrustProbation, Plan: s.cfg.DefaultPlan, CreatedAt: now}
 	m := model.Membership{OrgID: org.ID, UserID: cur.User.ID, Role: model.RoleOwner, CreatedAt: now}
 	// One transaction: an organization never exists without its owner.
 	if err := s.d.Store.CreateOrganization(ctx, org, m); err != nil {

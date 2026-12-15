@@ -508,6 +508,116 @@ func (x *RestoreOrganizationResponse) GetOrganization() *Organization {
 	return nil
 }
 
+// SetOrganizationPlanRequest names the organization and the plan.
+type SetOrganizationPlanRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Plan name from the catalog, for example "starter".
+	Plan string `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
+	// Adapter request ID for the audit log (optional).
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetOrganizationPlanRequest) Reset() {
+	*x = SetOrganizationPlanRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetOrganizationPlanRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetOrganizationPlanRequest) ProtoMessage() {}
+
+func (x *SetOrganizationPlanRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetOrganizationPlanRequest.ProtoReflect.Descriptor instead.
+func (*SetOrganizationPlanRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *SetOrganizationPlanRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *SetOrganizationPlanRequest) GetPlan() string {
+	if x != nil {
+		return x.Plan
+	}
+	return ""
+}
+
+func (x *SetOrganizationPlanRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// SetOrganizationPlanResponse returns the organization.
+type SetOrganizationPlanResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The organization after the change.
+	Organization  *Organization `protobuf:"bytes,1,opt,name=organization,proto3" json:"organization,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetOrganizationPlanResponse) Reset() {
+	*x = SetOrganizationPlanResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetOrganizationPlanResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetOrganizationPlanResponse) ProtoMessage() {}
+
+func (x *SetOrganizationPlanResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetOrganizationPlanResponse.ProtoReflect.Descriptor instead.
+func (*SetOrganizationPlanResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SetOrganizationPlanResponse) GetOrganization() *Organization {
+	if x != nil {
+		return x.Organization
+	}
+	return nil
+}
+
 var File_concord_core_v1_admin_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_admin_proto_rawDesc = "" +
@@ -538,6 +648,13 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"`\n" +
 	"\x1bRestoreOrganizationResponse\x12A\n" +
+	"\forganization\x18\x01 \x01(\v2\x1d.concord.core.v1.OrganizationR\forganization\"f\n" +
+	"\x1aSetOrganizationPlanRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x12\n" +
+	"\x04plan\x18\x02 \x01(\tR\x04plan\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"`\n" +
+	"\x1bSetOrganizationPlanResponse\x12A\n" +
 	"\forganization\x18\x01 \x01(\v2\x1d.concord.core.v1.OrganizationR\forganization*\xc8\x01\n" +
 	"\x0eSuspensionCode\x12\x1f\n" +
 	"\x1bSUSPENSION_CODE_UNSPECIFIED\x10\x00\x12\x19\n" +
@@ -545,11 +662,12 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\x17SUSPENSION_CODE_PAYMENT\x10\x02\x12\x19\n" +
 	"\x15SUSPENSION_CODE_LEGAL\x10\x03\x12\x1c\n" +
 	"\x18SUSPENSION_CODE_SECURITY\x10\x04\x12$\n" +
-	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\xf7\x03\n" +
+	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\xeb\x04\n" +
 	"\fAdminService\x12r\n" +
 	"\x13SuspendOrganization\x12+.concord.core.v1.SuspendOrganizationRequest\x1a,.concord.core.v1.SuspendOrganizationResponse\"\x00\x12o\n" +
 	"\x12ResumeOrganization\x12*.concord.core.v1.ResumeOrganizationRequest\x1a+.concord.core.v1.ResumeOrganizationResponse\"\x00\x12r\n" +
-	"\x13RestoreOrganization\x12+.concord.core.v1.RestoreOrganizationRequest\x1a,.concord.core.v1.RestoreOrganizationResponse\"\x00\x12\x8d\x01\n" +
+	"\x13RestoreOrganization\x12+.concord.core.v1.RestoreOrganizationRequest\x1a,.concord.core.v1.RestoreOrganizationResponse\"\x00\x12r\n" +
+	"\x13SetOrganizationPlan\x12+.concord.core.v1.SetOrganizationPlanRequest\x1a,.concord.core.v1.SetOrganizationPlanResponse\"\x00\x12\x8d\x01\n" +
 	"\x1cSetDomainTrackingCertificate\x124.concord.core.v1.SetDomainTrackingCertificateRequest\x1a5.concord.core.v1.SetDomainTrackingCertificateResponse\"\x00B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"AdminProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
@@ -567,7 +685,7 @@ func file_concord_core_v1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_concord_core_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_concord_core_v1_admin_proto_goTypes = []any{
 	(SuspensionCode)(0),                          // 0: concord.core.v1.SuspensionCode
 	(*SetDomainTrackingCertificateRequest)(nil),  // 1: concord.core.v1.SetDomainTrackingCertificateRequest
@@ -578,28 +696,33 @@ var file_concord_core_v1_admin_proto_goTypes = []any{
 	(*ResumeOrganizationResponse)(nil),           // 6: concord.core.v1.ResumeOrganizationResponse
 	(*RestoreOrganizationRequest)(nil),           // 7: concord.core.v1.RestoreOrganizationRequest
 	(*RestoreOrganizationResponse)(nil),          // 8: concord.core.v1.RestoreOrganizationResponse
-	(*Domain)(nil),                               // 9: concord.core.v1.Domain
-	(*Organization)(nil),                         // 10: concord.core.v1.Organization
+	(*SetOrganizationPlanRequest)(nil),           // 9: concord.core.v1.SetOrganizationPlanRequest
+	(*SetOrganizationPlanResponse)(nil),          // 10: concord.core.v1.SetOrganizationPlanResponse
+	(*Domain)(nil),                               // 11: concord.core.v1.Domain
+	(*Organization)(nil),                         // 12: concord.core.v1.Organization
 }
 var file_concord_core_v1_admin_proto_depIdxs = []int32{
-	9,  // 0: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
+	11, // 0: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
 	0,  // 1: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
-	10, // 2: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	10, // 3: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	10, // 4: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	3,  // 5: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
-	5,  // 6: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
-	7,  // 7: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
-	1,  // 8: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
-	4,  // 9: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
-	6,  // 10: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
-	8,  // 11: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
-	2,  // 12: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
-	9,  // [9:13] is the sub-list for method output_type
-	5,  // [5:9] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	12, // 2: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	12, // 3: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	12, // 4: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	12, // 5: concord.core.v1.SetOrganizationPlanResponse.organization:type_name -> concord.core.v1.Organization
+	3,  // 6: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
+	5,  // 7: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
+	7,  // 8: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
+	9,  // 9: concord.core.v1.AdminService.SetOrganizationPlan:input_type -> concord.core.v1.SetOrganizationPlanRequest
+	1,  // 10: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
+	4,  // 11: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
+	6,  // 12: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
+	8,  // 13: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
+	10, // 14: concord.core.v1.AdminService.SetOrganizationPlan:output_type -> concord.core.v1.SetOrganizationPlanResponse
+	2,  // 15: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
+	11, // [11:16] is the sub-list for method output_type
+	6,  // [6:11] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_admin_proto_init() }
@@ -615,7 +738,7 @@ func file_concord_core_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_admin_proto_rawDesc), len(file_concord_core_v1_admin_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
