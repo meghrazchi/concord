@@ -55,9 +55,10 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
 | 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
+| 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
 | 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
-| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
+| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 

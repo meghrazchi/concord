@@ -48,10 +48,10 @@ func (t *textRenderer) tag(z *html.Tokenizer, tt html.TokenType) {
 	}
 }
 
-// htmlToText renders a plain-text alternative of an HTML body: text content
+// HTMLToText renders a plain-text alternative of an HTML body: text content
 // with block elements on their own lines, link targets in parentheses, and
 // script, style and head content dropped.
-func htmlToText(src string) string {
+func HTMLToText(src string) string {
 	tokenizer := html.NewTokenizer(strings.NewReader(src))
 	renderer := &textRenderer{}
 	for {
