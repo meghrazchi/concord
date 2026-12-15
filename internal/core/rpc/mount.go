@@ -59,6 +59,8 @@ type Services struct {
 	Audit corev1connect.AuditServiceHandler
 	// Messages serves MessageService.
 	Messages corev1connect.MessageServiceHandler
+	// Templates serves TemplateService.
+	Templates corev1connect.TemplateServiceHandler
 	// Webhooks serves WebhookService.
 	Webhooks corev1connect.WebhookServiceHandler
 	// Usage serves UsageService.
@@ -301,6 +303,9 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	}
 	if services.Audit != nil {
 		mux.Handle(corev1connect.NewAuditServiceHandler(services.Audit, all...))
+	}
+	if services.Templates != nil {
+		mux.Handle(corev1connect.NewTemplateServiceHandler(services.Templates, all...))
 	}
 	if services.Webhooks != nil {
 		mux.Handle(corev1connect.NewWebhookServiceHandler(services.Webhooks, all...))

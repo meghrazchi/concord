@@ -218,6 +218,16 @@ var allowList = map[string][]Workload{
 	corev1connect.SuppressionServiceRemoveSuppressionProcedure: {API},
 	corev1connect.SuppressionServiceListSuppressionsProcedure:  {API},
 
+	// TemplateService
+	corev1connect.TemplateServiceUpsertTemplateProcedure:       {API},
+	corev1connect.TemplateServiceGetTemplateProcedure:          {API},
+	corev1connect.TemplateServiceListTemplatesProcedure:        {API},
+	corev1connect.TemplateServiceListTemplateVersionsProcedure: {API},
+	corev1connect.TemplateServicePreviewTemplateProcedure:      {API},
+	corev1connect.TemplateServiceValidateTemplateProcedure:     {API},
+	corev1connect.TemplateServicePublishVersionProcedure:       {API},
+	corev1connect.TemplateServiceDeleteTemplateProcedure:       {API},
+
 	// UsageService
 	corev1connect.UsageServiceGetUsageProcedure: {API, MCP},
 

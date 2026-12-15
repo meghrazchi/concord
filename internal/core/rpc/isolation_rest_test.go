@@ -207,8 +207,22 @@ func restCases() []restCase {
 		restRoute("POST", "/v1/webhooks/deliveries/{id}/replay", idArgs(func(v isolationOrg) string { return v.deliveryID }), denied),
 		restRoute("GET", "/v1/usage", noArgs, scoped),
 		restRoute("GET", "/v1/reputation", noArgs, scoped),
+
+		// Templates.
+		restRoute("POST", "/v1/templates", noArgs, scoped).withBody(`{"slug":"new-{caller}","name":"New","subject":"Hi","html":"<p>Hi</p>"}`),
+		restRoute("GET", "/v1/templates", noArgs, scoped),
+		restRoute("POST", "/v1/templates/validate", noArgs, scoped).withBody(`{"subject":"Hi","html":"<p>Hi</p>"}`),
+		restRoute("GET", "/v1/templates/{id}", templateArgs, denied),
+		restRoute("DELETE", "/v1/templates/{id}", templateArgs, denied),
+		restRoute("GET", "/v1/templates/{id}/versions", templateArgs, denied),
+		restRoute("POST", "/v1/templates/{id}/preview", templateArgs, denied).withBody(`{}`),
+		restRoute("POST", "/v1/templates/{id}/versions/{version}/publish", func(v isolationOrg) map[string]string {
+			return map[string]string{"id": v.templateID, "version": "1"}
+		}, denied),
 	}
 }
+
+func templateArgs(v isolationOrg) map[string]string { return map[string]string{"id": v.templateID} }
 
 func shareArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.domainID, "mailbox_id": v.mailboxID, "grantee_mailbox_id": v.granteeID}

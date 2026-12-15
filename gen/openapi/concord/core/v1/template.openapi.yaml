@@ -1,0 +1,1097 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.TemplateService/DeleteTemplate:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: DeleteTemplate
+      description: |-
+        DeleteTemplate deletes a template and all its versions. Errors:
+         TEMPLATE_NOT_FOUND.
+      operationId: concord.core.v1.TemplateService.DeleteTemplate
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteTemplateRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteTemplateResponse'
+  /concord.core.v1.TemplateService/GetTemplate:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: GetTemplate
+      description: |-
+        GetTemplate returns a template with one version: the published one by
+         default, or the newest when nothing is published. Errors:
+         TEMPLATE_NOT_FOUND.
+      operationId: concord.core.v1.TemplateService.GetTemplate
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetTemplateRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetTemplateResponse'
+  /concord.core.v1.TemplateService/ListTemplateVersions:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: ListTemplateVersions
+      description: |-
+        ListTemplateVersions lists the versions of a template, newest first
+         (without their bodies). Errors: TEMPLATE_NOT_FOUND.
+      operationId: concord.core.v1.TemplateService.ListTemplateVersions
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListTemplateVersionsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListTemplateVersionsResponse'
+  /concord.core.v1.TemplateService/ListTemplates:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: ListTemplates
+      description: ListTemplates lists the organization's templates, newest first.
+      operationId: concord.core.v1.TemplateService.ListTemplates
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListTemplatesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListTemplatesResponse'
+  /concord.core.v1.TemplateService/PreviewTemplate:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: PreviewTemplate
+      description: |-
+        PreviewTemplate renders a stored version with the given variables and
+         lints the result. A required variable that is not given shows as
+         "[name]" and is listed in missing_variables. Nothing is stored or sent.
+         Errors: TEMPLATE_NOT_FOUND, TEMPLATE_INVALID.
+      operationId: concord.core.v1.TemplateService.PreviewTemplate
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.PreviewTemplateRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.PreviewTemplateResponse'
+  /concord.core.v1.TemplateService/PublishVersion:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: PublishVersion
+      description: |-
+        PublishVersion makes a version the one transactional sends use.
+         Publishing the active version again changes nothing. Errors:
+         TEMPLATE_NOT_FOUND.
+      operationId: concord.core.v1.TemplateService.PublishVersion
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.PublishVersionRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.PublishVersionResponse'
+  /concord.core.v1.TemplateService/UpsertTemplate:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: UpsertTemplate
+      description: |-
+        UpsertTemplate stores the source as the next version of the template
+         with this slug, creating the template when the slug is new. The version
+         is a draft until it is published (publish=true does both). The response
+         carries the content lint of the version rendered with placeholder
+         values; findings are warnings, never errors. Errors: TEMPLATE_INVALID.
+      operationId: concord.core.v1.TemplateService.UpsertTemplate
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UpsertTemplateRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UpsertTemplateResponse'
+  /concord.core.v1.TemplateService/ValidateTemplate:
+    post:
+      tags:
+        - concord.core.v1.TemplateService
+      summary: ValidateTemplate
+      description: |-
+        ValidateTemplate compiles a source, renders it with sample variables
+         and lints it, storing nothing. Errors: TEMPLATE_INVALID.
+      operationId: concord.core.v1.TemplateService.ValidateTemplate
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ValidateTemplateRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ValidateTemplateResponse'
+components:
+  schemas:
+    concord.core.v1.ContentFinding:
+      type: object
+      properties:
+        rule:
+          type: string
+          title: rule
+          description: Stable rule code, for example "URL_SHORTENER".
+        weight:
+          type: number
+          title: weight
+          format: double
+          description: Weight added to the score (once per rule).
+        count:
+          type: integer
+          title: count
+          description: How often the rule matched.
+        summary:
+          type: string
+          title: summary
+          description: What the rule found, in plain language. Never message content.
+        fix:
+          type: string
+          title: fix
+          description: How to fix it.
+      title: ContentFinding
+      additionalProperties: false
+      description: ContentFinding is one content rule the draft breaks.
+    concord.core.v1.ContentVerdict:
+      type: string
+      title: ContentVerdict
+      enum:
+        - CONTENT_VERDICT_UNSPECIFIED
+        - CONTENT_VERDICT_PASS
+        - CONTENT_VERDICT_WARN
+        - CONTENT_VERDICT_REJECT
+        - CONTENT_VERDICT_UNAVAILABLE
+      description: ContentVerdict is what the policy does with content.
+    concord.core.v1.DeleteTemplateRequest:
+      type: object
+      properties:
+        templateId:
+          type: string
+          title: template_id
+          description: Template ID ("tpl_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: DeleteTemplateRequest
+      additionalProperties: false
+      description: DeleteTemplateRequest identifies the template to delete.
+    concord.core.v1.DeleteTemplateResponse:
+      type: object
+      title: DeleteTemplateResponse
+      additionalProperties: false
+      description: DeleteTemplateResponse is empty.
+    concord.core.v1.GetTemplateRequest:
+      type: object
+      properties:
+        templateId:
+          type: string
+          title: template_id
+          description: Template ID ("tpl_...").
+        version:
+          type: integer
+          title: version
+          format: int32
+          description: Version number; 0 means the published version (or the newest).
+      title: GetTemplateRequest
+      additionalProperties: false
+      description: GetTemplateRequest selects a template and a version.
+    concord.core.v1.GetTemplateResponse:
+      type: object
+      properties:
+        template:
+          title: template
+          description: The template.
+          $ref: '#/components/schemas/concord.core.v1.Template'
+        version:
+          title: version
+          description: The version; unset when the template has none.
+          $ref: '#/components/schemas/concord.core.v1.TemplateVersion'
+      title: GetTemplateResponse
+      additionalProperties: false
+      description: GetTemplateResponse is a template with one version.
+    concord.core.v1.LintMessageResponse:
+      type: object
+      properties:
+        score:
+          type: number
+          title: score
+          format: double
+          description: Sum of the weights of the broken rules.
+        verdict:
+          title: verdict
+          description: What the content_lint gate would do with the draft.
+          $ref: '#/components/schemas/concord.core.v1.ContentVerdict'
+        warnScore:
+          type: number
+          title: warn_score
+          format: double
+          description: Score from which mail is sent with a warning.
+        rejectScore:
+          type: number
+          title: reject_score
+          format: double
+          description: |-
+            Score from which the caller's mail is refused (it depends on the
+             organization's trust tier).
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.ContentFinding'
+          title: findings
+          description: Broken rules, highest weight first.
+        spam:
+          title: spam
+          description: External spam score; unset when the scorer does not run.
+          $ref: '#/components/schemas/concord.core.v1.SpamScore'
+      title: LintMessageResponse
+      additionalProperties: false
+      description: LintMessageResponse is the content verdict of a draft.
+    concord.core.v1.ListTemplateVersionsRequest:
+      type: object
+      properties:
+        templateId:
+          type: string
+          title: template_id
+          description: Template ID ("tpl_...").
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListTemplateVersionsRequest
+      additionalProperties: false
+      description: ListTemplateVersionsRequest pages through a template's versions.
+    concord.core.v1.ListTemplateVersionsResponse:
+      type: object
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.TemplateVersion'
+          title: versions
+          description: Versions, newest first, without bodies.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListTemplateVersionsResponse
+      additionalProperties: false
+      description: ListTemplateVersionsResponse is one page of versions.
+    concord.core.v1.ListTemplatesRequest:
+      type: object
+      properties:
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListTemplatesRequest
+      additionalProperties: false
+      description: ListTemplatesRequest pages through the organization's templates.
+    concord.core.v1.ListTemplatesResponse:
+      type: object
+      properties:
+        templates:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Template'
+          title: templates
+          description: Templates, newest first.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListTemplatesResponse
+      additionalProperties: false
+      description: ListTemplatesResponse is one page of templates.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.PreviewTemplateRequest:
+      type: object
+      properties:
+        templateId:
+          type: string
+          title: template_id
+          description: Template ID ("tpl_...").
+        version:
+          type: integer
+          title: version
+          format: int32
+          description: Version number; 0 means the published version (or the newest).
+        variables:
+          title: variables
+          description: Values for the variables; at most 16 KiB as JSON.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+      title: PreviewTemplateRequest
+      additionalProperties: false
+      description: PreviewTemplateRequest renders a stored version.
+    concord.core.v1.PreviewTemplateResponse:
+      type: object
+      properties:
+        preview:
+          title: preview
+          description: The rendered message.
+          $ref: '#/components/schemas/concord.core.v1.TemplatePreview'
+      title: PreviewTemplateResponse
+      additionalProperties: false
+      description: PreviewTemplateResponse is the rendered message.
+    concord.core.v1.PublishVersionRequest:
+      type: object
+      properties:
+        templateId:
+          type: string
+          title: template_id
+          description: Template ID ("tpl_...").
+        version:
+          type: integer
+          title: version
+          format: int32
+          description: Version number, from 1.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: PublishVersionRequest
+      additionalProperties: false
+      description: PublishVersionRequest selects the version to publish.
+    concord.core.v1.PublishVersionResponse:
+      type: object
+      properties:
+        template:
+          title: template
+          description: The template, with the new active version.
+          $ref: '#/components/schemas/concord.core.v1.Template'
+      title: PublishVersionResponse
+      additionalProperties: false
+      description: PublishVersionResponse is the template after publishing.
+    concord.core.v1.SpamScore:
+      type: object
+      properties:
+        verdict:
+          title: verdict
+          description: Verdict; UNAVAILABLE when the scorer could not score the draft.
+          $ref: '#/components/schemas/concord.core.v1.ContentVerdict'
+        score:
+          type: number
+          title: score
+          format: double
+          description: Spam score.
+        warnScore:
+          type: number
+          title: warn_score
+          format: double
+          description: Score from which mail is sent with a warning.
+        rejectScore:
+          type: number
+          title: reject_score
+          format: double
+          description: Score from which probation mail is refused.
+        symbols:
+          type: array
+          items:
+            type: string
+          title: symbols
+          description: Names of the scorer rules that matched, sorted, at most 20.
+      title: SpamScore
+      additionalProperties: false
+      description: |-
+        SpamScore is the external spam scorer's (Rspamd) verdict. It is present
+         only when the scorer runs for the caller's organization (probation by
+         default).
+    concord.core.v1.Stream:
+      type: string
+      title: Stream
+      enum:
+        - STREAM_UNSPECIFIED
+        - STREAM_TRANSACTIONAL
+        - STREAM_MARKETING
+      description: |-
+        Stream separates transactional from marketing traffic. Streams use separate
+         IP pools, quotas and compliance rules.
+    concord.core.v1.Template:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Template ID ("tpl_...").
+        slug:
+          type: string
+          title: slug
+          description: |-
+            Stable handle sends refer to: lowercase letters, digits, "-" and "_",
+             1-64 characters, unique per organization.
+        name:
+          type: string
+          title: name
+          description: Display name.
+        stream:
+          title: stream
+          description: Stream the template is for; fixed at creation.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+        activeVersion:
+          type: integer
+          title: active_version
+          format: int32
+          description: Number of the published version; 0 when none is published.
+        createdAt:
+          title: created_at
+          description: When the template was created.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Template
+      additionalProperties: false
+      description: Template is a template without its version bodies.
+    concord.core.v1.TemplatePreview:
+      type: object
+      properties:
+        subject:
+          type: string
+          title: subject
+          description: Rendered subject on one line.
+        html:
+          type: string
+          title: html
+          description: Rendered HTML part (Liquid output is HTML-escaped).
+        text:
+          type: string
+          title: text
+          description: Rendered plain-text part.
+        requiredVariables:
+          type: array
+          items:
+            type: string
+          title: required_variables
+          description: Variables the version needs, sorted.
+        missingVariables:
+          type: array
+          items:
+            type: string
+          title: missing_variables
+          description: Required variables the request did not give, sorted.
+        lint:
+          title: lint
+          description: |-
+            Content lint of the rendered message; unset when the lint is not
+             available. Findings are warnings.
+          $ref: '#/components/schemas/concord.core.v1.LintMessageResponse'
+      title: TemplatePreview
+      additionalProperties: false
+      description: TemplatePreview is a template rendered with variables.
+    concord.core.v1.TemplateVersion:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Version ID ("tpv_...").
+        number:
+          type: integer
+          title: number
+          format: int32
+          description: Number, counted from 1 per template.
+        subject:
+          type: string
+          title: subject
+          description: Liquid subject line.
+        mjml:
+          type: string
+          title: mjml
+          description: MJML source; empty for an HTML template. Omitted in version
+            lists.
+        html:
+          type: string
+          title: html
+          description: HTML with its Liquid markup (MJML compiled). Omitted in version
+            lists.
+        text:
+          type: string
+          title: text
+          description: Liquid plain-text part, written or generated. Omitted in version
+            lists.
+        requiredVariables:
+          type: array
+          items:
+            type: string
+          title: required_variables
+          description: Variables a send must supply, sorted.
+        createdAt:
+          title: created_at
+          description: When the version was stored.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: TemplateVersion
+      additionalProperties: false
+      description: TemplateVersion is one immutable version of a template.
+    concord.core.v1.UpsertTemplateRequest:
+      type: object
+      properties:
+        slug:
+          type: string
+          title: slug
+          description: Template slug; a new slug creates the template.
+        name:
+          type: string
+          title: name
+          description: Display name, 1-200 characters.
+        stream:
+          title: stream
+          description: |-
+            Stream of a new template; UNSPECIFIED means transactional. An existing
+             template keeps its stream and a different value is refused.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+        subject:
+          type: string
+          title: subject
+          description: Liquid subject line, required.
+        mjml:
+          type: string
+          title: mjml
+          description: MJML source. Exactly one of mjml and html is given.
+        html:
+          type: string
+          title: html
+          description: HTML source. Exactly one of mjml and html is given.
+        text:
+          type: string
+          title: text
+          description: Liquid plain-text part; generated from the HTML when empty.
+        publish:
+          type: boolean
+          title: publish
+          description: Publish the new version at once.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: UpsertTemplateRequest
+      additionalProperties: false
+      description: UpsertTemplateRequest is the source of a new version.
+    concord.core.v1.UpsertTemplateResponse:
+      type: object
+      properties:
+        template:
+          title: template
+          description: The template after the change.
+          $ref: '#/components/schemas/concord.core.v1.Template'
+        version:
+          title: version
+          description: The version that was stored.
+          $ref: '#/components/schemas/concord.core.v1.TemplateVersion'
+        lint:
+          title: lint
+          description: |-
+            Content lint of the version rendered with placeholder values; unset
+             when the lint is not available.
+          $ref: '#/components/schemas/concord.core.v1.LintMessageResponse'
+      title: UpsertTemplateResponse
+      additionalProperties: false
+      description: UpsertTemplateResponse is the stored version.
+    concord.core.v1.ValidateTemplateRequest:
+      type: object
+      properties:
+        stream:
+          title: stream
+          description: |-
+            Stream the lint judges the content for; UNSPECIFIED means
+             transactional.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+        subject:
+          type: string
+          title: subject
+          description: Liquid subject line, required.
+        mjml:
+          type: string
+          title: mjml
+          description: MJML source. Exactly one of mjml and html is given.
+        html:
+          type: string
+          title: html
+          description: HTML source. Exactly one of mjml and html is given.
+        text:
+          type: string
+          title: text
+          description: Liquid plain-text part; generated from the HTML when empty.
+        variables:
+          title: variables
+          description: Sample values for the variables; at most 16 KiB as JSON.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+      title: ValidateTemplateRequest
+      additionalProperties: false
+      description: ValidateTemplateRequest is a source to check without storing it.
+    concord.core.v1.ValidateTemplateResponse:
+      type: object
+      properties:
+        preview:
+          title: preview
+          description: The rendered message.
+          $ref: '#/components/schemas/concord.core.v1.TemplatePreview'
+      title: ValidateTemplateResponse
+      additionalProperties: false
+      description: ValidateTemplateResponse is the source rendered with the sample
+        values.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.ListValue:
+      type: object
+      properties:
+        values:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Value'
+          title: values
+          description: Repeated field of dynamically typed values.
+      title: ListValue
+      additionalProperties: false
+      description: |-
+        `ListValue` is a wrapper around a repeated field of values.
+
+         The JSON representation for `ListValue` is JSON array.
+    google.protobuf.NullValue:
+      type: string
+      title: NullValue
+      enum:
+        - NULL_VALUE
+      description: |-
+        `NullValue` is a singleton enumeration to represent the null value for the
+         `Value` type union.
+
+         The JSON representation for `NullValue` is JSON `null`.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: |-
+        `Struct` represents a structured data value, consisting of fields
+         which map to dynamically typed values. In some languages, `Struct`
+         might be supported by a native representation. For example, in
+         scripting languages like JS a struct is represented as an
+         object. The details of that representation are described together
+         with the proto support for the language.
+
+         The JSON representation for `Struct` is JSON object.
+    google.protobuf.Struct.FieldsEntry:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        value:
+          title: value
+          $ref: '#/components/schemas/google.protobuf.Value'
+      title: FieldsEntry
+      additionalProperties: false
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: |-
+        `Value` represents a dynamically typed value which can be either
+         null, a number, a string, a boolean, a recursive struct value, or a
+         list of values. A producer of value is expected to set one of these
+         variants. Absence of any variant indicates an error.
+
+         The JSON representation for `Value` is JSON value.
+security: []
+tags:
+  - name: concord.core.v1.TemplateService
+    description: |-
+      TemplateService manages email templates (docs/API.md §7): MJML or HTML
+       with Liquid placeholders, immutable numbered versions, and one published
+       version per template that transactional sends select with template_slug.
+       Rendering runs in a sandbox with fixed limits (ADR-007 addendum).
+
+       Scopes: template:read for the Get, List and Preview RPCs, template:write
+       for the others. Errors: TEMPLATE_INVALID, TEMPLATE_NOT_FOUND (see
+       docs/API.md §1).

@@ -55,9 +55,10 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
 | 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
+| 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
 | 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
-| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
+| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
@@ -348,6 +349,41 @@ What mailbox providers report about a domain, summed per UTC day, from the DMARC
 `/tls-reports` returns `successful_sessions` and `failed_sessions` in total, and per day the counts by `policy_type` (`sts`, `tlsa`, `no-policy-found`) and `result_type` (`success`, an RFC 8460 failure such as `certificate-expired` or `sts-policy-fetch-error`, or `other`).
 
 The same summaries are `FeedbackService.GetDMARCSummary` / `GetTLSReportSummary` and the MCP tools `deliverability.dmarc_summary` and `deliverability.tls_summary`.
+
+## 6c. Templates
+
+A template is MJML or HTML with [Liquid](https://shopify.github.io/liquid/) placeholders, a stable `slug` and numbered, immutable versions. A send names the slug and gives the values; the Mail Core renders the **published** version and sends the result through the same policy gates as any message. Scopes: `template:read` for the GET endpoints and preview, `template:write` for the rest (developers and marketers have both).
+
+| Method and path | Purpose |
+| :--- | :--- |
+| `POST /v1/templates` | Store the next version of the template with this `slug` (creating it when new). Needs `Idempotency-Key`. `publish: true` also publishes it. `201` with `template`, `version` and `lint`. |
+| `GET /v1/templates` | List templates, newest first (`limit`, `cursor`). |
+| `GET /v1/templates/{id}` | A template with one version: `?version=N`, else the published one, else the newest. |
+| `GET /v1/templates/{id}/versions` | Versions without bodies, newest first. |
+| `POST /v1/templates/{id}/preview` | Render a stored version with `variables` (and `version`). |
+| `POST /v1/templates/validate` | Compile and render a source with sample `variables` and lint it; nothing is stored. |
+| `POST /v1/templates/{id}/versions/{n}/publish` | Make version `n` the one sends use (`Idempotency-Key` required). |
+| `DELETE /v1/templates/{id}` | Delete the template and every version. |
+
+```bash
+curl -s https://api.concord.example/v1/templates \
+  -H "Authorization: Bearer $CONCORD_KEY" -H "Idempotency-Key: tpl-receipt-1" \
+  -d '{"slug":"receipt","name":"Receipt","subject":"Order {{ order_id }}",
+       "html":"<p>Hi {{ name | default: \"there\" }}, your total is {{ total }}.</p>","publish":true}'
+
+curl -s https://api.concord.example/v1/send/transactional \
+  -H "Authorization: Bearer $CONCORD_KEY" -H "Idempotency-Key: order-1042" \
+  -d '{"from":"billing@example.com","to":["ana@example.org"],
+       "template_slug":"receipt","variables":{"order_id":"1042","total":"49.00"}}'
+```
+
+- **Source.** `subject` is required; give exactly one of `mjml` and `html`. MJML is compiled to responsive HTML when the version is stored. `text` is optional and is generated from the HTML when omitted. Each part is at most 256 KiB. At most 500 templates per organization and 1000 versions per template.
+- **Variables.** A version records `required_variables`: the variables it prints or loops over, minus the ones it tests (`{% if x %}`), defaults (`| default:`) or assigns itself. A send that lacks one is refused with `422 TEMPLATE_VARIABLE_MISSING` (the problem names the variables). Values are JSON, at most 16 KiB in total. A preview shows `[name]` for a missing value and lists it in `missing_variables`.
+- **Sandbox.** Liquid runs with no `include`, `render` or file access, a 2 second render timeout, a 1 MiB output cap, loops over at most 500 items nested at most twice, and a cap on filter calls. Anything outside these limits, a syntax error, or MJML that does not compile is `422 TEMPLATE_INVALID` and the detail says where. Values are HTML-escaped in the HTML part (use `| safe` only for markup you trust); `javascript:`, `vbscript:` and `data:` links and `<script>` are refused at render time; the subject is collapsed to one line.
+- **Lint.** Upsert, preview and validate render the content (placeholders for missing values) and score it with the content rules of [DELIVERABILITY.md §3](./DELIVERABILITY.md#3-content-rules-policy-v2). The result has the shape of `POST /v1/messages/lint`. Findings are warnings: they never fail an upsert, and the policy still decides at send time. `lint` is `null` when the scorer is not available.
+- **Publishing.** A new version is a draft. Only the published version is sent; storing a draft never changes what sends do. A send with `template_slug` must leave `subject`, `text` and `html` empty, and a marketing template cannot be used on `/v1/send/transactional`. An unknown slug, or one with nothing published, is `404 TEMPLATE_NOT_FOUND`. The replay of an idempotent send returns the original message even if the template changed or was deleted since; the idempotent request is the slug and the variables, not the rendered content.
+
+The same operations are `TemplateService` in the Mail Core, `Client.UpsertTemplate`, `PreviewTemplate`, `PublishTemplateVersion` and the rest in `pkg/concord`, and the MCP tool `templates.validate`.
 
 ## 7. Sandbox
 

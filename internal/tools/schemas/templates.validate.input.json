@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject"],
+  "properties": {
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 998,
+      "pattern": "^[^\\r\\n]*$",
+      "description": "Liquid subject line without line breaks, for example \"Your order {{ order_id }}\"."
+    },
+    "mjml": {
+      "type": "string",
+      "maxLength": 262144,
+      "description": "MJML source with Liquid placeholders. Give exactly one of mjml and html."
+    },
+    "html": {
+      "type": "string",
+      "maxLength": 262144,
+      "description": "HTML source with Liquid placeholders. Give exactly one of mjml and html."
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 262144,
+      "description": "Liquid plain-text part. Generated from the HTML when empty."
+    },
+    "variables": {
+      "type": "object",
+      "description": "Sample values for the placeholders (at most 16 KiB as JSON). A required variable that is not given shows as [name] in the output."
+    }
+  }
+}

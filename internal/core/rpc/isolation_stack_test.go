@@ -67,6 +67,8 @@ type isolationOrg struct {
 	credentialID string
 	email        string // suppressed address
 	endpointID   string
+	templateID   string
+	templateSlug string
 	deliveryID   string
 	messageID    string
 	mailboxID    string
@@ -100,7 +102,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	require.NoError(t, err)
 	messages, err := message.NewService(message.Deps{
 		Authorize: rpc.RequirePrincipal, Messages: ident.store, Idempotency: ident.store, Transactor: ident.store,
-		Blobs: blobmemory.New(), Policy: engine, IDs: ids, Clock: clk, MaxMessageBytes: 4 << 20, Logger: log, Lint: engine,
+		Blobs: blobmemory.New(), Policy: engine, IDs: ids, Clock: clk, MaxMessageBytes: 4 << 20, Logger: log, Lint: engine, Templates: ident.templateSvc,
 	})
 	require.NoError(t, err)
 	inboxService, err := inboxuc.New(inboxuc.Deps{
@@ -170,6 +172,14 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 
 	org.endpointID, org.deliveryID = s.seedWebhook(org, "https://hooks.acme.example/"+tag)
 
+	org.templateSlug = "welcome-" + strings.ToLower(tag)
+	saved, err := s.templates.UpsertTemplate(ctx, identAuthed(key, &corev1.UpsertTemplateRequest{
+		Slug: org.templateSlug, Name: "Welcome " + tag, Subject: "Hello from " + tag, Html: "<p>Template body of " + tag + "</p>",
+		Publish: true, IdempotencyKey: "tpl-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.templateID = saved.Msg.GetTemplate().GetId()
+
 	s.zones.AddZone(domain, dnsCanary, model.ZoneRecord{Name: domain, Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300})
 	_, err = s.dnsProviders.ConnectDNSProvider(ctx, identAuthed(key, &corev1.ConnectDNSProviderRequest{
 		DomainId: org.domainID, Provider: "memory", Credentials: map[string]string{"api_token": dnsCanary}, IdempotencyKey: "dns-" + tag,
@@ -185,7 +195,7 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 	s.seedInbox(&org)
 	s.seedMail(&org)
 	org.markers = []string{
-		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.deliveryID, org.messageID,
+		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.templateID, org.templateSlug, "Template body of " + tag, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
 		org.mailSubject, org.mailSender, org.indexedMail,
 		"ana@" + domain, "bob@" + domain, "Receipt " + tag,

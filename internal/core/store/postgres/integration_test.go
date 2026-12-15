@@ -75,7 +75,7 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
-	"mailbox_data_requests", "mailbox_shares",
+	"mailbox_data_requests", "mailbox_shares", "templates", "template_versions",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -205,6 +205,16 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	require.NoError(t, stores.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
 	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
 	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
+	seedTemplate := model.Template{
+		ID: model.NewTemplateID(uuid7(t)), OrgID: org.ID, Slug: "tpl-" + tag, Name: "Receipt",
+		Stream: model.StreamTransactional, CreatedAt: org.CreatedAt,
+	}
+	require.NoError(t, stores.Templates.CreateTemplate(ctx, org.ID, seedTemplate))
+	_, err = stores.Templates.AddTemplateVersion(ctx, org.ID, model.TemplateVersion{
+		ID: model.NewTemplateVersionID(uuid7(t)), OrgID: org.ID, TemplateID: seedTemplate.ID, Subject: "Hi",
+		HTML: "<p>Hi {{ name }}</p>", PlainText: "Hi {{ name }}", RequiredVars: []string{"name"}, CreatedAt: org.CreatedAt,
+	})
+	require.NoError(t, err)
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, store.pool, org.ID, 0, func(q *storedb.Queries) error {

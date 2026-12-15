@@ -928,6 +928,7 @@ type Stores struct {
 	Retention    RetentionStore
 	Feedback     FeedbackStore
 	Inbox        InboxStore
+	Templates    TemplateStore
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore

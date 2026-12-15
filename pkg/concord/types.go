@@ -30,6 +30,12 @@ type SendRequest struct {
 	// ErrTrackingNotReady) or switches it off (false). Nil follows the
 	// stream: a message from the transactional endpoint is not tracked.
 	Tracking *bool `json:"tracking,omitempty"`
+	// TemplateSlug sends the published version of a template instead of
+	// Subject, Text and HTML (leave those empty). Variables fill its
+	// placeholders; a missing required one fails with
+	// ErrTemplateVariableMissing.
+	TemplateSlug string         `json:"template_slug,omitempty"`
+	Variables    map[string]any `json:"variables,omitempty"`
 }
 
 // LintRequest is a draft to lint (Client.Lint). Recipients are optional.

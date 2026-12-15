@@ -174,13 +174,9 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		return nil, err
 	}
 
-	msgs, err := message.NewService(message.Deps{
-		Authorize: rpc.RequirePrincipal, Messages: stores.Messages, Idempotency: stores.Idempotency,
-		Transactor: drivers.Tx, Blobs: drivers.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
-		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify, Lint: engine,
-	})
+	msgs, templates, err := buildMessages(cfg, drivers, ids, clk, rec, engine, notify, log)
 	if err != nil {
-		return nil, fmt.Errorf("app: messages: %w", err)
+		return nil, err
 	}
 
 	services := rpc.Services{
@@ -192,6 +188,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Messages:      rpc.NewMessageHandler(msgs, log),
 		Usage:         rpc.NewUsageHandler(core.Usage, log),
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
+		Templates:     rpc.NewTemplateHandler(templates, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{

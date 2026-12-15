@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["subject", "html", "text", "required_variables", "missing_variables"],
+  "properties": {
+    "subject": {"type": "string", "description": "Rendered subject line."},
+    "html": {"type": "string", "description": "Rendered HTML part. Values are HTML-escaped."},
+    "text": {"type": "string", "description": "Rendered plain-text part."},
+    "required_variables": {"type": "array", "items": {"type": "string"}, "description": "Variables a send with this template must supply."},
+    "missing_variables": {"type": "array", "items": {"type": "string"}, "description": "Required variables that were not given."},
+    "lint": {
+      "type": "object",
+      "description": "Content lint of the rendered message; absent when unavailable. Findings are warnings.",
+      "properties": {
+        "score": {"type": "number", "description": "Sum of the weights of the broken rules."},
+        "verdict": {"type": "string", "description": "pass, warn or reject: what a send of this content would get."},
+        "warn_score": {"type": "number", "description": "Score from which mail is sent with a warning."},
+        "reject_score": {"type": "number", "description": "Score from which your organization's mail is refused."},
+        "findings": {
+          "type": "array",
+          "description": "Broken rules, highest weight first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {"type": "string", "description": "Stable rule code, for example URL_SHORTENER."},
+              "weight": {"type": "number", "description": "Weight added to the score."},
+              "count": {"type": "integer", "description": "How often the rule matched."},
+              "summary": {"type": "string", "description": "What the rule found."},
+              "fix": {"type": "string", "description": "How to fix the template."}
+            }
+          }
+        }
+      }
+    }
+  }
+}
