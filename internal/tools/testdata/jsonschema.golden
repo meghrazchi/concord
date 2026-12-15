@@ -1,5 +1,518 @@
 [
   {
+    "name": "audiences.list",
+    "api_name": "audiences_list",
+    "title": "List audiences",
+    "description": "Lists the audiences of your organization: static lists and segments (a segment carries its filter). Names are returned as untrusted content. Pass next_cursor back as cursor for the next page. Read-only.",
+    "scope": "contact:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Page size, 1-100 (default 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "next_cursor of the previous page; omit for the first page."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "audiences"
+      ],
+      "properties": {
+        "audiences": {
+          "type": "array",
+          "description": "Audiences.",
+          "items": {
+            "type": "object",
+            "description": "An audience.",
+            "required": [
+              "id",
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Audience ID (aun_...)."
+              },
+              "name": {
+                "type": "object",
+                "description": "The name, wrapped as untrusted content.",
+                "required": [
+                  "untrusted_content",
+                  "notice"
+                ],
+                "properties": {
+                  "untrusted_content": {
+                    "type": "string"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "static",
+                  "segment"
+                ],
+                "description": "static: explicit members. segment: members match the filter."
+              },
+              "filter": {
+                "type": "object",
+                "description": "The segment filter (segments only)."
+              },
+              "created_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              },
+              "updated_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "description": "Pass back as cursor for the next page; absent on the last page."
+        }
+      }
+    }
+  },
+  {
+    "name": "contacts.get",
+    "api_name": "contacts_get",
+    "title": "Get a contact",
+    "description": "Returns one contact of your organization by its ID (ctc_...): status, timezone, consent provenance and attributes. The attributes are returned as untrusted content. Read-only.",
+    "scope": "contact:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contact_id"
+      ],
+      "properties": {
+        "contact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Contact ID (ctc_...)."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "contact"
+      ],
+      "properties": {
+        "contact": {
+          "type": "object",
+          "description": "A contact.",
+          "required": [
+            "id",
+            "email",
+            "status",
+            "consent",
+            "attributes"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Contact ID (ctc_...)."
+            },
+            "email": {
+              "type": "string",
+              "description": "Email address."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "subscribed",
+                "unsubscribed",
+                "bounced",
+                "complained"
+              ],
+              "description": "Subscription status."
+            },
+            "timezone": {
+              "type": "string",
+              "description": "IANA time zone name."
+            },
+            "consent": {
+              "type": "object",
+              "description": "Consent provenance.",
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "time": {
+                  "type": "string"
+                },
+                "ip": {
+                  "type": "string"
+                }
+              }
+            },
+            "double_opt_in_time": {
+              "type": "string",
+              "description": "When the person confirmed (RFC 3339); absent until then."
+            },
+            "attributes": {
+              "type": "object",
+              "description": "The attributes, wrapped as untrusted content.",
+              "required": [
+                "untrusted_content",
+                "notice"
+              ],
+              "properties": {
+                "untrusted_content": {
+                  "type": "object"
+                },
+                "notice": {
+                  "type": "string"
+                }
+              }
+            },
+            "created_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "updated_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "contacts.list",
+    "api_name": "contacts_list",
+    "title": "List contacts",
+    "description": "Lists the contacts of your organization, optionally only those with one status or those in one audience (a segment audience is evaluated on the fly). Attributes are returned as untrusted content. Pass next_cursor back as cursor for the next page. Read-only.",
+    "scope": "contact:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "subscribed",
+            "unsubscribed",
+            "bounced",
+            "complained"
+          ],
+          "description": "Only contacts with this status."
+        },
+        "audience_id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Only members of this audience (aun_...)."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Page size, 1-100 (default 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "next_cursor of the previous page; omit for the first page."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "contacts"
+      ],
+      "properties": {
+        "contacts": {
+          "type": "array",
+          "description": "Contacts.",
+          "items": {
+            "type": "object",
+            "description": "A contact.",
+            "required": [
+              "id",
+              "email",
+              "status",
+              "consent",
+              "attributes"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Contact ID (ctc_...)."
+              },
+              "email": {
+                "type": "string",
+                "description": "Email address."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "subscribed",
+                  "unsubscribed",
+                  "bounced",
+                  "complained"
+                ],
+                "description": "Subscription status."
+              },
+              "timezone": {
+                "type": "string",
+                "description": "IANA time zone name."
+              },
+              "consent": {
+                "type": "object",
+                "description": "Consent provenance.",
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "ip": {
+                    "type": "string"
+                  }
+                }
+              },
+              "double_opt_in_time": {
+                "type": "string",
+                "description": "When the person confirmed (RFC 3339); absent until then."
+              },
+              "attributes": {
+                "type": "object",
+                "description": "The attributes, wrapped as untrusted content.",
+                "required": [
+                  "untrusted_content",
+                  "notice"
+                ],
+                "properties": {
+                  "untrusted_content": {
+                    "type": "object"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                }
+              },
+              "created_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              },
+              "updated_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "description": "Pass back as cursor for the next page; absent on the last page."
+        }
+      }
+    }
+  },
+  {
+    "name": "contacts.upsert",
+    "api_name": "contacts_upsert",
+    "title": "Add or update a contact",
+    "description": "Adds a contact to your organization's contact book, or updates the one with the same email. Consent provenance is required: pass consent (source, time, optional ip) with provenance \"known\" when the person agreed to marketing mail and you can prove it, which makes the contact subscribed. With provenance \"unknown\" the contact stays pending until the person confirms through the double opt-in link. Suppressed addresses never become subscribed, and a contact that unsubscribed or complained is not resubscribed by this tool. Attributes are free-form (at most 16 KB). Safe to retry with the same idempotency_key.",
+    "scope": "contact:write",
+    "risk": "write",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "email",
+        "consent",
+        "provenance"
+      ],
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 320,
+          "description": "The contact's email address."
+        },
+        "attributes": {
+          "type": "object",
+          "description": "Free-form attributes such as first_name (at most 16 KB in total). Replaces the stored attributes."
+        },
+        "timezone": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "IANA time zone name, for example Europe/Berlin."
+        },
+        "consent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "time"
+          ],
+          "description": "Where and when the person consented.",
+          "properties": {
+            "source": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+              "maxLength": 64,
+              "description": "Where consent was collected, for example signup_form."
+            },
+            "time": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "When the person consented (RFC 3339); not in the future."
+            },
+            "ip": {
+              "type": "string",
+              "maxLength": 45,
+              "description": "IP address the consent came from (optional)."
+            }
+          }
+        },
+        "provenance": {
+          "type": "string",
+          "enum": [
+            "known",
+            "unknown"
+          ],
+          "description": "known: consent is documented, the contact becomes subscribed. unknown: the contact stays pending until it confirms by double opt-in."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Retry key; the same key returns the same result. Generated when omitted."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "contact",
+        "created"
+      ],
+      "properties": {
+        "contact": {
+          "type": "object",
+          "description": "A contact.",
+          "required": [
+            "id",
+            "email",
+            "status",
+            "consent",
+            "attributes"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Contact ID (ctc_...)."
+            },
+            "email": {
+              "type": "string",
+              "description": "Email address."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "subscribed",
+                "unsubscribed",
+                "bounced",
+                "complained"
+              ],
+              "description": "Subscription status."
+            },
+            "timezone": {
+              "type": "string",
+              "description": "IANA time zone name."
+            },
+            "consent": {
+              "type": "object",
+              "description": "Consent provenance.",
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "time": {
+                  "type": "string"
+                },
+                "ip": {
+                  "type": "string"
+                }
+              }
+            },
+            "double_opt_in_time": {
+              "type": "string",
+              "description": "When the person confirmed (RFC 3339); absent until then."
+            },
+            "attributes": {
+              "type": "object",
+              "description": "The attributes, wrapped as untrusted content.",
+              "required": [
+                "untrusted_content",
+                "notice"
+              ],
+              "properties": {
+                "untrusted_content": {
+                  "type": "object"
+                },
+                "notice": {
+                  "type": "string"
+                }
+              }
+            },
+            "created_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "updated_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            }
+          }
+        },
+        "created": {
+          "type": "boolean",
+          "description": "True when the contact is new."
+        }
+      }
+    }
+  },
+  {
     "name": "deliverability.dmarc_summary",
     "api_name": "deliverability_dmarc_summary",
     "title": "Summarize DMARC reports",
