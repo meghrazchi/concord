@@ -110,7 +110,7 @@ func isolationRegistry() map[string]isolationEntry {
 	registry := map[string]isolationEntry{}
 	for _, add := range []func(map[string]isolationEntry){
 		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases, addTemplateCases,
-		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases,
+		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases, addCampaignCases,
 	} {
 		add(registry)
 	}
@@ -523,5 +523,36 @@ func addScheduleCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.ScheduleServiceListSchedulesProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.schedules.ListSchedules, &corev1.ListSchedulesRequest{})
+	})
+}
+
+func addCampaignCases(registry map[string]isolationEntry) {
+	registry[corev1connect.CampaignServiceCreateCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		// The victim's domain, audience and template are not the caller's.
+		return invoke(ctx, caller.key, s.campaigns.CreateCampaign, &corev1.CreateCampaignRequest{
+			Name: "Mine", DomainId: victim.domainID, AudienceId: victim.audienceID, TemplateSlug: victim.promoSlug,
+			From: "news@" + victim.domainName, IdempotencyKey: attackKey(caller, "create-campaign"),
+		})
+	})
+	registry[corev1connect.CampaignServiceGetCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.campaigns.GetCampaign, &corev1.GetCampaignRequest{Id: victim.campaignID})
+	})
+	registry[corev1connect.CampaignServiceListCampaignsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.campaigns.ListCampaigns, &corev1.ListCampaignsRequest{})
+	})
+	registry[corev1connect.CampaignServiceUpdateCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.campaigns.UpdateCampaign, &corev1.UpdateCampaignRequest{Id: victim.campaignID, Name: "Hijacked"})
+	})
+	registry[corev1connect.CampaignServiceScheduleCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.campaigns.ScheduleCampaign, &corev1.ScheduleCampaignRequest{Id: victim.campaignID})
+	})
+	registry[corev1connect.CampaignServicePauseCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.campaigns.PauseCampaign, &corev1.PauseCampaignRequest{Id: victim.campaignID})
+	})
+	registry[corev1connect.CampaignServiceResumeCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.campaigns.ResumeCampaign, &corev1.ResumeCampaignRequest{Id: victim.campaignID})
+	})
+	registry[corev1connect.CampaignServiceCancelCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.campaigns.CancelCampaign, &corev1.CancelCampaignRequest{Id: victim.campaignID})
 	})
 }

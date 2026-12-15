@@ -140,6 +140,8 @@ type Service struct {
 	d       Deps
 	once    audit.Idempotent
 	metrics metrics
+	// campaigns runs campaign schedules (SetCampaignRunner).
+	campaigns CampaignRunner
 }
 
 // New validates deps and returns the service.

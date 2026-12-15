@@ -166,6 +166,10 @@ type SchedulePayload struct {
 	// Tracking is the sender's choice of click and open tracking (see
 	// message.SendRequest); nil follows the stream.
 	Tracking *bool `json:"tracking,omitempty"`
+	// CampaignID marks the schedule as the send time of a campaign: a run
+	// fans the campaign out instead of sending to Recipients (which are
+	// empty). Only the campaign use case sets it; no API accepts it.
+	CampaignID CampaignID `json:"campaign_id,omitempty"`
 }
 
 // CheckSchedulePayload applies the rules that need no other service: the

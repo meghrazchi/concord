@@ -36,7 +36,7 @@ const (
 // modelSentinels are the errors that already speak the port contract.
 var modelSentinels = []error{
 	model.ErrNotFound, model.ErrConflict, model.ErrInvalid, model.ErrIdempotencyConflict,
-	model.ErrUnavailable, model.ErrUnauthenticated, model.ErrPermissionDenied, model.ErrLeaseStale, model.ErrScheduleState,
+	model.ErrUnavailable, model.ErrUnauthenticated, model.ErrPermissionDenied, model.ErrLeaseStale, model.ErrScheduleState, model.ErrCampaignState,
 }
 
 // mapErr translates a driver error into the model sentinels at the store

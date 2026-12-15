@@ -1,0 +1,53 @@
+# promtool unit tests for ../rules/alerts/concord-campaigns.yaml.
+rule_files:
+  - ../rules/alerts/concord-campaigns.yaml
+evaluation_interval: 1m
+tests:
+  - name: campaigns starting over five minutes late warn after ten minutes
+    interval: 1m
+    input_series:
+      - series: 'concord_core_campaign_start_lag_seconds_bucket{le="300"}'
+        values: '0x30'
+      - series: 'concord_core_campaign_start_lag_seconds_bucket{le="900"}'
+        values: '0+10x30'
+      - series: 'concord_core_campaign_start_lag_seconds_bucket{le="+Inf"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ConcordCampaignStartLagHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordCampaignStartLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Campaigns start more than five minutes after their send time (p95).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/campaigns.md
+
+  - name: a campaign that paused or failed alerts, completed ones do not
+    interval: 1m
+    input_series:
+      - series: 'concord_core_campaign_runs_total{result="completed"}'
+        values: '0+1x10'
+      - series: 'concord_core_campaign_runs_total{result="paused"}'
+        values: '0x4 1x6'
+      - series: 'concord_core_campaign_runs_total{result="failed"}'
+        values: '0x6 1x4'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ConcordCampaignPausedByBackpressure
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: ConcordCampaignPausedByBackpressure
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: A campaign paused itself because the send path refused its messages (quota, rate limit or sending paused).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/campaigns.md
+      - eval_time: 9m
+        alertname: ConcordCampaignFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: A campaign failed and did not finish sending to its audience.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/campaigns.md

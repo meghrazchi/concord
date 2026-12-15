@@ -82,6 +82,40 @@ type BillingExport struct {
 	ExportedAt     time.Time
 }
 
+type Campaign struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	DomainID        uuid.UUID
+	AudienceID      *uuid.UUID
+	ScheduleID      *uuid.UUID
+	Name            string
+	TemplateSlug    string
+	FromAddress     string
+	Variables       []byte
+	Status          string
+	Cursor          string
+	FailureReason   *string
+	TotalCount      int64
+	SentCount       int64
+	SuppressedCount int64
+	SkippedCount    int64
+	ScheduledAt     *time.Time
+	StartedAt       *time.Time
+	CompletedAt     *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type CampaignRecipient struct {
+	OrgID      uuid.UUID
+	CampaignID uuid.UUID
+	ContactID  uuid.UUID
+	Outcome    string
+	Reason     *string
+	MessageID  *uuid.UUID
+	CreatedAt  time.Time
+}
+
 type Contact struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID

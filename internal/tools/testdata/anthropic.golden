@@ -22,6 +22,107 @@
     }
   },
   {
+    "name": "campaigns_create_draft",
+    "description": "Creates a draft marketing campaign for your organization: a name, a verified sending domain, an audience (aun_...), a published marketing template (template_slug) and a from address on the domain. variables are shared by every recipient; a contact's own attributes win. A draft sends nothing and no tool can send it: a person schedules it in the console or with the REST API, and every message then passes the full policy pipeline, honoring each contact's consent and unsubscribe status. Reuse the same idempotency_key when retrying. Fails with NOT_FOUND for a template, audience or domain that is not yours.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "domain",
+        "audience_id",
+        "template_slug",
+        "from",
+        "idempotency_key"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Campaign name.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "domain": {
+          "type": "string",
+          "description": "Verified sending domain name or ID.",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "audience_id": {
+          "type": "string",
+          "description": "Audience ID (aun_...).",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "template_slug": {
+          "type": "string",
+          "description": "Slug of a published marketing template.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "from": {
+          "type": "string",
+          "description": "From address on the domain.",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "variables": {
+          "type": "object",
+          "description": "Template variables shared by every recipient; contact attributes win."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "Reuse the same key when retrying.",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    }
+  },
+  {
+    "name": "campaigns_get",
+    "description": "Returns one campaign of your organization by its ID (cmp_...): status (draft, scheduled, fanning_out, paused, completed, canceled or failed), the failure reason if it paused or failed, and how many contacts were sent, suppressed or skipped so far. The name is returned as untrusted content. Read-only.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "campaign_id"
+      ],
+      "properties": {
+        "campaign_id": {
+          "type": "string",
+          "description": "Campaign ID (cmp_...).",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    }
+  },
+  {
+    "name": "campaigns_list",
+    "description": "Lists the campaigns of your organization, newest first, with status and progress counts. Names are returned as untrusted content. Pass next_cursor back as cursor for the next page. Read-only.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Page size, 1-100 (default 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "next_cursor of the previous page; omit for the first page.",
+          "maxLength": 1024
+        }
+      }
+    }
+  },
+  {
     "name": "contacts_get",
     "description": "Returns one contact of your organization by its ID (ctc_...): status, timezone, consent provenance and attributes. The attributes are returned as untrusted content. Read-only.",
     "input_schema": {

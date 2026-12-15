@@ -76,6 +76,7 @@ func (st *state) clone() *state {
 		feedbackKeys:    maps.Clone(st.feedbackKeys),
 		inbox:           st.inbox.clone(),
 		sched:           st.sched.clone(),
+		campaignRows:    st.campaignRows.clone(),
 		contactTables:   st.contactTables.clone(),
 		templates:       st.templates.clone(),
 		billing:         st.billing.clone(),

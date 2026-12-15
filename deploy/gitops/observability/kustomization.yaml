@@ -19,6 +19,7 @@ resources:
   - ../../observability/scrape/podmonitor.yaml
   - ../../observability/probes/probes.yaml
   - ../../observability/rules/alerts/concord-availability.yaml
+  - ../../observability/rules/alerts/concord-campaigns.yaml
   - ../../observability/rules/alerts/concord-content.yaml
   - ../../observability/rules/alerts/concord-deliverability.yaml
   - ../../observability/rules/alerts/concord-delivery.yaml
