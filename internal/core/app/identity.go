@@ -160,7 +160,7 @@ func (m discardMailer) Send(ctx context.Context, mail identity.Mail) error {
 // It returns the service (nil when the console is off), whose background
 // steps the shutdown waits for.
 func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msgs sender, limiter ports.RateLimiter,
-	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger, defaultPlan string,
 ) (*identity.Service, error) {
 	if !cfg.consoleEnabled() {
 		return nil, nil //nolint:nilnil // no console, no service and no error.
@@ -175,7 +175,7 @@ func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msg
 	svc, err := identity.New(identity.Deps{
 		Store: drivers.Identity, Tx: drivers.Tx, Audit: rec, Keys: drivers.Keys,
 		Limiter: limiter, Mailer: mailer, IDs: ids, Clock: clk, Logger: log,
-	}, identity.Config{ConsoleURL: cfg.ConsoleURL})
+	}, identity.Config{ConsoleURL: cfg.ConsoleURL, DefaultPlan: defaultPlan})
 	if err != nil {
 		return nil, fmt.Errorf("app: identity: %w", err)
 	}

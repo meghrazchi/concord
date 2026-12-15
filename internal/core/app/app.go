@@ -432,6 +432,29 @@ type Config struct {
 	// (CONCORD_USAGE_AGGREGATOR_BATCH); 0 uses the default (1000), at most
 	// 10000.
 	UsageAggregatorBatch int `env:"USAGE_AGGREGATOR_BATCH"`
+	// BillingDriver selects the billing provider driver
+	// (CONCORD_BILLING_DRIVER): empty (default) turns the usage export off,
+	// "file" appends usage records to BillingFilePath, "memory" is for
+	// tests and development (ADR-027).
+	BillingDriver string `env:"BILLING_DRIVER"`
+	// BillingFilePath is the JSON Lines export of the file driver
+	// (CONCORD_BILLING_FILE_PATH); one core replica must own the file.
+	BillingFilePath string `env:"BILLING_FILE_PATH"`
+	// BillingExportInterval is the wait between export passes
+	// (CONCORD_BILLING_EXPORT_INTERVAL); 0 uses the default (1h), otherwise
+	// at least 1m.
+	BillingExportInterval time.Duration `env:"BILLING_EXPORT_INTERVAL"`
+	// BillingExportGrace is how long after midnight UTC a day stays open for
+	// late metering (CONCORD_BILLING_EXPORT_GRACE); 0 uses the default (1h),
+	// at most 12h.
+	BillingExportGrace time.Duration `env:"BILLING_EXPORT_GRACE"`
+	// BillingExportLookbackDays is how many closed days a pass compares
+	// with the ledger (CONCORD_BILLING_EXPORT_LOOKBACK_DAYS); 0 uses the
+	// default (35), at most 366.
+	BillingExportLookbackDays int `env:"BILLING_EXPORT_LOOKBACK_DAYS"`
+	// BillingExportBatch is the balances read per page
+	// (CONCORD_BILLING_EXPORT_BATCH); 0 uses the default (200), at most 1000.
+	BillingExportBatch int `env:"BILLING_EXPORT_BATCH"`
 	// BodyPurge runs the message body purge job in this process
 	// (CONCORD_BODY_PURGE, default true): it deletes the bodies whose
 	// retention has passed (docs/COMPLIANCE.md §3). Every replica may run
@@ -898,6 +921,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateReconcile()...)
 	errs = append(errs, c.validateConsole()...)
 	errs = append(errs, c.validateUsage()...)
+	errs = append(errs, c.validateBilling()...)
 	errs = append(errs, c.validateBodyPurge()...)
 	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)
