@@ -36,7 +36,10 @@ type Organization struct {
 	// True while a platform suspension locks the organization.
 	Suspended bool `protobuf:"varint,5,opt,name=suspended,proto3" json:"suspended,omitempty"`
 	// When a pending deletion's data will be purged; unset without one.
-	PurgeTime     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=purge_time,json=purgeTime,proto3" json:"purge_time,omitempty"`
+	PurgeTime *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=purge_time,json=purgeTime,proto3" json:"purge_time,omitempty"`
+	// Name of the plan whose limits govern the organization (UsageService.
+	// GetPlanLimits); empty for an organization that predates plans.
+	Plan          string `protobuf:"bytes,7,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -111,6 +114,13 @@ func (x *Organization) GetPurgeTime() *timestamppb.Timestamp {
 		return x.PurgeTime
 	}
 	return nil
+}
+
+func (x *Organization) GetPlan() string {
+	if x != nil {
+		return x.Plan
+	}
+	return ""
 }
 
 // GetOrganizationRequest identifies the organization.
@@ -465,7 +475,7 @@ var File_concord_core_v1_organization_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_organization_proto_rawDesc = "" +
 	"\n" +
-	"\"concord/core/v1/organization.proto\x12\x0fconcord.core.v1\x1a\x1econcord/core/v1/identity.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcc\x01\n" +
+	"\"concord/core/v1/organization.proto\x12\x0fconcord.core.v1\x1a\x1econcord/core/v1/identity.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe0\x01\n" +
 	"\fOrganization\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -473,7 +483,8 @@ const file_concord_core_v1_organization_proto_rawDesc = "" +
 	"\x12tx_body_purge_days\x18\x04 \x01(\x05R\x0ftxBodyPurgeDays\x12\x1c\n" +
 	"\tsuspended\x18\x05 \x01(\bR\tsuspended\x129\n" +
 	"\n" +
-	"purge_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tpurgeTime\"T\n" +
+	"purge_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tpurgeTime\x12\x12\n" +
+	"\x04plan\x18\a \x01(\tR\x04plan\"T\n" +
 	"\x16GetOrganizationRequest\x12#\n" +
 	"\rsession_token\x18\x01 \x01(\tR\fsessionToken\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\"\\\n" +

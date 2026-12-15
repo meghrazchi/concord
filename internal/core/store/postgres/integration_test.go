@@ -78,6 +78,7 @@ var tenantTables = []string{
 	"mailbox_data_requests", "mailbox_shares", "templates", "template_versions",
 	"contacts", "audiences", "audience_members", "contact_import_jobs", "schedules", "schedule_slots",
 	"campaigns", "campaign_recipients",
+	"billing_exports", "billing_customers",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -230,6 +231,17 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
 		_, err := tx.Usage.MeterUsage(ctx, org.CreatedAt, 100)
 		return err
+	}))
+	// billing_exports and billing_customers: one reported day and the
+	// provider reference.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		if _, err := tx.Billing.RecordBillingExport(ctx, org.ID, model.BillingExport{
+			Day: model.UTCDay(org.CreatedAt), Metric: model.BillingMetricRecipientsAccepted, Revision: 1, Quantity: 1,
+			IdempotencyKey: "seed-" + tag, Provider: "memory", ExportedAt: org.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		return tx.Billing.SetBillingCustomer(ctx, org.ID, "cus_"+tag, "memory", org.CreatedAt)
 	}))
 	return org.ID, msg, cred
 }

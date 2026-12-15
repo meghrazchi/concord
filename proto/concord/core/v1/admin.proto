@@ -24,6 +24,12 @@ service AdminService {
   // RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
   // ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
   rpc RestoreOrganization(RestoreOrganizationRequest) returns (RestoreOrganizationResponse) {}
+  // SetOrganizationPlan assigns the plan named in the catalog that ships
+  // with the core (internal/core/plan/plans.yaml). The plan's limits apply
+  // to the organization's next send on every replica. Non-payment moves an
+  // organization to the restricted plan this way; no data is deleted.
+  // Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+  rpc SetOrganizationPlan(SetOrganizationPlanRequest) returns (SetOrganizationPlanResponse) {}
   // SetDomainTrackingCertificate records whether a certificate for the
   // domain's tracking host (links.<domain>) is installed. It is the staff
   // override for a platform without certificate automation
@@ -109,6 +115,22 @@ message RestoreOrganizationRequest {
 
 // RestoreOrganizationResponse returns the organization.
 message RestoreOrganizationResponse {
+  // The organization after the change.
+  Organization organization = 1;
+}
+
+// SetOrganizationPlanRequest names the organization and the plan.
+message SetOrganizationPlanRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // Plan name from the catalog, for example "starter".
+  string plan = 2;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 3;
+}
+
+// SetOrganizationPlanResponse returns the organization.
+message SetOrganizationPlanResponse {
   // The organization after the change.
   Organization organization = 1;
 }

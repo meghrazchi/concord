@@ -42,6 +42,9 @@ const (
 	// AdminServiceRestoreOrganizationProcedure is the fully-qualified name of the AdminService's
 	// RestoreOrganization RPC.
 	AdminServiceRestoreOrganizationProcedure = "/concord.core.v1.AdminService/RestoreOrganization"
+	// AdminServiceSetOrganizationPlanProcedure is the fully-qualified name of the AdminService's
+	// SetOrganizationPlan RPC.
+	AdminServiceSetOrganizationPlanProcedure = "/concord.core.v1.AdminService/SetOrganizationPlan"
 	// AdminServiceSetDomainTrackingCertificateProcedure is the fully-qualified name of the
 	// AdminService's SetDomainTrackingCertificate RPC.
 	AdminServiceSetDomainTrackingCertificateProcedure = "/concord.core.v1.AdminService/SetDomainTrackingCertificate"
@@ -61,6 +64,12 @@ type AdminServiceClient interface {
 	// RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
 	// ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
 	RestoreOrganization(context.Context, *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error)
+	// SetOrganizationPlan assigns the plan named in the catalog that ships
+	// with the core (internal/core/plan/plans.yaml). The plan's limits apply
+	// to the organization's next send on every replica. Non-payment moves an
+	// organization to the restricted plan this way; no data is deleted.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+	SetOrganizationPlan(context.Context, *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error)
 	// SetDomainTrackingCertificate records whether a certificate for the
 	// domain's tracking host (links.<domain>) is installed. It is the staff
 	// override for a platform without certificate automation
@@ -103,6 +112,12 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(adminServiceMethods.ByName("RestoreOrganization")),
 			connect.WithClientOptions(opts...),
 		),
+		setOrganizationPlan: connect.NewClient[v1.SetOrganizationPlanRequest, v1.SetOrganizationPlanResponse](
+			httpClient,
+			baseURL+AdminServiceSetOrganizationPlanProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SetOrganizationPlan")),
+			connect.WithClientOptions(opts...),
+		),
 		setDomainTrackingCertificate: connect.NewClient[v1.SetDomainTrackingCertificateRequest, v1.SetDomainTrackingCertificateResponse](
 			httpClient,
 			baseURL+AdminServiceSetDomainTrackingCertificateProcedure,
@@ -117,6 +132,7 @@ type adminServiceClient struct {
 	suspendOrganization          *connect.Client[v1.SuspendOrganizationRequest, v1.SuspendOrganizationResponse]
 	resumeOrganization           *connect.Client[v1.ResumeOrganizationRequest, v1.ResumeOrganizationResponse]
 	restoreOrganization          *connect.Client[v1.RestoreOrganizationRequest, v1.RestoreOrganizationResponse]
+	setOrganizationPlan          *connect.Client[v1.SetOrganizationPlanRequest, v1.SetOrganizationPlanResponse]
 	setDomainTrackingCertificate *connect.Client[v1.SetDomainTrackingCertificateRequest, v1.SetDomainTrackingCertificateResponse]
 }
 
@@ -133,6 +149,11 @@ func (c *adminServiceClient) ResumeOrganization(ctx context.Context, req *connec
 // RestoreOrganization calls concord.core.v1.AdminService.RestoreOrganization.
 func (c *adminServiceClient) RestoreOrganization(ctx context.Context, req *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error) {
 	return c.restoreOrganization.CallUnary(ctx, req)
+}
+
+// SetOrganizationPlan calls concord.core.v1.AdminService.SetOrganizationPlan.
+func (c *adminServiceClient) SetOrganizationPlan(ctx context.Context, req *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error) {
+	return c.setOrganizationPlan.CallUnary(ctx, req)
 }
 
 // SetDomainTrackingCertificate calls concord.core.v1.AdminService.SetDomainTrackingCertificate.
@@ -154,6 +175,12 @@ type AdminServiceHandler interface {
 	// RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
 	// ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
 	RestoreOrganization(context.Context, *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error)
+	// SetOrganizationPlan assigns the plan named in the catalog that ships
+	// with the core (internal/core/plan/plans.yaml). The plan's limits apply
+	// to the organization's next send on every replica. Non-payment moves an
+	// organization to the restricted plan this way; no data is deleted.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+	SetOrganizationPlan(context.Context, *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error)
 	// SetDomainTrackingCertificate records whether a certificate for the
 	// domain's tracking host (links.<domain>) is installed. It is the staff
 	// override for a platform without certificate automation
@@ -192,6 +219,12 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(adminServiceMethods.ByName("RestoreOrganization")),
 		connect.WithHandlerOptions(opts...),
 	)
+	adminServiceSetOrganizationPlanHandler := connect.NewUnaryHandler(
+		AdminServiceSetOrganizationPlanProcedure,
+		svc.SetOrganizationPlan,
+		connect.WithSchema(adminServiceMethods.ByName("SetOrganizationPlan")),
+		connect.WithHandlerOptions(opts...),
+	)
 	adminServiceSetDomainTrackingCertificateHandler := connect.NewUnaryHandler(
 		AdminServiceSetDomainTrackingCertificateProcedure,
 		svc.SetDomainTrackingCertificate,
@@ -206,6 +239,8 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceResumeOrganizationHandler.ServeHTTP(w, r)
 		case AdminServiceRestoreOrganizationProcedure:
 			adminServiceRestoreOrganizationHandler.ServeHTTP(w, r)
+		case AdminServiceSetOrganizationPlanProcedure:
+			adminServiceSetOrganizationPlanHandler.ServeHTTP(w, r)
 		case AdminServiceSetDomainTrackingCertificateProcedure:
 			adminServiceSetDomainTrackingCertificateHandler.ServeHTTP(w, r)
 		default:
@@ -227,6 +262,10 @@ func (UnimplementedAdminServiceHandler) ResumeOrganization(context.Context, *con
 
 func (UnimplementedAdminServiceHandler) RestoreOrganization(context.Context, *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.RestoreOrganization is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) SetOrganizationPlan(context.Context, *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetOrganizationPlan is not implemented"))
 }
 
 func (UnimplementedAdminServiceHandler) SetDomainTrackingCertificate(context.Context, *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error) {

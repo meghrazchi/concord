@@ -13,8 +13,8 @@ import (
 )
 
 const createOrganization = `-- name: CreateOrganization :exec
-INSERT INTO organizations (id, slug, name, trust_tier, daily_send_quota, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO organizations (id, slug, name, trust_tier, daily_send_quota, plan, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type CreateOrganizationParams struct {
@@ -23,6 +23,7 @@ type CreateOrganizationParams struct {
 	Name           string
 	TrustTier      string
 	DailySendQuota int64
+	Plan           string
 	CreatedAt      time.Time
 }
 
@@ -33,13 +34,14 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 		arg.Name,
 		arg.TrustTier,
 		arg.DailySendQuota,
+		arg.Plan,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const getOrganization = `-- name: GetOrganization :one
-SELECT id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+SELECT id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
        suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 FROM organizations
 WHERE id = $1
@@ -51,6 +53,7 @@ type GetOrganizationRow struct {
 	Name                      string
 	TrustTier                 string
 	DailySendQuota            int64
+	Plan                      string
 	CreatedAt                 time.Time
 	TxBodyPurgeDays           int64
 	SuspendedAt               *time.Time
@@ -68,6 +71,7 @@ func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganiz
 		&i.Name,
 		&i.TrustTier,
 		&i.DailySendQuota,
+		&i.Plan,
 		&i.CreatedAt,
 		&i.TxBodyPurgeDays,
 		&i.SuspendedAt,

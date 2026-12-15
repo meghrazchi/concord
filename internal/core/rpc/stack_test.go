@@ -22,6 +22,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	repmemory "github.com/meghrazchi/concord/internal/core/repstore/memory"
 	"github.com/meghrazchi/concord/internal/core/reputation"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
@@ -120,6 +121,9 @@ func newIdentStack(t *testing.T) *identStack {
 
 	use, err := usage.New(usage.Deps{Usage: stores.Usage, Clock: clk})
 	require.NoError(t, err)
+	plans, err := plan.Default()
+	require.NoError(t, err)
+	use.WithPlans(stores.Organizations, plans)
 	rep, err := reputation.New(reputation.Deps{
 		Store: repmemory.New(), Tx: store, Domains: stores.Domains, IDs: ids, Clock: clk, Logger: log,
 	}, reputation.Config{})

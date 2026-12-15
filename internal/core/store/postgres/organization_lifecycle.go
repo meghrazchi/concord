@@ -20,7 +20,7 @@ var _ ports.OrganizationPurgeStore = (*view)(nil)
 func organizationOf(row storedb.GetOrganizationRow) model.Organization {
 	org := model.Organization{
 		ID: toOrgID(row.ID), Slug: row.Slug, Name: row.Name, TrustTier: model.TrustTier(row.TrustTier),
-		DailySendQuota: int(row.DailySendQuota), CreatedAt: utc(row.CreatedAt), TxBodyPurgeDays: int(row.TxBodyPurgeDays),
+		DailySendQuota: int(row.DailySendQuota), Plan: row.Plan, CreatedAt: utc(row.CreatedAt), TxBodyPurgeDays: int(row.TxBodyPurgeDays),
 	}
 	if row.SuspendedAt != nil {
 		org.SuspendedAt = utc(*row.SuspendedAt)
@@ -233,4 +233,15 @@ func (v *view) CompleteOrganizationCleanup(ctx context.Context, id model.OrgID) 
 		return err
 	})
 	return completed, err
+}
+
+// SetOrganizationPlan implements ports.OrganizationStore.
+func (v *view) SetOrganizationPlan(ctx context.Context, id model.OrgID, plan string) (model.Organization, error) {
+	if plan == "" || len(plan) > model.MaxPlanNameLen {
+		return model.Organization{}, model.Invalid("plan", "must be 1 to 32 characters")
+	}
+	return v.changeOrganization(ctx, "set organization plan", id, func(q *storedb.Queries, org uuid.UUID) (storedb.GetOrganizationRow, error) {
+		row, err := q.SetOrganizationPlan(ctx, storedb.SetOrganizationPlanParams{ID: org, Plan: plan})
+		return storedb.GetOrganizationRow(row), err
+	})
 }

@@ -321,6 +321,8 @@ Message events are delivered as soon as the core records them. The tracking, inb
 - Sandbox traffic (`concord_test_` keys, [§7](#7-sandbox)) is not usage: it never appears here and never counts toward quotas or invoices.
 - Days without traffic are omitted. The figures are the durable usage record ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)); they trail live traffic by about one minute.
 
+**Plan and limits.** Every organization has a plan whose limits the quota gate enforces ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md) addendum). A send that would exceed the daily send limit (recipients per UTC day across streams) is refused with `QUOTA_EXCEEDED` (HTTP 429, `Retry-After`; the problem details carry `plan` and `limit`). The ConnectRPC method `UsageService.GetPlanLimits` (scope `usage:read`) returns the plan name, its limits (`daily_sends`, `mailboxes`, `storage_bytes`, `mcp_hourly_budget`, `max_body_retention_days`) and `accepted_today` and `accepted_month_to_date`. Mailbox and storage limits are reported there; they are not enforced yet. A REST route, an SDK method and an MCP tool for it follow the SDK release.
+
 The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
 
 ## 6a. Sending reputation

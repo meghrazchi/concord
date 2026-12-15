@@ -888,7 +888,7 @@ gantt
 - [x] Contacts, audiences, and segments (schema block 14); async CSV import with consent fields and double opt-in. Adds the `ContactService` contract.
 - [ ] React 19 PWA: console (domains wizard, keys, templates, campaigns, deliverability, usage, audit log, team and roles), webmail. WCAG 2.2 AA checked with axe in CI.
 - [ ] Staff admin console (separate origin behind Zero Trust access): signup review queue, abuse cases, tenant suspend/resume, time-boxed audited tenant access ([ADR-026](./docs/adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
-- [ ] Usage metering export and billing-provider integration behind `internal/billing` ([ADR-027](./docs/adr/ADR-027-usage-metering-and-billing-boundary.md)); plan limits enforced by the quota gate.
+- [ ] Usage metering export and billing-provider integration behind `internal/billing` ([ADR-027](./docs/adr/ADR-027-usage-metering-and-billing-boundary.md)); plan limits enforced by the quota gate. Built: the port with `memory` and `file` drivers, plans from `plans.yaml`, the daily-send and MCP-budget limits in the quota gate, the idempotent export ledger, reconciliation metrics and alerts. Not built: a real provider (none is chosen), plan webhooks, mailbox and storage limits, REST and SDK plan info.
 - [ ] Public developer docs site generated from OpenAPI + proto + the tool registry; published by CI.
 - **Exit:** fairness test (Org A 100k mkt vs Org B 500 tx) holds SLO; Gmail one-click unsubscribe works end-to-end; PWA entry < 90 KB gz, Lighthouse ≥ 95.
 

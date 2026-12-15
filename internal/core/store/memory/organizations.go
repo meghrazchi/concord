@@ -327,6 +327,7 @@ func (s *view) removeOrganizationRows(id model.OrgID) {
 	deleteWhere(s.whEndpoints, func(_ model.WebhookEndpointID, e model.WebhookEndpoint) bool { return e.OrgID == id })
 	deleteWhere(s.whDeliveries, func(_ model.WebhookDeliveryID, d model.WebhookDelivery) bool { return d.OrgID == id })
 	s.templates.removeOrganization(id)
+	s.billing.removeOrganization(id)
 	deleteWhere(s.usage, func(key usageKey, _ model.UsageCounters) bool { return key.org == id })
 	deleteWhere(s.feedback, func(_ model.UUID, e *feedbackEntry) bool { return e.org == id })
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.org == id })
@@ -373,4 +374,23 @@ func (s *view) removeDomainInbox(id model.DomainID) {
 	})
 	deleteWhere(in.appPasswords, func(_ model.AppPasswordID, p model.AppPassword) bool { return gone[p.MailboxID] })
 	deleteWhere(in.shares, func(key shareKey, _ model.MailboxShare) bool { return gone[key.mailbox] || gone[key.grantee] })
+}
+
+// SetOrganizationPlan implements ports.OrganizationStore.
+func (s *view) SetOrganizationPlan(ctx context.Context, id model.OrgID, plan string) (model.Organization, error) {
+	if err := s.begin(ctx, id); err != nil {
+		return model.Organization{}, err
+	}
+	if plan == "" || len(plan) > model.MaxPlanNameLen {
+		return model.Organization{}, model.Invalid("plan", "must be 1 to 32 characters")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	org, err := s.organization(id)
+	if err != nil {
+		return model.Organization{}, err
+	}
+	org.Plan = plan
+	s.orgs[id] = org
+	return org, nil
 }

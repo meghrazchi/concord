@@ -21,6 +21,200 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// GetPlanLimitsRequest has no fields: the organization is the caller's.
+type GetPlanLimitsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPlanLimitsRequest) Reset() {
+	*x = GetPlanLimitsRequest{}
+	mi := &file_concord_core_v1_usage_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPlanLimitsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPlanLimitsRequest) ProtoMessage() {}
+
+func (x *GetPlanLimitsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_usage_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPlanLimitsRequest.ProtoReflect.Descriptor instead.
+func (*GetPlanLimitsRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{0}
+}
+
+// PlanLimits are the limits of a plan. Exceeding the daily send limit
+// refuses the send with QUOTA_EXCEEDED (HTTP 429, Retry-After).
+type PlanLimits struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Recipients accepted per UTC day across all streams.
+	DailySends int64 `protobuf:"varint,1,opt,name=daily_sends,json=dailySends,proto3" json:"daily_sends,omitempty"`
+	// Mailboxes.
+	Mailboxes int64 `protobuf:"varint,2,opt,name=mailboxes,proto3" json:"mailboxes,omitempty"`
+	// Mailbox storage in bytes.
+	StorageBytes int64 `protobuf:"varint,3,opt,name=storage_bytes,json=storageBytes,proto3" json:"storage_bytes,omitempty"`
+	// Recipients one MCP credential may send to per hour.
+	McpHourlyBudget int64 `protobuf:"varint,4,opt,name=mcp_hourly_budget,json=mcpHourlyBudget,proto3" json:"mcp_hourly_budget,omitempty"`
+	// Upper bound of the transactional body retention in days.
+	MaxBodyRetentionDays int64 `protobuf:"varint,5,opt,name=max_body_retention_days,json=maxBodyRetentionDays,proto3" json:"max_body_retention_days,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *PlanLimits) Reset() {
+	*x = PlanLimits{}
+	mi := &file_concord_core_v1_usage_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanLimits) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanLimits) ProtoMessage() {}
+
+func (x *PlanLimits) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_usage_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanLimits.ProtoReflect.Descriptor instead.
+func (*PlanLimits) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PlanLimits) GetDailySends() int64 {
+	if x != nil {
+		return x.DailySends
+	}
+	return 0
+}
+
+func (x *PlanLimits) GetMailboxes() int64 {
+	if x != nil {
+		return x.Mailboxes
+	}
+	return 0
+}
+
+func (x *PlanLimits) GetStorageBytes() int64 {
+	if x != nil {
+		return x.StorageBytes
+	}
+	return 0
+}
+
+func (x *PlanLimits) GetMcpHourlyBudget() int64 {
+	if x != nil {
+		return x.McpHourlyBudget
+	}
+	return 0
+}
+
+func (x *PlanLimits) GetMaxBodyRetentionDays() int64 {
+	if x != nil {
+		return x.MaxBodyRetentionDays
+	}
+	return 0
+}
+
+// GetPlanLimitsResponse is the plan, its limits and the use so far.
+type GetPlanLimitsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Plan name; empty for an organization that predates plans (its own daily
+	// quota applies).
+	Plan string `protobuf:"bytes,1,opt,name=plan,proto3" json:"plan,omitempty"`
+	// The limits in force.
+	Limits *PlanLimits `protobuf:"bytes,2,opt,name=limits,proto3" json:"limits,omitempty"`
+	// Recipients accepted today (UTC), as metered so far.
+	AcceptedToday int64 `protobuf:"varint,3,opt,name=accepted_today,json=acceptedToday,proto3" json:"accepted_today,omitempty"`
+	// Recipients accepted from the first of the month through today.
+	AcceptedMonthToDate int64 `protobuf:"varint,4,opt,name=accepted_month_to_date,json=acceptedMonthToDate,proto3" json:"accepted_month_to_date,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GetPlanLimitsResponse) Reset() {
+	*x = GetPlanLimitsResponse{}
+	mi := &file_concord_core_v1_usage_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPlanLimitsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPlanLimitsResponse) ProtoMessage() {}
+
+func (x *GetPlanLimitsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_usage_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPlanLimitsResponse.ProtoReflect.Descriptor instead.
+func (*GetPlanLimitsResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetPlanLimitsResponse) GetPlan() string {
+	if x != nil {
+		return x.Plan
+	}
+	return ""
+}
+
+func (x *GetPlanLimitsResponse) GetLimits() *PlanLimits {
+	if x != nil {
+		return x.Limits
+	}
+	return nil
+}
+
+func (x *GetPlanLimitsResponse) GetAcceptedToday() int64 {
+	if x != nil {
+		return x.AcceptedToday
+	}
+	return 0
+}
+
+func (x *GetPlanLimitsResponse) GetAcceptedMonthToDate() int64 {
+	if x != nil {
+		return x.AcceptedMonthToDate
+	}
+	return 0
+}
+
 // GetUsageRequest selects a range of UTC days.
 type GetUsageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -37,7 +231,7 @@ type GetUsageRequest struct {
 
 func (x *GetUsageRequest) Reset() {
 	*x = GetUsageRequest{}
-	mi := &file_concord_core_v1_usage_proto_msgTypes[0]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -49,7 +243,7 @@ func (x *GetUsageRequest) String() string {
 func (*GetUsageRequest) ProtoMessage() {}
 
 func (x *GetUsageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_usage_proto_msgTypes[0]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -62,7 +256,7 @@ func (x *GetUsageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUsageRequest.ProtoReflect.Descriptor instead.
 func (*GetUsageRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{0}
+	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *GetUsageRequest) GetStartDate() string {
@@ -116,7 +310,7 @@ type UsageCounters struct {
 
 func (x *UsageCounters) Reset() {
 	*x = UsageCounters{}
-	mi := &file_concord_core_v1_usage_proto_msgTypes[1]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -128,7 +322,7 @@ func (x *UsageCounters) String() string {
 func (*UsageCounters) ProtoMessage() {}
 
 func (x *UsageCounters) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_usage_proto_msgTypes[1]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -141,7 +335,7 @@ func (x *UsageCounters) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageCounters.ProtoReflect.Descriptor instead.
 func (*UsageCounters) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{1}
+	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *UsageCounters) GetMessages() int64 {
@@ -229,7 +423,7 @@ type UsageDay struct {
 
 func (x *UsageDay) Reset() {
 	*x = UsageDay{}
-	mi := &file_concord_core_v1_usage_proto_msgTypes[2]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -241,7 +435,7 @@ func (x *UsageDay) String() string {
 func (*UsageDay) ProtoMessage() {}
 
 func (x *UsageDay) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_usage_proto_msgTypes[2]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -254,7 +448,7 @@ func (x *UsageDay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageDay.ProtoReflect.Descriptor instead.
 func (*UsageDay) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{2}
+	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *UsageDay) GetDate() string {
@@ -296,7 +490,7 @@ type GetUsageResponse struct {
 
 func (x *GetUsageResponse) Reset() {
 	*x = GetUsageResponse{}
-	mi := &file_concord_core_v1_usage_proto_msgTypes[3]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -308,7 +502,7 @@ func (x *GetUsageResponse) String() string {
 func (*GetUsageResponse) ProtoMessage() {}
 
 func (x *GetUsageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_usage_proto_msgTypes[3]
+	mi := &file_concord_core_v1_usage_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -321,7 +515,7 @@ func (x *GetUsageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUsageResponse.ProtoReflect.Descriptor instead.
 func (*GetUsageResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{3}
+	return file_concord_core_v1_usage_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetUsageResponse) GetStartDate() string {
@@ -356,7 +550,21 @@ var File_concord_core_v1_usage_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_usage_proto_rawDesc = "" +
 	"\n" +
-	"\x1bconcord/core/v1/usage.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\"|\n" +
+	"\x1bconcord/core/v1/usage.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\"\x16\n" +
+	"\x14GetPlanLimitsRequest\"\xd3\x01\n" +
+	"\n" +
+	"PlanLimits\x12\x1f\n" +
+	"\vdaily_sends\x18\x01 \x01(\x03R\n" +
+	"dailySends\x12\x1c\n" +
+	"\tmailboxes\x18\x02 \x01(\x03R\tmailboxes\x12#\n" +
+	"\rstorage_bytes\x18\x03 \x01(\x03R\fstorageBytes\x12*\n" +
+	"\x11mcp_hourly_budget\x18\x04 \x01(\x03R\x0fmcpHourlyBudget\x125\n" +
+	"\x17max_body_retention_days\x18\x05 \x01(\x03R\x14maxBodyRetentionDays\"\xbc\x01\n" +
+	"\x15GetPlanLimitsResponse\x12\x12\n" +
+	"\x04plan\x18\x01 \x01(\tR\x04plan\x123\n" +
+	"\x06limits\x18\x02 \x01(\v2\x1b.concord.core.v1.PlanLimitsR\x06limits\x12%\n" +
+	"\x0eaccepted_today\x18\x03 \x01(\x03R\racceptedToday\x123\n" +
+	"\x16accepted_month_to_date\x18\x04 \x01(\x03R\x13acceptedMonthToDate\"|\n" +
 	"\x0fGetUsageRequest\x12\x1d\n" +
 	"\n" +
 	"start_date\x18\x01 \x01(\tR\tstartDate\x12\x19\n" +
@@ -388,9 +596,10 @@ const file_concord_core_v1_usage_proto_rawDesc = "" +
 	"start_date\x18\x01 \x01(\tR\tstartDate\x12\x19\n" +
 	"\bend_date\x18\x02 \x01(\tR\aendDate\x12-\n" +
 	"\x04days\x18\x03 \x03(\v2\x19.concord.core.v1.UsageDayR\x04days\x126\n" +
-	"\x06totals\x18\x04 \x01(\v2\x1e.concord.core.v1.UsageCountersR\x06totals2a\n" +
+	"\x06totals\x18\x04 \x01(\v2\x1e.concord.core.v1.UsageCountersR\x06totals2\xc3\x01\n" +
 	"\fUsageService\x12Q\n" +
-	"\bGetUsage\x12 .concord.core.v1.GetUsageRequest\x1a!.concord.core.v1.GetUsageResponse\"\x00B\xb9\x01\n" +
+	"\bGetUsage\x12 .concord.core.v1.GetUsageRequest\x1a!.concord.core.v1.GetUsageResponse\"\x00\x12`\n" +
+	"\rGetPlanLimits\x12%.concord.core.v1.GetPlanLimitsRequest\x1a&.concord.core.v1.GetPlanLimitsResponse\"\x00B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"UsageProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
@@ -406,27 +615,33 @@ func file_concord_core_v1_usage_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_usage_proto_rawDescData
 }
 
-var file_concord_core_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_concord_core_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_concord_core_v1_usage_proto_goTypes = []any{
-	(*GetUsageRequest)(nil),  // 0: concord.core.v1.GetUsageRequest
-	(*UsageCounters)(nil),    // 1: concord.core.v1.UsageCounters
-	(*UsageDay)(nil),         // 2: concord.core.v1.UsageDay
-	(*GetUsageResponse)(nil), // 3: concord.core.v1.GetUsageResponse
-	(Stream)(0),              // 4: concord.core.v1.Stream
+	(*GetPlanLimitsRequest)(nil),  // 0: concord.core.v1.GetPlanLimitsRequest
+	(*PlanLimits)(nil),            // 1: concord.core.v1.PlanLimits
+	(*GetPlanLimitsResponse)(nil), // 2: concord.core.v1.GetPlanLimitsResponse
+	(*GetUsageRequest)(nil),       // 3: concord.core.v1.GetUsageRequest
+	(*UsageCounters)(nil),         // 4: concord.core.v1.UsageCounters
+	(*UsageDay)(nil),              // 5: concord.core.v1.UsageDay
+	(*GetUsageResponse)(nil),      // 6: concord.core.v1.GetUsageResponse
+	(Stream)(0),                   // 7: concord.core.v1.Stream
 }
 var file_concord_core_v1_usage_proto_depIdxs = []int32{
-	4, // 0: concord.core.v1.GetUsageRequest.stream:type_name -> concord.core.v1.Stream
-	4, // 1: concord.core.v1.UsageDay.stream:type_name -> concord.core.v1.Stream
-	1, // 2: concord.core.v1.UsageDay.counters:type_name -> concord.core.v1.UsageCounters
-	2, // 3: concord.core.v1.GetUsageResponse.days:type_name -> concord.core.v1.UsageDay
-	1, // 4: concord.core.v1.GetUsageResponse.totals:type_name -> concord.core.v1.UsageCounters
-	0, // 5: concord.core.v1.UsageService.GetUsage:input_type -> concord.core.v1.GetUsageRequest
-	3, // 6: concord.core.v1.UsageService.GetUsage:output_type -> concord.core.v1.GetUsageResponse
-	6, // [6:7] is the sub-list for method output_type
-	5, // [5:6] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	1, // 0: concord.core.v1.GetPlanLimitsResponse.limits:type_name -> concord.core.v1.PlanLimits
+	7, // 1: concord.core.v1.GetUsageRequest.stream:type_name -> concord.core.v1.Stream
+	7, // 2: concord.core.v1.UsageDay.stream:type_name -> concord.core.v1.Stream
+	4, // 3: concord.core.v1.UsageDay.counters:type_name -> concord.core.v1.UsageCounters
+	5, // 4: concord.core.v1.GetUsageResponse.days:type_name -> concord.core.v1.UsageDay
+	4, // 5: concord.core.v1.GetUsageResponse.totals:type_name -> concord.core.v1.UsageCounters
+	3, // 6: concord.core.v1.UsageService.GetUsage:input_type -> concord.core.v1.GetUsageRequest
+	0, // 7: concord.core.v1.UsageService.GetPlanLimits:input_type -> concord.core.v1.GetPlanLimitsRequest
+	6, // 8: concord.core.v1.UsageService.GetUsage:output_type -> concord.core.v1.GetUsageResponse
+	2, // 9: concord.core.v1.UsageService.GetPlanLimits:output_type -> concord.core.v1.GetPlanLimitsResponse
+	8, // [8:10] is the sub-list for method output_type
+	6, // [6:8] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_usage_proto_init() }
@@ -441,7 +656,7 @@ func file_concord_core_v1_usage_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_usage_proto_rawDesc), len(file_concord_core_v1_usage_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

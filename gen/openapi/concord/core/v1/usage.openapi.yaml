@@ -2,6 +2,45 @@ openapi: 3.1.0
 info:
   title: concord.core.v1
 paths:
+  /concord.core.v1.UsageService/GetPlanLimits:
+    post:
+      tags:
+        - concord.core.v1.UsageService
+      summary: GetPlanLimits
+      description: |-
+        GetPlanLimits returns the limits of the organization's plan next to what
+         it has used today and this month (ADR-027). Errors: none beyond
+         authentication and scope.
+      operationId: concord.core.v1.UsageService.GetPlanLimits
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetPlanLimitsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetPlanLimitsResponse'
   /concord.core.v1.UsageService/GetUsage:
     post:
       tags:
@@ -43,6 +82,41 @@ paths:
                 $ref: '#/components/schemas/concord.core.v1.GetUsageResponse'
 components:
   schemas:
+    concord.core.v1.GetPlanLimitsRequest:
+      type: object
+      title: GetPlanLimitsRequest
+      additionalProperties: false
+      description: 'GetPlanLimitsRequest has no fields: the organization is the caller''s.'
+    concord.core.v1.GetPlanLimitsResponse:
+      type: object
+      properties:
+        plan:
+          type: string
+          title: plan
+          description: |-
+            Plan name; empty for an organization that predates plans (its own daily
+             quota applies).
+        limits:
+          title: limits
+          description: The limits in force.
+          $ref: '#/components/schemas/concord.core.v1.PlanLimits'
+        acceptedToday:
+          type:
+            - integer
+            - string
+          title: accepted_today
+          format: int64
+          description: Recipients accepted today (UTC), as metered so far.
+        acceptedMonthToDate:
+          type:
+            - integer
+            - string
+          title: accepted_month_to_date
+          format: int64
+          description: Recipients accepted from the first of the month through today.
+      title: GetPlanLimitsResponse
+      additionalProperties: false
+      description: GetPlanLimitsResponse is the plan, its limits and the use so far.
     concord.core.v1.GetUsageRequest:
       type: object
       properties:
@@ -90,6 +164,49 @@ components:
       title: GetUsageResponse
       additionalProperties: false
       description: GetUsageResponse is the usage of the resolved range.
+    concord.core.v1.PlanLimits:
+      type: object
+      properties:
+        dailySends:
+          type:
+            - integer
+            - string
+          title: daily_sends
+          format: int64
+          description: Recipients accepted per UTC day across all streams.
+        mailboxes:
+          type:
+            - integer
+            - string
+          title: mailboxes
+          format: int64
+          description: Mailboxes.
+        storageBytes:
+          type:
+            - integer
+            - string
+          title: storage_bytes
+          format: int64
+          description: Mailbox storage in bytes.
+        mcpHourlyBudget:
+          type:
+            - integer
+            - string
+          title: mcp_hourly_budget
+          format: int64
+          description: Recipients one MCP credential may send to per hour.
+        maxBodyRetentionDays:
+          type:
+            - integer
+            - string
+          title: max_body_retention_days
+          format: int64
+          description: Upper bound of the transactional body retention in days.
+      title: PlanLimits
+      additionalProperties: false
+      description: |-
+        PlanLimits are the limits of a plan. Exceeding the daily send limit
+         refuses the send with QUOTA_EXCEEDED (HTTP 429, Retry-After).
     concord.core.v1.Stream:
       type: string
       title: Stream

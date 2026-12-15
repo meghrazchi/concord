@@ -9,6 +9,7 @@ This guide lists the legal and policy obligations of running an email platform a
 - For customer mail, contacts, and mailboxes, **Concord is a data processor** and the customer organization is the controller. A Data Processing Agreement (DPA) is part of the Terms.
 - For account, billing, and security-log data, **Concord is a controller**.
 - Sub-processors (hosting provider, off-site storage, DNS/WAF provider, billing provider, paging and status-page vendors) are listed publicly, and customers are notified 30 days before a change.
+- The billing provider, when one is configured ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)), receives only an opaque organization ID, the organization's display name, a UTC day and a recipient count per day. It never receives recipients, message content, domains or user data, and Concord never stores card data. The `file` driver sends nothing to anyone. Naming a provider adds it to the public sub-processor list 30 days before it receives data.
 - Customer content is never sent to third-party AI services ([ADR-009](./adr/ADR-009-native-mcp-server-and-deferred-self-hosted-ai.md)).
 
 ## 2. Data subject rights

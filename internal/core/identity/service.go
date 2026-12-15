@@ -70,6 +70,9 @@ type Client struct {
 
 // Config tunes lifetimes, limits and links. Zero values take the defaults.
 type Config struct {
+	// DefaultPlan is the plan of an organization created from the console
+	// (ADR-027); empty leaves it without a plan.
+	DefaultPlan string
 	// SessionIdle ends a session that is not used (default 12h).
 	SessionIdle time.Duration
 	// SessionAbsolute ends a session regardless of use (default 7 days).
