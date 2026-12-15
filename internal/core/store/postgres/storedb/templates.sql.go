@@ -23,7 +23,7 @@ WHERE t.org_id = $1 AND t.id = $2
 type ActivateTemplateVersionParams struct {
 	OrgID      uuid.UUID
 	ID         uuid.UUID
-	VersionNum int32
+	VersionNum int64
 }
 
 func (q *Queries) ActivateTemplateVersion(ctx context.Context, arg ActivateTemplateVersionParams) (int64, error) {
@@ -82,7 +82,7 @@ type CreateTemplateVersionParams struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID
 	TemplateID    uuid.UUID
-	VersionNum    int32
+	VersionNum    int64
 	SubjectLiquid string
 	MjmlSource    *string
 	CompiledHtml  string
@@ -126,7 +126,7 @@ func (q *Queries) DeleteTemplate(ctx context.Context, arg DeleteTemplateParams) 
 
 const getTemplate = `-- name: GetTemplate :one
 SELECT t.id, t.org_id, t.slug::text AS slug, t.name, t.stream, t.active_version_id, t.created_at,
-       COALESCE(v.version_num, 0)::integer AS active_version
+       COALESCE(v.version_num, 0)::bigint AS active_version
 FROM templates AS t
 LEFT JOIN template_versions AS v ON v.org_id = t.org_id AND v.template_id = t.id AND v.id = t.active_version_id
 WHERE t.org_id = $1 AND t.id = $2
@@ -145,7 +145,7 @@ type GetTemplateRow struct {
 	Stream          string
 	ActiveVersionID *uuid.UUID
 	CreatedAt       time.Time
-	ActiveVersion   int32
+	ActiveVersion   int64
 }
 
 func (q *Queries) GetTemplate(ctx context.Context, arg GetTemplateParams) (GetTemplateRow, error) {
@@ -166,7 +166,7 @@ func (q *Queries) GetTemplate(ctx context.Context, arg GetTemplateParams) (GetTe
 
 const getTemplateBySlug = `-- name: GetTemplateBySlug :one
 SELECT t.id, t.org_id, t.slug::text AS slug, t.name, t.stream, t.active_version_id, t.created_at,
-       COALESCE(v.version_num, 0)::integer AS active_version
+       COALESCE(v.version_num, 0)::bigint AS active_version
 FROM templates AS t
 LEFT JOIN template_versions AS v ON v.org_id = t.org_id AND v.template_id = t.id AND v.id = t.active_version_id
 WHERE t.org_id = $1 AND t.slug = $2::citext
@@ -185,7 +185,7 @@ type GetTemplateBySlugRow struct {
 	Stream          string
 	ActiveVersionID *uuid.UUID
 	CreatedAt       time.Time
-	ActiveVersion   int32
+	ActiveVersion   int64
 }
 
 func (q *Queries) GetTemplateBySlug(ctx context.Context, arg GetTemplateBySlugParams) (GetTemplateBySlugRow, error) {
@@ -214,7 +214,7 @@ WHERE org_id = $1 AND template_id = $2 AND version_num = $3
 type GetTemplateVersionParams struct {
 	OrgID      uuid.UUID
 	TemplateID uuid.UUID
-	VersionNum int32
+	VersionNum int64
 }
 
 func (q *Queries) GetTemplateVersion(ctx context.Context, arg GetTemplateVersionParams) (TemplateVersion, error) {
@@ -322,7 +322,7 @@ func (q *Queries) ListTemplateVersions(ctx context.Context, arg ListTemplateVers
 
 const listTemplates = `-- name: ListTemplates :many
 SELECT t.id, t.org_id, t.slug::text AS slug, t.name, t.stream, t.active_version_id, t.created_at,
-       COALESCE(v.version_num, 0)::integer AS active_version
+       COALESCE(v.version_num, 0)::bigint AS active_version
 FROM templates AS t
 LEFT JOIN template_versions AS v ON v.org_id = t.org_id AND v.template_id = t.id AND v.id = t.active_version_id
 WHERE t.org_id = $1
@@ -346,7 +346,7 @@ type ListTemplatesRow struct {
 	Stream          string
 	ActiveVersionID *uuid.UUID
 	CreatedAt       time.Time
-	ActiveVersion   int32
+	ActiveVersion   int64
 }
 
 func (q *Queries) ListTemplates(ctx context.Context, arg ListTemplatesParams) ([]ListTemplatesRow, error) {
@@ -414,7 +414,7 @@ func (q *Queries) LockTemplate(ctx context.Context, arg LockTemplateParams) (uui
 }
 
 const nextTemplateVersion = `-- name: NextTemplateVersion :one
-SELECT (COALESCE(max(version_num), 0) + 1)::integer AS next_number, count(*) AS version_count
+SELECT (COALESCE(max(version_num), 0) + 1)::bigint AS next_number, count(*) AS version_count
 FROM template_versions
 WHERE org_id = $1 AND template_id = $2
 `
@@ -425,7 +425,7 @@ type NextTemplateVersionParams struct {
 }
 
 type NextTemplateVersionRow struct {
-	NextNumber   int32
+	NextNumber   int64
 	VersionCount int64
 }
 

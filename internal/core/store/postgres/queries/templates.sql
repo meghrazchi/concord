@@ -13,21 +13,21 @@ VALUES (@id, @org_id, @slug, @name, @stream, @created_at);
 
 -- name: GetTemplate :one
 SELECT t.id, t.org_id, t.slug::text AS slug, t.name, t.stream, t.active_version_id, t.created_at,
-       COALESCE(v.version_num, 0)::integer AS active_version
+       COALESCE(v.version_num, 0)::bigint AS active_version
 FROM templates AS t
 LEFT JOIN template_versions AS v ON v.org_id = t.org_id AND v.template_id = t.id AND v.id = t.active_version_id
 WHERE t.org_id = @org_id AND t.id = @id;
 
 -- name: GetTemplateBySlug :one
 SELECT t.id, t.org_id, t.slug::text AS slug, t.name, t.stream, t.active_version_id, t.created_at,
-       COALESCE(v.version_num, 0)::integer AS active_version
+       COALESCE(v.version_num, 0)::bigint AS active_version
 FROM templates AS t
 LEFT JOIN template_versions AS v ON v.org_id = t.org_id AND v.template_id = t.id AND v.id = t.active_version_id
 WHERE t.org_id = @org_id AND t.slug = @slug::citext;
 
 -- name: ListTemplates :many
 SELECT t.id, t.org_id, t.slug::text AS slug, t.name, t.stream, t.active_version_id, t.created_at,
-       COALESCE(v.version_num, 0)::integer AS active_version
+       COALESCE(v.version_num, 0)::bigint AS active_version
 FROM templates AS t
 LEFT JOIN template_versions AS v ON v.org_id = t.org_id AND v.template_id = t.id AND v.id = t.active_version_id
 WHERE t.org_id = @org_id
@@ -47,7 +47,7 @@ DELETE FROM templates WHERE org_id = @org_id AND id = @id;
 SELECT id FROM templates WHERE org_id = @org_id AND id = @id FOR UPDATE;
 
 -- name: NextTemplateVersion :one
-SELECT (COALESCE(max(version_num), 0) + 1)::integer AS next_number, count(*) AS version_count
+SELECT (COALESCE(max(version_num), 0) + 1)::bigint AS next_number, count(*) AS version_count
 FROM template_versions
 WHERE org_id = @org_id AND template_id = @template_id;
 

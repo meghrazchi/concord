@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS template_versions (
     id                  uuid PRIMARY KEY,
     org_id              uuid NOT NULL,
     template_id         uuid NOT NULL,
-    version_num         integer NOT NULL CHECK (version_num >= 1),
+    version_num         bigint NOT NULL CHECK (version_num >= 1),
     subject_liquid      text NOT NULL CHECK (pg_catalog.octet_length(subject_liquid) <= 262144),
     mjml_source         text CHECK (pg_catalog.octet_length(mjml_source) <= 262144),
     compiled_html       text NOT NULL CHECK (pg_catalog.octet_length(compiled_html) BETWEEN 1 AND 1048576),

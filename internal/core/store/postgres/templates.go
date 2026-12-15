@@ -24,7 +24,7 @@ func templateKey(orgID model.OrgID, id model.TemplateID) (org, template uuid.UUI
 }
 
 // toTemplate converts the columns every template query returns.
-func toTemplate(id, org uuid.UUID, slug, name, stream string, activeID *uuid.UUID, createdAt time.Time, activeNumber int32) model.Template {
+func toTemplate(id, org uuid.UUID, slug, name, stream string, activeID *uuid.UUID, createdAt time.Time, activeNumber int64) model.Template {
 	t := model.Template{
 		ID: model.NewTemplateID(model.UUID(id)), OrgID: toOrgID(org), Slug: slug, Name: name, Stream: model.Stream(stream),
 		ActiveVersion: int(activeNumber), CreatedAt: utc(createdAt),
@@ -237,7 +237,7 @@ func (v *view) GetTemplateVersion(ctx context.Context, orgID model.OrgID, id mod
 	}
 	var row storedb.TemplateVersion
 	err = v.tenantCall(ctx, "get template version", orgID, false, func(queries *storedb.Queries) error {
-		row, err = queries.GetTemplateVersion(ctx, storedb.GetTemplateVersionParams{OrgID: org, TemplateID: template, VersionNum: int32(number)}) //nolint:gosec // G115: bounded above
+		row, err = queries.GetTemplateVersion(ctx, storedb.GetTemplateVersionParams{OrgID: org, TemplateID: template, VersionNum: int64(number)})
 		return err
 	})
 	if err != nil {
@@ -305,7 +305,7 @@ func (v *view) ActivateTemplateVersion(ctx context.Context, orgID model.OrgID, i
 		return model.Template{}, notFound("template version")
 	}
 	err = v.tenantCall(ctx, "activate template version", orgID, true, func(queries *storedb.Queries) error {
-		n, err := queries.ActivateTemplateVersion(ctx, storedb.ActivateTemplateVersionParams{OrgID: org, ID: template, VersionNum: int32(number)}) //nolint:gosec // G115: bounded above
+		n, err := queries.ActivateTemplateVersion(ctx, storedb.ActivateTemplateVersionParams{OrgID: org, ID: template, VersionNum: int64(number)})
 		if err != nil {
 			return err
 		}

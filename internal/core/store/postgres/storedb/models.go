@@ -452,7 +452,7 @@ type TemplateVersion struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID
 	TemplateID    uuid.UUID
-	VersionNum    int32
+	VersionNum    int64
 	SubjectLiquid string
 	MjmlSource    *string
 	CompiledHtml  string
