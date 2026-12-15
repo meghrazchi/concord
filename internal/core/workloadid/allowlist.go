@@ -242,6 +242,17 @@ var allowList = map[string][]Workload{
 	corev1connect.ScheduleServiceResumeScheduleProcedure: {API},
 	corev1connect.ScheduleServiceCancelScheduleProcedure: {API, MCP},
 
+	// CampaignService. Agents may draft and read campaigns; sending one
+	// (schedule, pause, resume, cancel) is never reachable from a tool.
+	corev1connect.CampaignServiceCreateCampaignProcedure:   {API, MCP},
+	corev1connect.CampaignServiceGetCampaignProcedure:      {API, MCP},
+	corev1connect.CampaignServiceListCampaignsProcedure:    {API, MCP},
+	corev1connect.CampaignServiceUpdateCampaignProcedure:   {API},
+	corev1connect.CampaignServiceScheduleCampaignProcedure: {API},
+	corev1connect.CampaignServicePauseCampaignProcedure:    {API},
+	corev1connect.CampaignServiceResumeCampaignProcedure:   {API},
+	corev1connect.CampaignServiceCancelCampaignProcedure:   {API},
+
 	// SchedulerService: concord-scheduler only. It leases due schedules under a
 	// fencing epoch and runs them; nothing else may name an epoch.
 	corev1connect.SchedulerServiceClaimDueSchedulesProcedure:  {Scheduler},

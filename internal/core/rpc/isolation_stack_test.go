@@ -20,6 +20,7 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/audit"
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
+	"github.com/meghrazchi/concord/internal/core/campaign"
 	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/feedback"
 	"github.com/meghrazchi/concord/internal/core/idgen"
@@ -56,6 +57,7 @@ type isolationStack struct {
 	feedback     corev1connect.FeedbackServiceClient
 	schedules    corev1connect.ScheduleServiceClient
 	contacts     corev1connect.ContactServiceClient
+	campaigns    corev1connect.CampaignServiceClient
 
 	orgs [2]isolationOrg // A and B
 }
@@ -87,6 +89,9 @@ type isolationOrg struct {
 	routeID      string
 	scheduleID   string
 	scheduleCopy string // subject of the schedule's payload
+	campaignID   string
+	campaignName string
+	promoSlug    string // marketing template of the campaign
 	appPassword  string
 	dataRequest  string
 	mailSubject  string // subject of the indexed message in the mailbox
@@ -136,11 +141,20 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	})
 	require.NoError(t, err)
 
+	campaignService, err := campaign.New(campaign.Deps{
+		Campaigns: stores.Campaigns, Contacts: stores.Contacts, Schedules: stores.Schedules, Domains: stores.Domains, Tx: ident.store,
+		Idempotency: stores.Idempotency, Sender: messages, Templates: ident.templateSvc, Scheduler: scheduleService, IDs: ids, Clock: clk,
+		Audit: audit.NewRecorder(ids, clk), Logger: log,
+	})
+	require.NoError(t, err)
+	scheduleService.SetCampaignRunner(campaignService)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: ident.creds,
 		Schedules:     rpc.NewScheduleHandler(scheduleService, scheduleService, log),
 		Contacts:      rpc.NewContactHandler(contactService, log),
+		Campaigns:     rpc.NewCampaignHandler(campaignService, log),
 		Messages:      rpc.NewMessageHandler(messages, log),
 		Inbox:         rpc.NewInboxHandler(inboxService, log),
 		Feedback:      rpc.NewFeedbackHandler(feedbackService, log),
@@ -158,6 +172,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		feedback:     corev1connect.NewFeedbackServiceClient(server.Client(), server.URL),
 		schedules:    corev1connect.NewScheduleServiceClient(server.Client(), server.URL),
 		contacts:     corev1connect.NewContactServiceClient(server.Client(), server.URL),
+		campaigns:    corev1connect.NewCampaignServiceClient(server.Client(), server.URL),
 	}
 	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
 	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
@@ -172,7 +187,7 @@ func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handle
 	require.NoError(t, err)
 	front := http.NewServeMux()
 	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService"} {
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService"} {
 		front.Handle("/concord.core.v1."+service+"/", own)
 	}
 	return front
@@ -222,12 +237,14 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 	s.seedMail(&org)
 	s.seedSchedule(&org)
 	s.seedContacts(&org)
+	s.seedCampaign(&org)
 	org.markers = []string{
 		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.templateID, org.templateSlug, "Template body of " + tag, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
 		org.mailSubject, org.mailSender, org.indexedMail, org.scheduleID, org.scheduleCopy,
 		"ana@" + domain, "bob@" + domain, "Receipt " + tag,
 		org.contactID, org.contactEmail, org.audienceID, org.importID,
+		org.campaignID, org.campaignName, org.promoSlug,
 	}
 	return org
 }
@@ -344,6 +361,26 @@ func invoke[Req, Res any](ctx context.Context, key string, call func(context.Con
 	}
 	out, _ := any(res.Msg).(proto.Message)
 	return out, nil
+}
+
+// seedCampaign gives org a draft campaign of its audience, with a marketing
+// template of its own.
+func (s *isolationStack) seedCampaign(org *isolationOrg) {
+	s.t.Helper()
+	ctx, tag := s.t.Context(), org.label
+	org.promoSlug = "promo-" + strings.ToLower(tag)
+	_, err := s.templates.UpsertTemplate(ctx, identAuthed(org.key, &corev1.UpsertTemplateRequest{
+		Slug: org.promoSlug, Name: "Promo " + tag, Stream: corev1.Stream_STREAM_MARKETING, Subject: "Offer from " + tag,
+		Html: "<p>Offer body of " + tag + "</p>", Publish: true, IdempotencyKey: "promo-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.campaignName = "Campaign secret " + tag
+	created, err := s.campaigns.CreateCampaign(ctx, identAuthed(org.key, &corev1.CreateCampaignRequest{
+		Name: org.campaignName, DomainId: org.domainID, AudienceId: org.audienceID, TemplateSlug: org.promoSlug,
+		From: "news@" + org.domainName, IdempotencyKey: "campaign-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.campaignID = created.Msg.GetCampaign().GetId()
 }
 
 // seedSchedule creates a one-off schedule whose subject is a marker.
