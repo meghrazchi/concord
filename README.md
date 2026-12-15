@@ -224,7 +224,7 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 | [docs/CI_CD.md](./docs/CI_CD.md) | Workflows, required checks, workflow security, release flow |
 | [docs/TESTING.md](./docs/TESTING.md) | Test pyramid, coverage policy, linting, e2e scenarios |
 | [docs/API.md](./docs/API.md) · [docs/SMTP.md](./docs/SMTP.md) · [docs/INBOX.md](./docs/INBOX.md) | REST conventions and webhooks, SMTP submission settings and reply codes, mailboxes and inbound pipeline |
-| [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) | Local setup, daily commands, how to make common changes |
+| [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) | Local setup, daily commands, how to make common changes, building the developer documentation site (`make docs-site`) |
 | [docs/THREAT_MODEL.md](./docs/THREAT_MODEL.md) | Assets, attackers, threats, and the control and test for each |
 | [docs/runbooks/](./docs/runbooks/README.md) | Step-by-step response for each alert, bootstrap record, postmortem template |
 | [docs/SLA.md](./docs/SLA.md) · [docs/legal/](./docs/legal/README.md) | Service-level and policy drafts (AUP, Privacy, Terms, DPA, sub-processors) |

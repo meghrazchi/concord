@@ -376,6 +376,7 @@ The full layout is in [PLAN.md §2](../PLAN.md#2-monorepo-directory-blueprint-co
 | End-to-end tests against the compose stack | `make e2e` |
 | Coverage with thresholds | `make cover` |
 | Fuzz for 30 s per target | `make fuzz FUZZTIME=30s` |
+| Build the developer documentation site | `make docs-site` (output in `dist/docs-site`) |
 
 The pre-commit hook runs formatters and fast linters on changed files; the pre-push hook runs the unit tests.
 
@@ -390,6 +391,23 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 - Coverage: `make test` writes `unit.cov`; `go tool go-test-coverage --config=.testcoverage.yml --profile=unit.cov` checks it. Paths in `.testcoverage.yml` are module-relative (`^gen/`, not the full import path).
 
 ## 6. Common changes
+
+### Building the developer documentation site
+
+`make docs-site` writes a static site to `dist/docs-site` (git-ignored). Open `dist/docs-site/index.html` in a browser: every link is relative, so no web server is needed (`python3 -m http.server -d dist/docs-site` works too). There is no Node toolchain: the generator is Go, in `internal/devtools/docsite`.
+
+It reads four sources, so a new endpoint, RPC, tool or error reason appears without any docs edit:
+
+| Source | Becomes |
+| :--- | :--- |
+| `internal/httpapi/openapi.json` | `rest/`: every operation with parameters, bodies, responses, authentication, plus all schemas |
+| `proto/` (a `buf build` image, which keeps the comments) | `rpc/`: services, methods, messages, enums |
+| the tool registry (`internal/tools`, built in process with no Mail Core) | `tools/`: scope, risk class, input and output schema of every tool |
+| `internal/platform/reason` | `errors.html`: reason codes with HTTP, SMTP and Connect status, retry advice, fix |
+
+The guides `docs/API.md`, `MCP_AND_TOOLS.md`, `SMTP.md` and `INTEGRATIONS.md` are rendered from Markdown; add another by listing it in `repositoryGuides` in `internal/devtools/docsite/cli.go`. All text is escaped; a guide cannot inject HTML.
+
+`go test ./internal/devtools/docsite` checks that everything above is on the site, that every internal link and anchor resolves, that two builds are byte-identical, and compares a small fixture site with `testdata/golden/`. After an intended change to the HTML, run `go test ./internal/devtools/docsite -run Golden -update` and review the diff. CI builds the site on pull requests and publishes it from `main` ([CI_CD.md](./CI_CD.md#developer-documentation-site)).
 
 ### Add or change a Mail Core RPC
 
