@@ -160,7 +160,7 @@ var table = []Info{
 	},
 	{
 		CampaignState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
-		"The campaign's status does not allow this change; read it first: only a draft can be edited, and pause, resume or cancel apply to scheduled and sending campaigns.",
+		"The campaign's status does not allow this change; read it first: only a draft can be edited, and a finished (completed, canceled or failed) campaign cannot be scheduled, paused, resumed or canceled again.",
 	},
 	{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
