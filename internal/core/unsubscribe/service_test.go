@@ -370,3 +370,35 @@ func TestNewServiceRequiresDeps(t *testing.T) {
 	_, err := unsubscribe.NewService(unsubscribe.Deps{})
 	require.Error(t, err)
 }
+
+func TestUnsubscribeMovesTheContact(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t, nil)
+	ctx := t.Context()
+	seed := func(email string) model.Contact {
+		u, err := idgen.New(clock.NewManual(startTime)).NewUUID()
+		require.NoError(t, err)
+		res, err := fixture.store.UpsertContacts(ctx, orgA, []model.ContactUpsert{{
+			ID: model.NewContactID(u), Email: email, Status: model.ContactSubscribed, At: startTime,
+			Consent: model.Consent{Source: "signup_form", At: startTime},
+		}})
+		require.NoError(t, err)
+		return res[0].Contact
+	}
+	bo, ana := seed("bo@example.org"), seed("ana@example.org")
+
+	_, err := fixture.svc.Unsubscribe(ctx, fixture.token(t, orgA, msgA, 1, model.StreamMarketing), "")
+	require.NoError(t, err)
+	got, err := fixture.store.GetContact(ctx, orgA, bo.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactUnsubscribed, got.Status)
+	got, err = fixture.store.GetContact(ctx, orgA, ana.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactSubscribed, got.Status, "only the recipient of the token moves")
+
+	_, err = fixture.svc.Unsubscribe(ctx, fixture.token(t, orgA, msgA, 0, model.StreamTransactional), "")
+	require.NoError(t, err)
+	got, err = fixture.store.GetContact(ctx, orgA, ana.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactSubscribed, got.Status, "a transactional opt-out does not touch the marketing contact")
+}
