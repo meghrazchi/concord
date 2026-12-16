@@ -402,6 +402,16 @@ The Stripe driver does not exist yet ([ADR-027 addendum](./adr/ADR-027-usage-met
 3. Watch for webhook signature failures (`ErrInvalidSignature`) until the pods run on the new secret. Stripe retries a failed delivery, so no event is lost.
 4. After a day, let the old secret expire in Stripe. Rotate `api_key` the same way: create a new restricted key, update OpenBao, roll the pods, then revoke the old key. A failed export pass after a rotation means the old key was revoked first.
 
+### Syncing Stripe payment methods (design, not built yet)
+
+The methods each plan offers are the catalog setting `billing.payment_methods` ([ADR-027 payment methods addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-payment-methods)). Stripe holds one payment method configuration per plan, and nobody edits it in the Stripe dashboard:
+
+1. Change the platform or plan value of `billing.payment_methods` (`concordctl admin settings platform-set`, or the plan in `plans.yaml` through a pull request), or override it for one organization (`concordctl admin settings override` with a reason and ticket).
+2. Run `concordctl admin billing sync --dry-run` to see what would change in Stripe, then `concordctl admin billing sync` to apply it. A per-organization override needs no sync: the core passes that organization's methods when it opens Checkout.
+3. The nightly reconciliation runs the same comparison and alerts when a configuration in Stripe differs from the catalog, which means someone changed it in the dashboard. Run the sync to restore it.
+
+Methods that confirm later (SEPA, ACH, bank transfer, net terms) show as pending in the organization's billing view for up to several days; that is not an incident. A payment still pending after 10 days is checked in Stripe.
+
 ## 5. Access, break-glass & staff actions
 
 - **Normal operation needs no cluster access.** Changes go through Git; diagnosis goes through Grafana.

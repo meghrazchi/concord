@@ -120,3 +120,28 @@ The balance is derived from the ledger and never edited. The running `balance_af
 - A grant repeated with the same idempotency key inserts one row.
 - The balance equals the ledger sum.
 - A reversal restores the balance and leaves the original row unchanged.
+
+## Addendum (2026-12-16): payment methods
+
+**Design, not built yet.** Neither the Stripe driver nor any payment method exists. This addendum extends the Stripe addendum above.
+
+**Every method goes through Stripe.** Concord offers the methods Stripe supports and never integrates a second payment provider, so there is one webhook path, one reconciliation and no card or bank details in Concord (point 5):
+
+| Method | Confirms | Notes |
+| :--- | :--- | :--- |
+| Cards, Apple Pay, Google Pay, Link | At once | The default for every paid plan |
+| SEPA Direct Debit | Days later | Accounts billed in EUR |
+| ACH Direct Debit | Days later | Accounts billed in USD |
+| Bank transfer | When the money arrives | Stripe gives each customer its own account number to pay into |
+| PayPal | At once | Only in the countries where Stripe offers it |
+| Invoice with net terms | When the invoice is paid | Sent by Stripe Invoicing; for larger customers |
+
+**Who decides which methods are offered.** The catalog setting `billing.payment_methods` ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md)) is a list of the methods above. The platform value is the default, each plan can narrow or widen it, and staff can override it for one organization (for example, net terms for one customer). Organizations can read it but not change it. Stripe's own payment method settings are never changed by hand in the Stripe dashboard: `concordctl admin billing sync` applies them from the catalog through Stripe's payment method configurations, one per plan, and reports drift ([OPERATIONS.md](../OPERATIONS.md#syncing-stripe-payment-methods-design-not-built-yet)).
+
+**Several methods per customer.** A customer adds methods and chooses the default on the Stripe Customer Portal, which the console opens from Billing and usage. Concord stores no method, only the opaque customer reference. When the default method fails, Stripe retries with the customer's other saved methods before the invoice counts as failed.
+
+**Methods that confirm later.** For SEPA, ACH, bank transfer and invoice terms, the webhook handler maps `payment_intent.processing` to a pending payment, then `payment_intent.succeeded` or `invoice.paid` to `payment_recovered`, and `payment_intent.payment_failed` or `invoice.payment_failed` to `payment_failed`. A pending payment never pauses sending. The grace period (`billing.payment_grace_days`) starts only at `payment_failed`, and an unpaid net-terms invoice counts as failed only after its due date.
+
+**Credits.** A credit purchase uses any method the organization's `billing.payment_methods` allows. The `purchase` entry enters the credit ledger only on `payment_intent.succeeded`, never while the payment is pending, so a debit that fails days later never leaves credits behind. A refunded or disputed purchase adds a `reversal` entry ([credits addendum](#addendum-2026-12-16-credits-and-gift-credits)).
+
+**Verification.** Planned: a `billingtest` case per confirmation path (at once, later, failed later, refunded); a test that a pending payment neither pauses sending nor creates credits; a test that `concordctl admin billing sync` against a fake Stripe makes the configurations match the catalog and reports a configuration changed in the dashboard.
