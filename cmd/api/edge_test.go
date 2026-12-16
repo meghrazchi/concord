@@ -38,6 +38,7 @@ func TestParseRole(t *testing.T) {
 		"api":        {[]string{"--role=api"}, roleAPI, true},
 		"edge":       {[]string{"--role=edge"}, roleEdge, true},
 		"edge split": {[]string{"-role", "edge"}, roleEdge, true},
+		"admin":      {[]string{"--role=admin"}, roleAdmin, true},
 		"unknown":    {[]string{"--role=worker"}, "", false},
 		"bad flag":   {[]string{"--nope"}, "", false},
 		"extra arg":  {[]string{"--role=edge", "x"}, "", false},
@@ -57,6 +58,8 @@ func TestRunRoleErrors(t *testing.T) {
 	assert.Equal(t, service.ExitConfigError, run(context.Background(), []string{"--role=nope"}, map[string]string{}))
 	assert.Equal(t, service.ExitConfigError, run(context.Background(), []string{"--role=edge"}, map[string]string{}),
 		"the edge role requires its own variables")
+	assert.Equal(t, service.ExitConfigError, run(context.Background(), []string{"--role=admin"}, map[string]string{}),
+		"the admin role requires its own variables")
 }
 
 func TestEdgeConfig(t *testing.T) {

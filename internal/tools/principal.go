@@ -38,8 +38,13 @@ type Principal struct {
 	// GrantID is set instead of CredentialID when an OAuth access token
 	// authenticated ("ogr_...").
 	GrantID string
-	// UserID is the user who consented to the OAuth grant ("usr_...").
+	// UserID is the user who consented to the OAuth grant ("usr_..."); for a
+	// staff principal, the roster ID of the staff member.
 	UserID string
+	// StaffRole is the staff role of a staff principal (concord-mcp
+	// --role=admin); empty for every customer principal. Its Scopes are the
+	// permissions of the role (internal/staff).
+	StaffRole string
 }
 
 // ActorID identifies what authenticated: the credential ID of a key or
