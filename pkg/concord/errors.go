@@ -90,6 +90,8 @@ var (
 	ErrLeaseStale              = &Error{Reason: "LEASE_STALE"}               // ErrLeaseStale: the lease of a scheduled run was replaced.
 	ErrScheduleState           = &Error{Reason: "SCHEDULE_STATE_CONFLICT"}   // ErrScheduleState: the schedule status does not allow the change.
 	ErrCampaignState           = &Error{Reason: "CAMPAIGN_STATE_CONFLICT"}   // ErrCampaignState: the campaign status does not allow the change.
+	ErrSettingOutOfRange       = &Error{Reason: "SETTING_OUT_OF_RANGE"}      // ErrSettingOutOfRange: the value is outside the plan's allowed range.
+	ErrSettingNotEditable      = &Error{Reason: "SETTING_NOT_EDITABLE"}      // ErrSettingNotEditable: the catalog does not let the caller change the setting.
 	ErrTrackingNotReady        = &Error{Reason: "TRACKING_NOT_READY"}        // ErrTrackingNotReady: tracking host not verified or certificate not installed.
 	ErrTemplateInvalid         = &Error{Reason: "TEMPLATE_INVALID"}          // ErrTemplateInvalid: the template does not compile, breaks a limit or renders unsafe HTML.
 	ErrTemplateNotFound        = &Error{Reason: "TEMPLATE_NOT_FOUND"}        // ErrTemplateNotFound: no such template, or no published version.

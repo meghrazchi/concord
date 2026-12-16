@@ -40,8 +40,12 @@ const (
 	ScheduleState       Reason = "SCHEDULE_STATE_CONFLICT"
 	CampaignState       Reason = "CAMPAIGN_STATE_CONFLICT"
 	TrackingNotReady    Reason = "TRACKING_NOT_READY"
-	TemplateInvalid     Reason = "TEMPLATE_INVALID"
-	TemplateNotFound    Reason = "TEMPLATE_NOT_FOUND"
+	// SettingOutOfRange: a settings value is outside the range the plan allows.
+	SettingOutOfRange Reason = "SETTING_OUT_OF_RANGE"
+	// SettingNotEditable: the catalog does not let the caller change this setting.
+	SettingNotEditable Reason = "SETTING_NOT_EDITABLE"
+	TemplateInvalid    Reason = "TEMPLATE_INVALID"
+	TemplateNotFound   Reason = "TEMPLATE_NOT_FOUND"
 	// TemplateVariableMissing: a send did not supply every variable of the template.
 	TemplateVariableMissing Reason = "TEMPLATE_VARIABLE_MISSING"
 	Suppressed              Reason = "SUPPRESSED"
@@ -161,6 +165,14 @@ var table = []Info{
 	{
 		CampaignState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
 		"The campaign's status does not allow this change; read it first: only a draft can be edited, and a finished (completed, canceled or failed) campaign cannot be scheduled, paused, resumed or canceled again.",
+	},
+	{
+		SettingOutOfRange, connect.CodeFailedPrecondition, 422, smtpBadArguments, false,
+		"Send a value inside the range named in the error detail: the plan's allowed range for this setting.",
+	},
+	{
+		SettingNotEditable, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
+		"The catalog does not let organizations change this setting, or a staff override is in force; the error detail names the source.",
 	},
 	{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
