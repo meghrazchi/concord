@@ -106,9 +106,10 @@ service AdminService {
   // INVALID_ARGUMENT.
   rpc ListOrganizationCreditLedger(ListOrganizationCreditLedgerRequest) returns (ListOrganizationCreditLedgerResponse) {}
   // SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-  // to the billing provider, one configuration per plan, and reports the
-  // plans whose configuration differed. With dry_run nothing changes. It is
-  // idempotent. Errors: NOT_FOUND when this deployment has no hosted
+  // to the billing provider, one configuration per plan, and the catalog's
+  // prices (plans.yaml prices_cents) as provider products and prices found
+  // by lookup key, and reports what differed. With dry_run nothing changes.
+  // It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
   // billing; UNAVAILABLE when the provider fails.
   rpc SyncBillingPaymentMethods(SyncBillingPaymentMethodsRequest) returns (SyncBillingPaymentMethodsResponse) {}
 }
@@ -128,6 +129,10 @@ message SyncBillingPaymentMethodsResponse {
   repeated BillingDrift drift = 1;
   // True when the differences were applied (not a dry run).
   bool applied = 2;
+  // One entry per price that was missing at the provider or whose amount
+  // differed (a new price takes the lookup key and the old one is archived;
+  // applied unless dry_run).
+  repeated BillingDrift price_drift = 3;
 }
 
 // StaffDomainDispute is a dispute as platform staff see it.

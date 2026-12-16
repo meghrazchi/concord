@@ -9,12 +9,18 @@
 #   mcp_hourly_budget       recipients one MCP credential may send to per hour
 #   max_body_retention_days upper bound of the transactional body retention
 #
-#   stripe_prices           Stripe Price ID per billing interval (monthly,
-#                           yearly). A plan that is bought needs a monthly one
-#                           when the stripe billing driver is on; free and
-#                           restricted have none. Set when prices are decided
-#                           (PLAN.md risk 6). Ids look like price_1Abc...
-#   stripe_usage_price      the metered Stripe Price ID added to the subscription
+#   prices_cents            price per billing interval (monthly, yearly) in the
+#                           smallest unit of `currency` (cents for usd). A
+#                           plan that is bought needs a monthly one when the
+#                           stripe billing driver is on; free and restricted
+#                           have none. `concordctl admin billing sync` creates
+#                           the Stripe products and prices from these amounts;
+#                           Stripe prices are found by lookup key
+#                           concord_<plan>_<interval>_v<price_version>, never
+#                           by ID (ADR-027 addendum 2026-12-16).
+#   metered_usage           true adds a metered usage price at a unit price of
+#                           zero (usage is reported to Stripe, never charged;
+#                           there is no overage)
 #   payment_methods         the payment methods the plan offers (card,
 #                           sepa_debit, us_bank_account, bank_transfer, paypal,
 #                           invoice); empty means the platform value of the
@@ -25,6 +31,11 @@
 version: 1
 default_plan: free
 restricted_plan: restricted
+# currency of every price (ISO 4217, lower case); price_version is in every
+# lookup key and is bumped only for a change Stripe cannot make to a price
+# (currency or interval), never for a new amount.
+currency: usd
+price_version: 1
 plans:
   free:
     daily_sends: 1000
@@ -33,12 +44,16 @@ plans:
     mcp_hourly_budget: 50
     max_body_retention_days: 30
   starter:
+    prices_cents: {monthly: 2900, yearly: 29000}
+    metered_usage: true
     daily_sends: 10000
     mailboxes: 10
     storage_bytes: 10737418240
     mcp_hourly_budget: 200
     max_body_retention_days: 60
   growth:
+    prices_cents: {monthly: 14900, yearly: 149000}
+    metered_usage: true
     payment_methods: [card, sepa_debit, us_bank_account]
     daily_sends: 100000
     mailboxes: 100
@@ -46,6 +61,8 @@ plans:
     mcp_hourly_budget: 1000
     max_body_retention_days: 90
   scale:
+    prices_cents: {monthly: 69900, yearly: 699000}
+    metered_usage: true
     payment_methods: [card, sepa_debit, us_bank_account, bank_transfer, invoice]
     daily_sends: 1000000
     mailboxes: 1000

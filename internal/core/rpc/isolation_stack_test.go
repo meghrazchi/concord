@@ -476,7 +476,7 @@ plans:
     storage_bytes: 1048576
     mcp_hourly_budget: 50
     max_body_retention_days: 60
-    stripe_prices: {monthly: price_StarterM1}
+    prices_cents: {monthly: 2900}
 `
 
 // newIsolationBilling builds the billing service over the identity stack's

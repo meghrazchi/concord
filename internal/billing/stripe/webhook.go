@@ -157,7 +157,7 @@ type eventObject struct {
 	Items            struct {
 		Data []struct {
 			Price struct {
-				ID string `json:"id"`
+				Product string `json:"product"`
 			} `json:"price"`
 		} `json:"data"`
 	} `json:"items"`
@@ -283,11 +283,11 @@ func (p *Provider) mapSubscription(result *billing.Event, object eventObject) {
 		result.Type = billing.EventPlanEnded
 	case "active", "trialing", "past_due", "unpaid":
 		result.Type = billing.EventPlanChanged
-		if p.cfg.PlanForPrice == nil {
+		if p.cfg.PlanForProduct == nil {
 			return
 		}
 		for _, item := range object.Items.Data {
-			if name, ok := p.cfg.PlanForPrice(item.Price.ID); ok {
+			if name, ok := p.cfg.PlanForProduct(item.Price.Product); ok {
 				result.Plan = name
 				return
 			}

@@ -74,8 +74,16 @@ func wantedPreferences(methods []string) map[string]string {
 // methods differ from its plan's) they are passed as payment_method_types;
 // otherwise the plan's payment method configuration decides.
 func (p *Provider) CreateCheckoutURL(ctx context.Context, request billing.CheckoutRequest) (string, error) {
-	if request.CustomerRef == "" || request.PriceID == "" || request.SuccessURL == "" || request.CancelURL == "" {
-		return "", errors.New("stripe: a checkout needs a customer, a price and both return URLs")
+	if request.CustomerRef == "" || request.PriceKey == "" || request.SuccessURL == "" || request.CancelURL == "" {
+		return "", errors.New("stripe: a checkout needs a customer, a price key and both return URLs")
+	}
+	keys := []string{request.PriceKey}
+	if request.UsagePriceKey != "" {
+		keys = append(keys, request.UsagePriceKey)
+	}
+	priceIDs, err := p.priceIDs(ctx, keys...)
+	if err != nil {
+		return "", err
 	}
 	form := url.Values{}
 	form.Set("mode", "subscription")
@@ -83,10 +91,10 @@ func (p *Provider) CreateCheckoutURL(ctx context.Context, request billing.Checko
 	form.Set("success_url", request.SuccessURL)
 	form.Set("cancel_url", request.CancelURL)
 	form.Set("client_reference_id", request.CustomerRef)
-	form.Set("line_items[0][price]", request.PriceID)
+	form.Set("line_items[0][price]", priceIDs[request.PriceKey])
 	form.Set("line_items[0][quantity]", "1")
-	if request.UsagePriceID != "" {
-		form.Set("line_items[1][price]", request.UsagePriceID)
+	if request.UsagePriceKey != "" {
+		form.Set("line_items[1][price]", priceIDs[request.UsagePriceKey])
 	}
 	if len(request.PaymentMethods) > 0 {
 		if err := setExplicitMethods(form, request.PaymentMethods, p.cfg.BankTransferType); err != nil {

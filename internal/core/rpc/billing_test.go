@@ -125,7 +125,13 @@ func TestEdgeService_billingWebhookFailures(t *testing.T) {
 type fakeStaffBilling struct {
 	dryRun bool
 	result billingaccount.SyncResult
+	prices []billing.Drift
 	err    error
+}
+
+func (f *fakeStaffBilling) SyncPrices(_ context.Context, dryRun bool) ([]billing.Drift, error) {
+	f.dryRun = dryRun
+	return f.prices, f.err
 }
 
 func (f *fakeStaffBilling) SyncPaymentMethods(_ context.Context, dryRun bool) (billingaccount.SyncResult, error) {
@@ -152,7 +158,7 @@ func TestAdminService_syncsBillingPaymentMethods(t *testing.T) {
 	t.Parallel()
 	fake := &fakeStaffBilling{result: billingaccount.SyncResult{
 		Applied: false, Drift: []billing.Drift{{Plan: "growth", Kind: billing.DriftChanged, Detail: "want [card], have [card sepa_debit]"}},
-	}}
+	}, prices: []billing.Drift{{Plan: "starter", Kind: billing.DriftMissing, Detail: "price concord_starter_monthly_v1"}}}
 	admin := billingAdminClient(t, fake)
 
 	got, err := admin.SyncBillingPaymentMethods(t.Context(), withToken(&corev1.SyncBillingPaymentMethodsRequest{StaffId: "staff_ada", DryRun: true}, adminToken))
@@ -163,6 +169,9 @@ func TestAdminService_syncsBillingPaymentMethods(t *testing.T) {
 	require.Len(t, got.Msg.GetDrift(), 1)
 	assert.Equal(t, "growth", got.Msg.GetDrift()[0].GetPlan())
 	assert.Equal(t, billing.DriftChanged, got.Msg.GetDrift()[0].GetKind())
+	require.Len(t, got.Msg.GetPriceDrift(), 1)
+	assert.Equal(t, "starter", got.Msg.GetPriceDrift()[0].GetPlan())
+	assert.Equal(t, billing.DriftMissing, got.Msg.GetPriceDrift()[0].GetKind())
 
 	_, err = admin.SyncBillingPaymentMethods(t.Context(), withToken(&corev1.SyncBillingPaymentMethodsRequest{StaffId: "staff_ada"}, "wrong"))
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))

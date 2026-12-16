@@ -20,8 +20,8 @@ const webhookSecret = "whsec_current"
 
 var fixedNow = time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 
-func plansByPrice(priceID string) (string, bool) {
-	plan, ok := map[string]string{"price_starter": "starter", "price_growth": "growth", "price_growth_usage": "growth"}[priceID]
+func plansByProduct(productID string) (string, bool) {
+	plan, ok := map[string]string{"concord_starter": "starter", "concord_growth": "growth"}[productID]
 	return plan, ok
 }
 
@@ -31,7 +31,7 @@ func newDriver(t *testing.T, fake *stripetest.Server, secrets ...string) *stripe
 		secrets = []string{webhookSecret}
 	}
 	driver, err := stripe.New(stripe.Config{
-		APIKey: stripetest.APIKey, WebhookSecrets: secrets, PlanForPrice: plansByPrice, BaseURL: fake.URL,
+		APIKey: stripetest.APIKey, WebhookSecrets: secrets, PlanForProduct: plansByProduct, BaseURL: fake.URL,
 		HTTPClient: fake.Client(), Now: func() time.Time { return fixedNow },
 	})
 	require.NoError(t, err)
@@ -50,7 +50,7 @@ func TestContract(t *testing.T) {
 
 func TestHostedPagesContract(t *testing.T) {
 	t.Parallel()
-	fake := stripetest.New(t)
+	fake, _, _ := fakeWithStarterPrices(t)
 	billingtest.RunHostedPages(t, newDriver(t, fake), func(plan string, methods []string) {
 		// The contract names catalog methods; the dashboard edit works on Stripe types.
 		var on []string
@@ -92,7 +92,7 @@ func stripeEvent(spec billingtest.EventSpec) []byte {
 	case billing.EventPlanChanged:
 		eventType = "customer.subscription.updated"
 		object["status"] = "active"
-		object["items"] = map[string]any{"data": []any{map[string]any{"price": map[string]any{"id": "price_" + spec.Plan}}}}
+		object["items"] = map[string]any{"data": []any{map[string]any{"price": map[string]any{"product": "concord_" + spec.Plan}}}}
 	case billing.EventPlanEnded:
 		eventType = "customer.subscription.deleted"
 	}

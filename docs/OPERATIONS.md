@@ -402,13 +402,20 @@ The Stripe driver ([ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-b
 3. Watch `concord_billing_webhook_signature_failures_total` (alert `ConcordBillingWebhookSignatureFailures`) until the pods run on the new secret. Stripe retries a failed delivery, so no event is lost.
 4. After a day, let the old secret expire in Stripe. Rotate `api_key` the same way: create a new restricted key, update OpenBao, roll the pods, then revoke the old key. A failed export pass after a rotation means the old key was revoked first.
 
-### Syncing Stripe payment methods (design, not built yet)
+### Syncing Stripe payment methods and prices
 
 The methods each plan offers are the catalog setting `billing.payment_methods` ([ADR-027 payment methods addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-payment-methods)). Stripe holds one payment method configuration per plan, and nobody edits it in the Stripe dashboard:
 
 1. Change the platform or plan value of `billing.payment_methods` (`concordctl admin settings platform-set`, or the plan in `plans.yaml` through a pull request), or override it for one organization (`concordctl admin settings override` with a reason and ticket).
-2. Run `concordctl admin billing sync --dry-run` to see what would change in Stripe, then `concordctl admin billing sync` to apply it. A per-organization override needs no sync: the core passes that organization's methods when it opens Checkout.
+2. Run `concordctl admin billing sync --dry-run` to see what would change in Stripe, then `concordctl admin billing sync` to apply it. The same command syncs prices (below). A per-organization override needs no sync: the core passes that organization's methods when it opens Checkout.
 3. The nightly reconciliation runs the same comparison and alerts when a configuration in Stripe differs from the catalog, which means someone changed it in the dashboard. Run the sync to restore it.
+
+**Stripe products and prices.** The amounts are `prices_cents` in `internal/core/plan/plans.yaml` (usd; ADR-027 addendum "prices by lookup key"). Nobody creates a price in the Stripe dashboard and no Price ID is configured: the core finds each price by its lookup key `concord_<plan>_<monthly|yearly|usage>_v<price_version>`.
+
+1. First setup, or after editing `prices_cents` through a pull request: run `concordctl admin billing sync --dry-run`. A new deployment lists the meter, a product per plan and each price as `missing`; a changed amount is listed as `changed` with the old and new amount.
+2. Run `concordctl admin billing sync`. A missing product, meter or price is created. A changed amount creates a new price that takes the lookup key, and the old price is archived: customers already subscribed keep what they pay, new checkouts use the new amount. Running it again changes nothing. The Stripe key (`api_key` in OpenBao) must be allowed to write Products, Prices and Billing meters.
+3. Each core replica caches a lookup key for 5 minutes, so a new amount reaches every replica within that time. A checkout that fails with 503 and "run concordctl admin billing sync" in the core log means a key is not held by an active price: run the sync.
+4. Bump `price_version` only for a change a price cannot take by transfer (currency or interval), then sync; the old keys stay on archived prices.
 
 When a payment fails, the organization keeps its plan for `billing.payment_grace_days` (default 7) and then moves to the `restricted` plan until a payment succeeds; nothing is deleted, and an invoice with net terms fails only after its due date. The alerts and what to do for each are in [the billing payments runbook](./runbooks/billing-payments.md).
 
@@ -457,7 +464,7 @@ Decision: [ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.m
 2. The core inserts a `gift` row in `credit_ledger` and an `audit_logs` row with `actor_type = staff`, in one transaction. The organization sees both in its Billing and usage menu and its audit log.
 3. **A mistake is never edited.** The table rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role. To correct a grant, choose Reverse on the entry, with a reason and ticket. This inserts a `reversal` entry that references the original.
 4. `ConcordCreditStaffEntryWithoutAudit` fires on a ledger row from staff without a matching audit row, and `ConcordCreditLedgerMismatch` when a balance differs from its entries. Both are checked every `CONCORD_CREDITS_INTERVAL` (1 to 5 minutes, default 5); see [the runbook](./runbooks/credits.md).
-5. Not built: the reconciliation of the ledger balance with Stripe, which waits for `usage` entries and the Stripe customer balance (no prices in `plans.yaml` yet).
+5. Not built: the reconciliation of the ledger balance with Stripe, which waits for `usage` entries and the Stripe customer balance (`plans.yaml` has prices since 2026-12-16, but no `usage` entries exist yet).
 
 ## 6. Capacity & cost
 

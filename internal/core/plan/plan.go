@@ -7,11 +7,13 @@ package plan
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed" // plans.yaml ships inside the binary.
 	"errors"
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -42,17 +44,47 @@ const (
 	IntervalYearly  = "yearly"
 )
 
-// Billing holds what ties a plan to the billing provider (ADR-027
-// addendum 2026-12-16): the provider's Price IDs, so the provider stays a
-// mapping and plans.yaml stays the source of limits. The free and the
-// restricted plans have none.
+// Billing holds what a plan costs (ADR-027 addendum 2026-12-16, prices by
+// lookup key): amounts, not provider IDs, so plans.yaml stays the source of
+// both limits and prices and the provider is only a mapping. The free and
+// the restricted plans have none.
 type Billing struct {
-	// Prices maps a billing interval (monthly, yearly) to a Stripe Price ID.
-	Prices map[string]string `yaml:"stripe_prices"`
-	// UsagePrice is the metered Stripe Price ID added to the subscription;
-	// empty when the plan has none.
-	UsagePrice string `yaml:"stripe_usage_price"`
+	// PricesCents maps a billing interval (monthly, yearly) to the price in
+	// the smallest unit of the catalog currency (cents for usd).
+	PricesCents map[string]int64 `yaml:"prices_cents"`
+	// MeteredUsage adds a metered usage price at a unit price of zero: usage
+	// is reported to the provider, never charged (there is no overage).
+	MeteredUsage bool `yaml:"metered_usage"`
 }
+
+const (
+	// DefaultCurrency is the catalog currency when plans.yaml names none.
+	DefaultCurrency = "usd"
+	// maxPriceCents is Stripe's largest unit amount (99,999,999).
+	maxPriceCents = 99_999_999
+	// maxPriceVersion bounds price_version so a lookup key stays short.
+	maxPriceVersion = 999
+	// UsagePriceKind is the interval slot of a plan's metered usage price in
+	// a lookup key.
+	UsagePriceKind = "usage"
+	// ProductIDPrefix starts the provider product of every plan.
+	ProductIDPrefix = "concord_"
+)
+
+var (
+	currencyPattern = regexp.MustCompile(`^[a-z]{3}$`)
+	// planKeyPattern is what a plan name may hold to be part of a lookup key
+	// and a product ID.
+	planKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	// LookupKeyPattern is the shape of every lookup key the catalog derives:
+	// concord_<plan>_<monthly|yearly|usage>_v<version>.
+	LookupKeyPattern = regexp.MustCompile(`^concord_[a-z][a-z0-9-]{0,31}_(monthly|yearly|usage)_v[1-9][0-9]{0,2}$`)
+)
+
+// ProductID is the provider product that holds the prices of a plan. It is
+// stable, so the provider's events name the plan by it whatever price a
+// subscription holds.
+func ProductID(planName string) string { return ProductIDPrefix + planName }
 
 // Plan is a named set of limits.
 type Plan struct {
@@ -60,7 +92,7 @@ type Plan struct {
 	Name string
 	// Limits are the plan's limits.
 	Limits
-	// Billing is the plan's provider Prices.
+	// Billing is what the plan costs.
 	Billing
 	// PaymentMethods are the methods the plan offers, narrowing or widening
 	// the platform's billing.payment_methods; empty means the platform
@@ -76,10 +108,17 @@ type entry struct {
 }
 
 type file struct {
-	Version        int              `yaml:"version"`
-	DefaultPlan    string           `yaml:"default_plan"`
-	RestrictedPlan string           `yaml:"restricted_plan"`
-	Plans          map[string]entry `yaml:"plans"`
+	Version        int    `yaml:"version"`
+	DefaultPlan    string `yaml:"default_plan"`
+	RestrictedPlan string `yaml:"restricted_plan"`
+	// Currency is the lower-case ISO 4217 code of every price; usd when
+	// omitted.
+	Currency string `yaml:"currency"`
+	// PriceVersion is the version in every lookup key; 1 when omitted. It is
+	// bumped only when a price changes in a way a provider cannot edit
+	// (currency, interval), never for a new amount.
+	PriceVersion int              `yaml:"price_version"`
+	Plans        map[string]entry `yaml:"plans"`
 }
 
 // Catalog is an immutable set of plans.
@@ -87,6 +126,8 @@ type Catalog struct {
 	plans          map[string]Plan
 	defaultPlan    string
 	restrictedPlan string
+	currency       string
+	priceVersion   int
 }
 
 // Default returns the catalog shipped with the core (plans.yaml).
@@ -103,8 +144,17 @@ func Parse(data []byte) (*Catalog, error) {
 	if parsed.Version != 1 {
 		return nil, fmt.Errorf("plan: unsupported plans file version %d", parsed.Version)
 	}
-	catalog := &Catalog{plans: make(map[string]Plan, len(parsed.Plans)), defaultPlan: parsed.DefaultPlan, restrictedPlan: parsed.RestrictedPlan}
+	catalog := &Catalog{
+		plans: make(map[string]Plan, len(parsed.Plans)), defaultPlan: parsed.DefaultPlan, restrictedPlan: parsed.RestrictedPlan,
+		currency: cmp.Or(parsed.Currency, DefaultCurrency), priceVersion: cmp.Or(parsed.PriceVersion, 1),
+	}
 	var errs []error
+	if !currencyPattern.MatchString(catalog.currency) {
+		errs = append(errs, fmt.Errorf("plan: currency %q must be a lower-case ISO 4217 code", catalog.currency))
+	}
+	if catalog.priceVersion < 1 || catalog.priceVersion > maxPriceVersion {
+		errs = append(errs, fmt.Errorf("plan: price_version must be between 1 and %d", maxPriceVersion))
+	}
 	for name, planEntry := range parsed.Plans {
 		if err := validate(name, planEntry.Limits); err != nil {
 			errs = append(errs, err)
@@ -128,21 +178,22 @@ func Parse(data []byte) (*Catalog, error) {
 	return catalog, nil
 }
 
-// priceIDPattern is the shape of a Stripe Price ID.
-var priceIDPattern = regexp.MustCompile(`^price_[A-Za-z0-9]{6,64}$`)
-
 // validateBilling checks one plan's prices and payment methods.
 func validateBilling(name string, planEntry entry) error {
-	for interval, priceID := range planEntry.Prices {
-		if interval != IntervalMonthly && interval != IntervalYearly {
-			return fmt.Errorf("plan %q: stripe_prices has the unknown interval %q (monthly, yearly)", name, interval)
-		}
-		if !priceIDPattern.MatchString(priceID) {
-			return fmt.Errorf("plan %q: stripe_prices.%s is not a Stripe Price ID", name, interval)
-		}
+	hasPrices := len(planEntry.PricesCents) > 0
+	if hasPrices && !planKeyPattern.MatchString(name) {
+		return fmt.Errorf("plan %q: a plan with prices needs a name of lower-case letters, digits and hyphens (it is part of the lookup key)", name)
 	}
-	if planEntry.UsagePrice != "" && !priceIDPattern.MatchString(planEntry.UsagePrice) {
-		return fmt.Errorf("plan %q: stripe_usage_price is not a Stripe Price ID", name)
+	if planEntry.MeteredUsage && !hasPrices {
+		return fmt.Errorf("plan %q: metered_usage needs prices_cents", name)
+	}
+	for interval, cents := range planEntry.PricesCents {
+		if interval != IntervalMonthly && interval != IntervalYearly {
+			return fmt.Errorf("plan %q: prices_cents has the unknown interval %q (monthly, yearly)", name, interval)
+		}
+		if cents <= 0 || cents > maxPriceCents {
+			return fmt.Errorf("plan %q: prices_cents.%s must be between 1 and %d", name, interval, maxPriceCents)
+		}
 	}
 	seen := map[string]bool{}
 	for _, method := range planEntry.PaymentMethods {
@@ -158,78 +209,92 @@ func validateBilling(name string, planEntry entry) error {
 }
 
 // validatePrices checks what spans plans: the free and restricted plans
-// carry no prices (they are not bought), and a Price ID names one plan.
+// carry no prices (they are not bought), and every derived lookup key has
+// the expected shape.
 func (c *Catalog) validatePrices(parsed file) []error {
 	var errs []error
-	owner := map[string]string{}
 	names := make([]string, 0, len(parsed.Plans))
 	for name := range parsed.Plans {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		planEntry := parsed.Plans[name]
-		ids := make([]string, 0, 3)
-		for _, interval := range []string{IntervalMonthly, IntervalYearly} {
-			if id := planEntry.Prices[interval]; id != "" {
-				ids = append(ids, id)
+		priced := parsed.Plans[name]
+		if (len(priced.PricesCents) > 0 || priced.MeteredUsage) && (name == parsed.DefaultPlan || name == parsed.RestrictedPlan) {
+			errs = append(errs, fmt.Errorf("plan %q: the default and the restricted plan are not bought, so they carry no prices", name))
+		}
+		for _, key := range c.lookupKeysOf(name) {
+			if !LookupKeyPattern.MatchString(key) {
+				errs = append(errs, fmt.Errorf("plan %q: the lookup key %q does not match %s", name, key, LookupKeyPattern))
 			}
-		}
-		if planEntry.UsagePrice != "" {
-			ids = append(ids, planEntry.UsagePrice)
-		}
-		if len(ids) > 0 && (name == parsed.DefaultPlan || name == parsed.RestrictedPlan) {
-			errs = append(errs, fmt.Errorf("plan %q: the default and the restricted plan are not bought, so they carry no Stripe prices", name))
-		}
-		for _, id := range ids {
-			if other, taken := owner[id]; taken && other != name {
-				errs = append(errs, fmt.Errorf("plan %q: Stripe price %s already belongs to plan %q", name, id, other))
-			}
-			owner[id] = name
 		}
 	}
 	return errs
 }
 
+// lookupKeysOf lists every lookup key of a plan (unvalidated plans give
+// none).
+func (c *Catalog) lookupKeysOf(name string) []string {
+	found, ok := c.plans[name]
+	if !ok {
+		return nil
+	}
+	var keys []string
+	for _, interval := range []string{IntervalMonthly, IntervalYearly} {
+		if found.PricesCents[interval] > 0 {
+			keys = append(keys, c.PriceLookupKey(name, interval))
+		}
+	}
+	if found.MeteredUsage {
+		keys = append(keys, c.PriceLookupKey(name, UsagePriceKind))
+	}
+	return keys
+}
+
+// Currency is the lower-case ISO 4217 code of every price.
+func (c *Catalog) Currency() string { return c.currency }
+
+// PriceLookupKey is the provider lookup key of a plan's price:
+// concord_<plan>_<monthly|yearly|usage>_v<price_version>. The provider
+// resolves it to the price that is current, so the code holds no price ID.
+func (c *Catalog) PriceLookupKey(planName, kind string) string {
+	return fmt.Sprintf("concord_%s_%s_v%d", planName, kind, c.priceVersion)
+}
+
 // RequireStripePrices checks that billing through Stripe can work: every
 // plan that is bought (not the default and not the restricted one) has a
-// monthly Stripe Price ID. The core calls it at start when the Stripe driver
-// is on; a deployment without Stripe does not need prices.
+// monthly price. The core calls it at start when the Stripe driver is on; a
+// deployment without Stripe does not need prices.
 func (c *Catalog) RequireStripePrices() error {
 	var errs []error
 	for _, name := range c.Names() {
 		if name == c.defaultPlan || name == c.restrictedPlan {
 			continue
 		}
-		if c.plans[name].Prices[IntervalMonthly] == "" {
-			errs = append(errs, fmt.Errorf("plan %q has no stripe_prices.monthly in plans.yaml", name))
+		if c.plans[name].PricesCents[IntervalMonthly] == 0 {
+			errs = append(errs, fmt.Errorf("plan %q has no prices_cents.monthly in plans.yaml", name))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// PlanForPrice returns the plan a Stripe Price ID belongs to.
-func (c *Catalog) PlanForPrice(priceID string) (string, bool) {
-	if priceID == "" {
+// PlanForProduct returns the plan a provider product (ProductID) belongs
+// to.
+func (c *Catalog) PlanForProduct(productID string) (string, bool) {
+	name, found := strings.CutPrefix(productID, ProductIDPrefix)
+	if !found {
 		return "", false
 	}
-	for name, candidate := range c.plans {
-		if candidate.UsagePrice == priceID {
-			return name, true
-		}
-		for _, id := range candidate.Prices {
-			if id == priceID {
-				return name, true
-			}
-		}
+	if _, known := c.plans[name]; !known || len(c.plans[name].PricesCents) == 0 {
+		return "", false
 	}
-	return "", false
+	return name, true
 }
 
 // Purchasable reports whether the plan can be bought: it has a monthly
-// Stripe Price ID.
+// price.
 func (c *Catalog) Purchasable(name string) bool {
-	return c.plans[name].Prices[IntervalMonthly] != ""
+	return c.plans[name].PricesCents[IntervalMonthly] > 0
 }
 
 func validate(name string, limits Limits) error {

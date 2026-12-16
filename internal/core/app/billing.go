@@ -155,7 +155,7 @@ func buildBillingProvider(cfg Config, clk clock.Clock, plans *plan.Catalog) (bil
 			return nil, nil, fmt.Errorf("app: CONCORD_BILLING_DRIVER=stripe needs a Stripe price for every plan that is sold: %w", err)
 		}
 		provider, err := billingstripe.New(billingstripe.Config{
-			APIKey: cfg.StripeAPIKey, WebhookSecrets: cfg.stripeWebhookSecrets(), PlanForPrice: plans.PlanForPrice, Now: clk.Now,
+			APIKey: cfg.StripeAPIKey, WebhookSecrets: cfg.stripeWebhookSecrets(), PlanForProduct: plans.PlanForProduct, Now: clk.Now,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("app: stripe billing driver: %w", err)

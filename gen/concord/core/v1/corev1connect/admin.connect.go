@@ -174,9 +174,10 @@ type AdminServiceClient interface {
 	// INVALID_ARGUMENT.
 	ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error)
 	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-	// to the billing provider, one configuration per plan, and reports the
-	// plans whose configuration differed. With dry_run nothing changes. It is
-	// idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// to the billing provider, one configuration per plan, and the catalog's
+	// prices (plans.yaml prices_cents) as provider products and prices found
+	// by lookup key, and reports what differed. With dry_run nothing changes.
+	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
 	// billing; UNAVAILABLE when the provider fails.
 	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
@@ -482,9 +483,10 @@ type AdminServiceHandler interface {
 	// INVALID_ARGUMENT.
 	ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error)
 	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-	// to the billing provider, one configuration per plan, and reports the
-	// plans whose configuration differed. With dry_run nothing changes. It is
-	// idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// to the billing provider, one configuration per plan, and the catalog's
+	// prices (plans.yaml prices_cents) as provider products and prices found
+	// by lookup key, and reports what differed. With dry_run nothing changes.
+	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
 	// billing; UNAVAILABLE when the provider fails.
 	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
