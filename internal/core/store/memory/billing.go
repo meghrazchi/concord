@@ -20,21 +20,37 @@ type billingKey struct {
 	revision int
 }
 
-// billingTables holds billing_exports and billing_customers.
+// billingTables holds billing_exports, billing_customers,
+// billing_payment_state and the platform table billing_webhook_events.
 type billingTables struct {
 	exports   map[billingKey]model.BillingExport
 	keys      map[string]struct{}
-	customers map[model.OrgID]string
+	customers map[model.OrgID]billingCustomer
+	states    map[model.OrgID]model.BillingPaymentState
+	events    map[billingEventKey]time.Time
 }
+
+// billingCustomer is one billing_customers row.
+type billingCustomer struct {
+	ref      string
+	provider string
+}
+
+// billingEventKey identifies a provider event.
+type billingEventKey struct{ provider, id string }
 
 func newBillingTables() billingTables {
 	return billingTables{
-		exports: map[billingKey]model.BillingExport{}, keys: map[string]struct{}{}, customers: map[model.OrgID]string{},
+		exports: map[billingKey]model.BillingExport{}, keys: map[string]struct{}{}, customers: map[model.OrgID]billingCustomer{},
+		states: map[model.OrgID]model.BillingPaymentState{}, events: map[billingEventKey]time.Time{},
 	}
 }
 
 func (t billingTables) clone() billingTables {
-	return billingTables{exports: maps.Clone(t.exports), keys: maps.Clone(t.keys), customers: maps.Clone(t.customers)}
+	return billingTables{
+		exports: maps.Clone(t.exports), keys: maps.Clone(t.keys), customers: maps.Clone(t.customers),
+		states: maps.Clone(t.states), events: maps.Clone(t.events),
+	}
 }
 
 // removeOrganization deletes the organization's rows, like ON DELETE CASCADE.
@@ -46,6 +62,7 @@ func (t billingTables) removeOrganization(id model.OrgID) {
 		}
 	}
 	delete(t.customers, id)
+	delete(t.states, id)
 }
 
 // ListBillingBalances implements ports.BillingStore.
@@ -129,11 +146,11 @@ func (s *view) GetBillingCustomer(ctx context.Context, orgID model.OrgID) (strin
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ref, ok := s.billing.customers[orgID]
+	customer, ok := s.billing.customers[orgID]
 	if !ok {
 		return "", notFound("billing customer")
 	}
-	return ref, nil
+	return customer.ref, nil
 }
 
 // SetBillingCustomer implements ports.BillingStore.
@@ -152,6 +169,143 @@ func (s *view) SetBillingCustomer(ctx context.Context, orgID model.OrgID, custom
 	if err := s.requireOrg(orgID); err != nil {
 		return err
 	}
-	s.billing.customers[orgID] = customerRef
+	s.billing.customers[orgID] = billingCustomer{ref: customerRef, provider: provider}
 	return nil
+}
+
+// FindBillingCustomerOrg implements ports.BillingStore.
+func (s *view) FindBillingCustomerOrg(ctx context.Context, provider, customerRef string) (model.OrgID, error) {
+	if err := s.live(ctx); err != nil {
+		return "", err
+	}
+	if provider == "" || customerRef == "" {
+		return "", model.Invalid("customer", "provider and reference are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var found model.OrgID
+	for orgID, customer := range s.billing.customers {
+		if customer.ref == customerRef && customer.provider == provider && (s.tenant == "" || orgID == s.tenant) && (found == "" || orgID < found) {
+			found = orgID
+		}
+	}
+	if found == "" {
+		return "", notFound("billing customer")
+	}
+	return found, nil
+}
+
+// GetBillingPaymentState implements ports.BillingStore.
+func (s *view) GetBillingPaymentState(ctx context.Context, orgID model.OrgID) (model.BillingPaymentState, error) {
+	if err := s.begin(ctx, orgID); err != nil {
+		return model.BillingPaymentState{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	state, ok := s.billing.states[orgID]
+	if !ok {
+		return model.BillingPaymentState{}, notFound("billing payment state")
+	}
+	return state, nil
+}
+
+// PutBillingPaymentState implements ports.BillingStore.
+func (s *view) PutBillingPaymentState(ctx context.Context, orgID model.OrgID, state model.BillingPaymentState) error {
+	if err := s.begin(ctx, orgID); err != nil {
+		return err
+	}
+	if err := state.Validate(); err != nil {
+		return err //nolint:wrapcheck // names the field
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireOrg(orgID); err != nil {
+		return err
+	}
+	state.OrgID = orgID
+	s.billing.states[orgID] = state
+	return nil
+}
+
+// DeleteBillingPaymentState implements ports.BillingStore.
+func (s *view) DeleteBillingPaymentState(ctx context.Context, orgID model.OrgID) error {
+	if err := s.begin(ctx, orgID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.billing.states, orgID)
+	return nil
+}
+
+// ListBillingPaymentStates implements ports.BillingStore.
+func (s *view) ListBillingPaymentStates(ctx context.Context, status string, afterOrg model.OrgID, limit int) ([]model.BillingPaymentState, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if status != model.PaymentStateGrace && status != model.PaymentStateRestricted {
+		return nil, model.Invalid("status", "must be grace or restricted")
+	}
+	if limit < 1 || limit > model.MaxBillingBalancePage {
+		return nil, model.Invalid("limit", "is out of range")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []model.BillingPaymentState
+	for orgID, state := range s.billing.states {
+		if state.Status == status && orgID > afterOrg && (s.tenant == "" || orgID == s.tenant) {
+			out = append(out, state)
+		}
+	}
+	slices.SortFunc(out, func(a, b model.BillingPaymentState) int { return strings.Compare(string(a.OrgID), string(b.OrgID)) })
+	return out[:min(len(out), limit)], nil
+}
+
+// RecordBillingEvent implements ports.BillingStore.
+func (s *view) RecordBillingEvent(ctx context.Context, provider, eventID string, receivedAt time.Time) (bool, error) {
+	if err := s.live(ctx); err != nil {
+		return false, err
+	}
+	if provider == "" || eventID == "" {
+		return false, model.Invalid("event", "provider and event ID are required")
+	}
+	if err := requireTime("at", receivedAt); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := billingEventKey{provider: provider, id: eventID}
+	if _, seen := s.billing.events[key]; seen {
+		return false, nil
+	}
+	s.billing.events[key] = receivedAt
+	return true, nil
+}
+
+// HasBillingEvent implements ports.BillingStore.
+func (s *view) HasBillingEvent(ctx context.Context, provider, eventID string) (bool, error) {
+	if err := s.live(ctx); err != nil {
+		return false, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, seen := s.billing.events[billingEventKey{provider: provider, id: eventID}]
+	return seen, nil
+}
+
+// PruneBillingEvents implements ports.BillingStore.
+func (s *view) PruneBillingEvents(ctx context.Context, before time.Time) (int64, error) {
+	if err := s.live(ctx); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed int64
+	for key, at := range s.billing.events {
+		if at.Before(before) {
+			delete(s.billing.events, key)
+			removed++
+		}
+	}
+	return removed, nil
 }

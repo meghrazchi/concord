@@ -13,6 +13,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteBillingPaymentState = `-- name: DeleteBillingPaymentState :exec
+DELETE FROM billing_payment_state WHERE org_id = $1
+`
+
+func (q *Queries) DeleteBillingPaymentState(ctx context.Context, orgID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteBillingPaymentState, orgID)
+	return err
+}
+
+const findBillingCustomerOrg = `-- name: FindBillingCustomerOrg :one
+
+SELECT found.org_id::uuid AS org_id
+FROM (SELECT concord_find_billing_customer_org($1::text, $2::text) AS org_id) AS found
+WHERE found.org_id IS NOT NULL
+`
+
+type FindBillingCustomerOrgParams struct {
+	Provider    string
+	CustomerRef string
+}
+
+// Payment state, webhook events and the customer lookup (migration 00045).
+// Cross-tenant through the SECURITY DEFINER function: the organization that
+// owns the customer reference, or no row.
+func (q *Queries) FindBillingCustomerOrg(ctx context.Context, arg FindBillingCustomerOrgParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, findBillingCustomerOrg, arg.Provider, arg.CustomerRef)
+	var org_id uuid.UUID
+	err := row.Scan(&org_id)
+	return org_id, err
+}
+
 const getBillingCustomer = `-- name: GetBillingCustomer :one
 SELECT customer_ref FROM billing_customers WHERE org_id = $1
 `
@@ -22,6 +53,47 @@ func (q *Queries) GetBillingCustomer(ctx context.Context, orgID uuid.UUID) (stri
 	var customer_ref string
 	err := row.Scan(&customer_ref)
 	return customer_ref, err
+}
+
+const getBillingPaymentState = `-- name: GetBillingPaymentState :one
+SELECT status, failed_at, previous_plan, restricted_at
+FROM billing_payment_state
+WHERE org_id = $1
+`
+
+type GetBillingPaymentStateRow struct {
+	Status       string
+	FailedAt     time.Time
+	PreviousPlan string
+	RestrictedAt *time.Time
+}
+
+func (q *Queries) GetBillingPaymentState(ctx context.Context, orgID uuid.UUID) (GetBillingPaymentStateRow, error) {
+	row := q.db.QueryRow(ctx, getBillingPaymentState, orgID)
+	var i GetBillingPaymentStateRow
+	err := row.Scan(
+		&i.Status,
+		&i.FailedAt,
+		&i.PreviousPlan,
+		&i.RestrictedAt,
+	)
+	return i, err
+}
+
+const hasBillingEvent = `-- name: HasBillingEvent :one
+SELECT concord_has_billing_event($1::text, $2::text)::boolean AS seen
+`
+
+type HasBillingEventParams struct {
+	Provider string
+	EventID  string
+}
+
+func (q *Queries) HasBillingEvent(ctx context.Context, arg HasBillingEventParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasBillingEvent, arg.Provider, arg.EventID)
+	var seen bool
+	err := row.Scan(&seen)
+	return seen, err
 }
 
 const listBillingBalances = `-- name: ListBillingBalances :one
@@ -54,6 +126,80 @@ func (q *Queries) ListBillingBalances(ctx context.Context, arg ListBillingBalanc
 	var balances []byte
 	err := row.Scan(&balances)
 	return balances, err
+}
+
+const listBillingPaymentStates = `-- name: ListBillingPaymentStates :one
+SELECT concord_list_billing_payment_states($1::text, $2::uuid, $3::bigint)::jsonb AS states
+`
+
+type ListBillingPaymentStatesParams struct {
+	Status   string
+	AfterOrg uuid.UUID
+	RowLimit int64
+}
+
+// Cross-tenant through the SECURITY DEFINER function (the grace check); a
+// JSON array of at most row_limit states, ordered by organization.
+func (q *Queries) ListBillingPaymentStates(ctx context.Context, arg ListBillingPaymentStatesParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, listBillingPaymentStates, arg.Status, arg.AfterOrg, arg.RowLimit)
+	var states []byte
+	err := row.Scan(&states)
+	return states, err
+}
+
+const pruneBillingEvents = `-- name: PruneBillingEvents :one
+SELECT concord_prune_billing_events($1::timestamptz)::bigint AS removed
+`
+
+func (q *Queries) PruneBillingEvents(ctx context.Context, before time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, pruneBillingEvents, before)
+	var removed int64
+	err := row.Scan(&removed)
+	return removed, err
+}
+
+const putBillingPaymentState = `-- name: PutBillingPaymentState :exec
+INSERT INTO billing_payment_state (org_id, status, failed_at, previous_plan, restricted_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (org_id) DO UPDATE
+SET status = EXCLUDED.status, failed_at = EXCLUDED.failed_at, previous_plan = EXCLUDED.previous_plan,
+    restricted_at = EXCLUDED.restricted_at, updated_at = now()
+`
+
+type PutBillingPaymentStateParams struct {
+	OrgID        uuid.UUID
+	Status       string
+	FailedAt     time.Time
+	PreviousPlan string
+	RestrictedAt *time.Time
+}
+
+func (q *Queries) PutBillingPaymentState(ctx context.Context, arg PutBillingPaymentStateParams) error {
+	_, err := q.db.Exec(ctx, putBillingPaymentState,
+		arg.OrgID,
+		arg.Status,
+		arg.FailedAt,
+		arg.PreviousPlan,
+		arg.RestrictedAt,
+	)
+	return err
+}
+
+const recordBillingEvent = `-- name: RecordBillingEvent :one
+SELECT concord_record_billing_event($1::text, $2::text, $3::timestamptz)::boolean AS is_new
+`
+
+type RecordBillingEventParams struct {
+	Provider   string
+	EventID    string
+	ReceivedAt time.Time
+}
+
+func (q *Queries) RecordBillingEvent(ctx context.Context, arg RecordBillingEventParams) (bool, error) {
+	row := q.db.QueryRow(ctx, recordBillingEvent, arg.Provider, arg.EventID, arg.ReceivedAt)
+	var is_new bool
+	err := row.Scan(&is_new)
+	return is_new, err
 }
 
 const recordBillingExport = `-- name: RecordBillingExport :execrows

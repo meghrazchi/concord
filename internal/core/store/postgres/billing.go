@@ -132,3 +132,168 @@ func (v *view) SetBillingCustomer(ctx context.Context, orgID model.OrgID, custom
 		})
 	})
 }
+
+// paymentStateJSON is one element of the array
+// concord_list_billing_payment_states returns.
+type paymentStateJSON struct {
+	OrgID        uuid.UUID  `json:"org_id"`
+	Status       string     `json:"status"`
+	FailedAt     time.Time  `json:"failed_at"`
+	PreviousPlan string     `json:"previous_plan"`
+	RestrictedAt *time.Time `json:"restricted_at"`
+}
+
+// FindBillingCustomerOrg implements ports.BillingStore through the SECURITY
+// DEFINER concord_find_billing_customer_org.
+func (v *view) FindBillingCustomerOrg(ctx context.Context, provider, customerRef string) (model.OrgID, error) {
+	if provider == "" || customerRef == "" {
+		return "", model.Invalid("customer", "provider and reference are required")
+	}
+	var found uuid.UUID
+	err := v.platformCall(ctx, "find billing customer org", false, func(q *storedb.Queries) error {
+		var err error
+		found, err = q.FindBillingCustomerOrg(ctx, storedb.FindBillingCustomerOrgParams{Provider: provider, CustomerRef: customerRef})
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return toOrgID(found), nil
+}
+
+// GetBillingPaymentState implements ports.BillingStore.
+func (v *view) GetBillingPaymentState(ctx context.Context, orgID model.OrgID) (model.BillingPaymentState, error) {
+	org, err := orgUUID(orgID)
+	if err != nil {
+		return model.BillingPaymentState{}, notFound("organization")
+	}
+	var row storedb.GetBillingPaymentStateRow
+	err = v.tenantCall(ctx, "get billing payment state", orgID, false, func(q *storedb.Queries) error {
+		var err error
+		row, err = q.GetBillingPaymentState(ctx, org)
+		return err
+	})
+	if err != nil {
+		return model.BillingPaymentState{}, err
+	}
+	return model.BillingPaymentState{
+		OrgID: orgID, Status: row.Status, FailedAt: row.FailedAt.UTC(), PreviousPlan: row.PreviousPlan, RestrictedAt: utcOrZero(row.RestrictedAt),
+	}, nil
+}
+
+func utcOrZero(at *time.Time) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
+// PutBillingPaymentState implements ports.BillingStore.
+func (v *view) PutBillingPaymentState(ctx context.Context, orgID model.OrgID, state model.BillingPaymentState) error {
+	org, err := orgUUID(orgID)
+	if err != nil {
+		return notFound("organization")
+	}
+	if err := state.Validate(); err != nil {
+		return err //nolint:wrapcheck // names the field
+	}
+	var restrictedAt *time.Time
+	if !state.RestrictedAt.IsZero() {
+		restrictedAt = &state.RestrictedAt
+	}
+	return v.tenantCall(ctx, "put billing payment state", orgID, true, func(q *storedb.Queries) error {
+		return q.PutBillingPaymentState(ctx, storedb.PutBillingPaymentStateParams{
+			OrgID: org, Status: state.Status, FailedAt: state.FailedAt, PreviousPlan: state.PreviousPlan,
+			RestrictedAt: restrictedAt,
+		})
+	})
+}
+
+// DeleteBillingPaymentState implements ports.BillingStore.
+func (v *view) DeleteBillingPaymentState(ctx context.Context, orgID model.OrgID) error {
+	org, err := orgUUID(orgID)
+	if err != nil {
+		return notFound("organization")
+	}
+	return v.tenantCall(ctx, "delete billing payment state", orgID, true, func(q *storedb.Queries) error {
+		return q.DeleteBillingPaymentState(ctx, org)
+	})
+}
+
+// ListBillingPaymentStates implements ports.BillingStore through the SECURITY
+// DEFINER concord_list_billing_payment_states.
+func (v *view) ListBillingPaymentStates(ctx context.Context, status string, afterOrg model.OrgID, limit int) ([]model.BillingPaymentState, error) {
+	if status != model.PaymentStateGrace && status != model.PaymentStateRestricted {
+		return nil, model.Invalid("status", "must be grace or restricted")
+	}
+	if limit < 1 || limit > model.MaxBillingBalancePage {
+		return nil, model.Invalid("limit", "is out of range")
+	}
+	after := uuid.Nil
+	if afterOrg != "" {
+		var err error
+		if after, err = orgUUID(afterOrg); err != nil {
+			return nil, model.Invalid("after_org", "is not an organization ID")
+		}
+	}
+	var raw []byte
+	err := v.platformCall(ctx, "list billing payment states", false, func(q *storedb.Queries) error {
+		var err error
+		raw, err = q.ListBillingPaymentStates(ctx, storedb.ListBillingPaymentStatesParams{Status: status, AfterOrg: after, RowLimit: int64(limit)})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var rows []paymentStateJSON
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, fmt.Errorf("postgres: list billing payment states: decode: %w", err)
+	}
+	out := make([]model.BillingPaymentState, len(rows))
+	for i := range rows {
+		out[i] = model.BillingPaymentState{
+			OrgID: toOrgID(rows[i].OrgID), Status: rows[i].Status, FailedAt: rows[i].FailedAt.UTC(),
+			PreviousPlan: rows[i].PreviousPlan, RestrictedAt: utcOrZero(rows[i].RestrictedAt),
+		}
+	}
+	return out, nil
+}
+
+// RecordBillingEvent implements ports.BillingStore.
+func (v *view) RecordBillingEvent(ctx context.Context, provider, eventID string, receivedAt time.Time) (bool, error) {
+	if provider == "" || eventID == "" {
+		return false, model.Invalid("event", "provider and event ID are required")
+	}
+	if err := requireTime("at", receivedAt); err != nil {
+		return false, err
+	}
+	var isNew bool
+	err := v.platformCall(ctx, "record billing event", true, func(q *storedb.Queries) error {
+		var err error
+		isNew, err = q.RecordBillingEvent(ctx, storedb.RecordBillingEventParams{Provider: provider, EventID: eventID, ReceivedAt: receivedAt})
+		return err
+	})
+	return isNew, err
+}
+
+// HasBillingEvent implements ports.BillingStore.
+func (v *view) HasBillingEvent(ctx context.Context, provider, eventID string) (bool, error) {
+	var seen bool
+	err := v.platformCall(ctx, "has billing event", false, func(q *storedb.Queries) error {
+		var err error
+		seen, err = q.HasBillingEvent(ctx, storedb.HasBillingEventParams{Provider: provider, EventID: eventID})
+		return err
+	})
+	return seen, err
+}
+
+// PruneBillingEvents implements ports.BillingStore.
+func (v *view) PruneBillingEvents(ctx context.Context, before time.Time) (int64, error) {
+	var removed int64
+	err := v.platformCall(ctx, "prune billing events", true, func(q *storedb.Queries) error {
+		var err error
+		removed, err = q.PruneBillingEvents(ctx, before)
+		return err
+	})
+	return removed, err
+}
