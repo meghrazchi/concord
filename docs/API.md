@@ -469,6 +469,44 @@ A campaign sends one marketing message, rendered from a published marketing temp
 
 The same operations are `CampaignService` in the Mail Core, `Client.CreateCampaign`, `UpdateCampaign`, `ScheduleCampaign` and the rest in `pkg/concord`, and the tools `campaigns.create_draft`, `campaigns.get` and `campaigns.list` ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md)); no tool schedules a campaign. Operations: [runbooks/campaigns.md](./runbooks/campaigns.md).
 
+## 6f. Settings (design, not built yet)
+
+**Design only: no settings endpoint, RPC, SDK method or tool exists yet.** The decision is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md). Plan limits are read today through `UsageService.GetPlanLimits` ([§6](#6-usage)); they move into the catalog over time.
+
+A setting has a dotted `key` (for example `sending.rate_limit_per_minute`), a `category`, a `type`, an allowed `range`, and an effective `value` with its `source`: `default`, `plan`, `organization` or `override`. `source` is an extensible enum ([§2](#2-conventions)).
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/settings` | `settings:read` | The effective values the organization may see, grouped by category, each with `source`, `range` and `editable` (whether the caller may change it). `?category=` filters |
+| `GET /v1/settings/{key}` | `settings:read` | One setting. An unknown key, or one the organization may not see, is `404 NOT_FOUND` |
+| `PATCH /v1/settings/{key}` | `settings:write` | Sets the organization's own value: `{"value": 120}`. Needs the organization `admin` or `owner` role, and the value must be within the plan's range. `{"value": null}` returns to the plan's or the default value |
+
+Problem reasons: `SETTING_OUT_OF_RANGE` (422, the value is outside the plan's allowed range; the problem details carry the range), `SETTING_NOT_EDITABLE` (403, the catalog does not let organizations change this key, or a staff override is in force; the details carry the source) and `INVALID_ARGUMENT` (400, wrong type). A change is audited.
+
+**Staff overrides** are not on the REST API. They are `AdminService` RPCs, called only by the staff console ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)):
+
+- `SetSettingOverride(organization_id, key, value, reason, ticket, expires_at)`: `reason` and `ticket` are required, `expires_at` is optional. An override may exceed the plan's range but never removes a hard rule. It is audited with `actor_type = staff` and the organization sees it in its audit log.
+- `ClearSettingOverride(organization_id, key, reason, ticket)`: removes it; the value falls back to the next layer.
+
+The same operations will be `SettingsService` in the Mail Core, SDK methods in `pkg/concord` (`GetSettings`, `GetSetting`, `UpdateSetting`) and three tools ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#settings-and-credits-tools-design-not-built-yet)): `settings.list` and `settings.get` (risk `read`, scope `settings:read`) and `settings.update` (risk `write`, scope `settings:write`; it sends no mail, and a sensitive setting needs the user's confirmation). **Command line.** `concordctl settings list|get|set|reset` is the organization's command line for the same operations (`set` is `PATCH`, `reset` is `{"value": null}`); it takes the API key and URL like the other `concordctl` commands. Staff use the `concordctl admin` group, which calls `AdminService` as the operator workload: `concordctl admin settings override <org_id> <key> <value> --reason … --ticket … [--expires …]` and `concordctl admin settings clear-override <org_id> <key> --reason … --ticket …`. The parity rule is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6.
+
+Plan and usage information stays on the usage endpoints ([§6](#6-usage)); this section does not repeat it.
+
+## 6g. Credits (design, not built yet)
+
+**Design only: no credit endpoint, RPC, SDK method or tool exists yet.** The decision is the credits addendum of [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). The organization can read its credits and can never write them.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/credits` | `credits:read` | The balance and the soonest expiry: `{"balance": 2500, "currency": "usd", "next_expiry_at": "…", "next_expiry_amount": 500}`. Amounts are integers in the smallest unit of the currency (cents) |
+| `GET /v1/credits/ledger` | `credits:read` | The read-only history, newest first (`limit`, `cursor`). Each entry has `id`, `kind` (`gift`, `purchase`, `usage`, `expiry` or `reversal`), `amount`, `balance_after`, `actor_type` (`staff`, `system` or `stripe`), `reason`, `reverses` and `created_at`. |
+
+There is no `POST`, `PATCH` or `DELETE` on credits.
+
+**Staff.** `AdminService` has `GrantCredit(organization_id, amount, reason, ticket, expires_at, idempotency_key)` and `ReverseCreditEntry(organization_id, entry_id, reason, ticket, idempotency_key)`. Only the staff `admin` role can call them. A repeated idempotency key returns the first entry. Problem reasons: `CREDIT_GRANT_TOO_LARGE` (422, the amount is above `billing.max_gift_credit_per_grant`) and `CREDIT_ENTRY_NOT_REVERSIBLE` (409, the entry is itself a reversal or was reversed already).
+
+SDK methods: `GetCredits` and `ListCreditLedger`. MCP tool: `credits.get` (risk `read`, scope `credits:read`); no tool writes credits. Command line: `concordctl credits balance|ledger` for the organization, and for staff `concordctl admin credits grant <org_id> --amount … --reason … --ticket … [--expires …]`, `concordctl admin credits reverse <org_id> <entry_id> --reason … --ticket …` and `concordctl admin credits ledger <org_id>`. `grant` and `reverse` require `--reason` and `--ticket`, and the core refuses them to any staff role but `admin`.
+
 ## 7. Sandbox
 
 Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. The content gates apply to sandbox mail exactly as to live mail, so a sandbox send predicts a live one: content refused with a test key would be refused with a live key. Magic recipients produce deterministic outcomes:

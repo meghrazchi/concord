@@ -119,6 +119,36 @@ The `inbox.*` tools resolve a domain name through the DNS service, which needs `
 
 Inbound routes can be listed but not created or deleted by an agent. A route posts every matching message, with its full text and attachments, to any public HTTPS URL, so an agent that could create one (for example after reading a prompt-injected email) could forward a domain's mail to an attacker. Deleting a route silently stops delivery to the application that relies on it. Both stay with people: the REST API, the SDK and the console ([API.md §4](./API.md#inbound-routes)).
 
+### Settings and credits tools (design, not built yet)
+
+These tools are not in the registry yet ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6, [API.md §6f](./API.md#6f-settings-design-not-built-yet)). They are for organizations. Staff tools are a separate server ([below](#staff-tools-design-not-built-yet)).
+
+| Tool | Scope | Risk | Input (summary) | Output (summary) |
+| :--- | :--- | :--- | :--- | :--- |
+| `settings.list` | `settings:read` | read | `category?`, `limit?`, `cursor?` | the visible settings with `key`, `category`, effective `value`, `source` (`default`, `plan`, `organization` or `override`), `range` and `editable` |
+| `settings.get` | `settings:read` | read | `key` | one setting, as above |
+| `settings.update` | `settings:write` | write | `key`, `value` (`null` returns to the plan or default value), `confirm?` | the setting after the change. A setting that loosens a limit or touches security (marked in the catalog) needs the user's confirmation |
+| `credits.get` | `credits:read` | read | none | `balance`, `currency`, the soonest expiry and the latest ledger entries (amounts in the smallest currency unit) |
+
+A refusal is `SETTING_OUT_OF_RANGE` or `SETTING_NOT_EDITABLE` ([API.md §6f](./API.md#6f-settings-design-not-built-yet)). No tool on this server writes credits. A registry test will keep it so, like `TestNoToolCanSendACampaign`.
+
+### Staff tools (design, not built yet)
+
+Staff tools run on a separate server, `concord-mcp --role=admin`, on the staff console's origin behind Zero Trust, never on the customer endpoint ([ADR-026 addendum](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-staff-tools-over-mcp)). Sign-in is the staff member's SSO and passkey through OAuth 2.1 with short-lived tokens bound to their role. Every write needs the user's confirmation through MCP elicitation and is refused when the client cannot confirm. Every call is audited with `actor_type = staff`, the tool name and the MCP transport. Tenant content in output is `untrusted_content`; tenant data needs a `staff_access_grants` row. A tool changes one organization or one entry, never a batch. The tool names and scopes below are a proposal; staff roles are those of ADR-026.
+
+| Tool | Staff role | Risk | Input (summary) | Output (summary) |
+| :--- | :--- | :--- | :--- | :--- |
+| `admin.org_get` | any | read | `organization_id` | the organization's metadata, plan, status and credit balance |
+| `admin.settings_get` | any | read | `organization_id`, `key?` | effective values with source, including overrides |
+| `admin.settings_override` | `admin` | write, confirmed | `organization_id`, `key`, `value`, `reason`, `ticket`, `expires_at?` | the override |
+| `admin.settings_clear_override` | `admin` | write, confirmed | `organization_id`, `key`, `reason`, `ticket` | the setting after the change |
+| `admin.credits_ledger` | any | read | `organization_id`, `limit?`, `cursor?` | the ledger entries |
+| `admin.credits_grant` | `admin` | write, confirmed | `organization_id`, `amount`, `reason`, `ticket`, `expires_at?`, `idempotency_key` | the new entry |
+| `admin.credits_reverse` | `admin` | write, confirmed | `organization_id`, `entry_id`, `reason`, `ticket`, `idempotency_key` | the reversing entry |
+| `admin.org_suspend`, `admin.org_resume`, `admin.org_restore` | `abuse` (suspend) or `admin` | write, confirmed | `organization_id`, `code?` (suspend), `reason`, `ticket` | the organization's status |
+| `admin.org_set_plan` | `admin` | write, confirmed | `organization_id`, `plan`, `reason`, `ticket` | the plan |
+| `admin.domain_dispute_resolve` | `abuse` or `admin` | write, confirmed | `dispute_id`, `decision`, `ticket` | the decision |
+
 ## 4. Safety model
 
 1. **Scopes and bindings:** a token carries `org_id`, scopes, and optional mailbox/domain bindings. Tools outside its scopes are hidden from `tools/list`. Tenant isolation is tested at the tool level: `internal/core/rpc/isolation_tools_test.go` calls every registered tool through MCP and `/v1/tools` as one organization naming another's IDs (both directions, real Mail Core stack) and fails on any success where a refusal is due, any of the other organization's data in any received byte (wrapped untrusted content included), and any state change; a new tool needs a case in `toolCases` or a reasoned exemption.

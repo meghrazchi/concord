@@ -42,7 +42,7 @@ Not in the local stack yet: Unbound, PowerDNS, Grafana and a demo organization w
 | `http://localhost:8080` | `concord-api` |
 | `http://localhost:8081/mcp` | `concord-mcp` |
 | `localhost:4650` / `localhost:5870` | `concord-smtp` (465 / 587 equivalents, self-signed certificate) |
-| `http://localhost:5173` | Console and webmail (Vite dev server; not built yet, Phase 6) |
+| `http://localhost:5173` | Console and webmail (Next.js dev server, started with `next dev -p 5173` so it does not take Grafana's port 3000; not built yet, Phase 6) |
 | `http://localhost:8025` | Mailpit: every outbound message lands here. Nothing leaves your machine |
 | `http://localhost:3000` | Grafana with local traces, logs, and metrics (not in the local stack yet) |
 

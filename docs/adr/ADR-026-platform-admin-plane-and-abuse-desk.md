@@ -32,3 +32,54 @@ The design automated abuse detection (breakers, anomaly holds, probation), but n
 ## Verification
 
 The isolation suite includes staff identities (no grant → denied; expired grant → denied; read-only grant → writes denied). An alert fires on any `AdminService` call that has no matching audit row. Access grants are reported quarterly.
+
+## Addendum (2026-12-16): the staff console's menus, overrides and domain disputes
+
+**Design, not built yet.** The staff console does not exist; this is the decision for its layout and for three duties it takes on.
+
+**Menus.** The staff console has these menus:
+
+| Menu | What it holds |
+| :--- | :--- |
+| Dashboard | Platform health and queue sizes. |
+| Tenants | A per-organization view in which every catalog setting can be overridden ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md)). It also holds suspend and resume, the plan, access grants and the credits view (below). |
+| Signup review | The queue of signups that wait for approval (point 6). |
+| Abuse cases | The `abuse_cases` queue ([COMPLIANCE.md §4](../COMPLIANCE.md#abuse-desk-workflow)). |
+| Domains and disputes | Domain disputes (below). |
+| IP pools and warmup | The IP inventory, pools and warmup state. |
+| Plans and pricing | The plans of `plans.yaml` and their Stripe prices ([ADR-027 addendum](./ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-stripe-is-the-billing-provider)). |
+| Platform defaults | The platform values of the settings catalog. |
+| Staff and access grants | `platform_staff` and `staff_access_grants`. |
+| Audit | The staff audit trail. |
+
+"Super admin" means the staff `admin` role in this separate console. It is never a flag in the customer console, which keeps the rejection above.
+
+**Menus by staff role.** A menu a role cannot use is hidden. Hiding is convenience: the Mail Core checks the staff role on every `AdminService` call.
+
+| Role | Menus |
+| :--- | :--- |
+| `admin` | All |
+| `sre` | Dashboard, IP pools and warmup, Platform defaults (read), Audit |
+| `abuse` | Abuse cases, Signup review, Tenants (suspend only), Domains and disputes |
+| `support` | Tenants (read), Staff and access grants (request a grant) |
+
+**Overrides.** A staff override of a setting follows [ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 2: a reason, a ticket reference and an optional expiry are required, the override is audited, and the organization sees it in its audit log with `actor_type = staff`. The alert on an `AdminService` call without an audit row covers the override RPCs. An override cannot remove a hard rule (ADR-032 point 3).
+
+**Credits.** The Tenants view has a Credits tab: the balance, the full history, a form to grant a gift credit (reason, ticket reference, optional expiry) and an action to reverse an entry. Only the `admin` role can grant or reverse; the other roles read ([ADR-027 addendum](./ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits)).
+
+**Domain disputes.** A domain name is claimed by one organization at a time ([DNS.md, Domain claiming](../DNS.md#domain-claiming-design-not-built-yet)). When an organization says a verified domain belongs to it, the dispute goes to the Domains and disputes menu, where `abuse` and `admin` staff decide. Each side proves ownership with a fresh token the staff member issues, published at `_concord.<domain>`. The decision, the evidence reference and the ticket are audited in both organizations' audit logs. Operations: [OPERATIONS.md](../OPERATIONS.md#resolving-a-domain-dispute-design-not-built-yet).
+
+## Addendum (2026-12-16): staff tools over MCP
+
+**Design, not built yet.** There is no staff MCP server. This addendum updates point 1: staff actions are `AdminService` RPCs callable only by the staff console's identity, and the staff MCP server is a second caller with the same identity rules. The core accepts `AdminService` calls from these two workload identities only.
+
+1. **A separate server.** Staff MCP runs as `concord-mcp --role=admin`, named like `concord-api --role=admin` and `--role=edge` (today `concord-api` has the roles `api` and `edge`, and `concord-mcp` has no role flag). It is served only on the staff console's origin, behind Zero Trust access, and never on the customer MCP endpoint. The customer MCP server has no staff tool and the staff server has no customer tool.
+2. **Authentication.** The staff member's own SSO plus passkey, through OAuth 2.1 (the flow of [MCP_AND_TOOLS.md §6](../MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)). There are no stored long-lived keys. Tokens are short-lived and bound to the staff identity and its role, and the core re-reads the role on every call.
+3. **Reads** work normally and respect the staff roles and the menu table above. Tenant data (messages, contacts, mailboxes) still needs a `staff_access_grants` row, as in point 4.
+4. **Every write needs a human confirmation** in the MCP client (MCP elicitation) before it executes. A client that does not support elicitation has its writes refused. The writes are setting overrides, credit grants and reversals, suspend, resume and restore, plan changes and domain dispute resolution. A tool call changes one organization or one entry; there are no batch writes.
+5. **Audit.** Every staff tool call is audited like a console action: `actor_type = staff`, plus the tool name and that the call came over MCP. The alert on an `AdminService` call without an audit row covers it.
+6. **Untrusted content.** Tool output that includes tenant content is wrapped as untrusted, as for the customer MCP ([MCP_AND_TOOLS.md §4](../MCP_AND_TOOLS.md#4-safety-model)).
+
+**Threat.** Tenant content (a message, an abuse report, a dispute text) can carry instructions that make the staff member's agent act. The mitigations are the confirmation, the role checks in the core, the per-call audit and no batch writes ([THREAT_MODEL.md T53](../THREAT_MODEL.md#4-threats-and-controls-stride-by-boundary)). The tools are in [MCP_AND_TOOLS.md](../MCP_AND_TOOLS.md#staff-tools-design-not-built-yet).
+
+**Verification.** Planned: the parity test of [ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md) also fails when a staff write is missing from the console, the CLI or the staff MCP server; a registry test that every staff write tool requires confirmation and that the customer server lists no staff tool; a test that a write is refused when the client cannot confirm; an injection corpus test over tenant content in staff reads.

@@ -35,3 +35,72 @@ The decision above names MJML and sandboxed Liquid; PLAN.md named `mrml`. What i
 - **Sends go through the normal path.** `SendMessage` renders the published version (`template.Service.RenderForSend`) before composing the message, so every policy gate, quota and audit applies unchanged; the idempotency hash covers the slug and variables.
 
 The visual drag-and-drop editor of the web console is not built; this addendum covers the server side only.
+
+## Addendum (2026-12-16): the organization console's menus
+
+**Design, not built yet.** The React console does not exist; this is the decision for its menus. They follow the categories of common email admin consoles (Google Workspace, Microsoft 365, Mailgun):
+
+| Menu | What it holds |
+| :--- | :--- |
+| Overview | Sending status, usage and open problems. |
+| Domains | Domains, DNS records and provider connections. |
+| Senders | Sender addresses and identities. |
+| Users and mailboxes | Hosted mailboxes, aliases and shared mailboxes. |
+| Team and roles | Members and their roles. |
+| API keys and SMTP | API keys, SMTP credentials and mailbox app passwords. |
+| Webhooks | Endpoints, signing secrets and delivery history. |
+| Templates | Templates and versions. |
+| Contacts and audiences | Contacts, audiences, segments and imports. |
+| Campaigns | Campaigns and schedules. |
+| Deliverability | Suppressions, reputation and DMARC reports. |
+| Security | MFA, passkeys, SSO, sessions and the IP allowlist. |
+| Compliance and privacy | Retention, export, erasure and the audit log, which includes staff access and staff overrides ([ADR-026](./ADR-026-platform-admin-plane-and-abuse-desk.md)). |
+| Billing and usage | The plan, usage, the credit balance and its read-only ledger ([ADR-027 addendum](./ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits)), and the Stripe customer portal. |
+| Integrations | DNS providers and MCP or agent access. |
+
+**Menus by role.** Each menu is shown according to the member's role scopes. `●` means the menu is shown with write access where the page has any, `○` read only, and an empty cell means hidden.
+
+| Menu | owner | admin | developer | marketer | mailbox_user |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Overview | ● | ● | ● | ● | |
+| Domains | ● | ● | ● | | |
+| Senders | ● | ● | ● | | |
+| Users and mailboxes | ● | ● | | | |
+| Team and roles | ● | ● | | | |
+| API keys and SMTP | ● | ● | ● | | |
+| Webhooks | ● | ● | ● | | |
+| Templates | ● | ● | ● | ● | |
+| Contacts and audiences | ● | ● | | ● | |
+| Campaigns | ● | ● | | ● | |
+| Deliverability | ● | ● | ○ | ○ | |
+| Security | ● | ● | | | ● (own account) |
+| Compliance and privacy | ● | ● | | | |
+| Billing and usage | ● | ● | | | |
+| Integrations | ● | ● | ● | | |
+| Own mailbox | | | | | ● |
+
+The `owner` sees every menu. The `admin` sees every menu and can do everything except delete the organization, which only the `owner` can do. The `mailbox_user` sees only their own mailbox and their own security settings.
+
+**Hiding a menu is convenience.** The Mail Core enforces the scopes on every call, so a hidden menu is not a protection and a visible one grants nothing.
+
+**Settings pages render from the catalog** ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md)): a page lists the settings of its category with their effective value, source, range and whether the member may change it. A new setting appears without UI work. A value set by a staff override is shown as such, read-only.
+
+## Addendum (2026-12-16): the consoles use Next.js as a static export
+
+**Design, not built yet.** `web/` does not exist. This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
+
+**Decision.** The organization console with webmail and the staff console ([ADR-026](./ADR-026-platform-admin-plane-and-abuse-desk.md)) are built with Next.js (App Router) and React 19 with `output: 'export'`. The build produces plain files that the edge serves. Every data call goes to the Go API. There is no Node server in production.
+
+- **Not available, so not used:** middleware, server actions, server-side rendering, API routes, ISR and the image optimization server. Images use a build-time step or are unoptimized.
+- **Security.**
+  - Passkey MFA for sign-in.
+  - Sessions in `HttpOnly`, `Secure`, `SameSite=Strict` cookies; no tokens in `localStorage` or `sessionStorage`.
+  - A strict CSP with script hashes produced at build time, no `unsafe-inline` and no `unsafe-eval`.
+  - Trusted Types.
+  - No third-party scripts, and Subresource Integrity where possible.
+  - The staff console is on its own origin behind Zero Trust.
+- **Performance.** Route-based code splitting and the PWA service worker stay. The exit criteria stay: entry under 90 KB gzipped and Lighthouse at least 95, measured on the first page. If the Next.js runtime makes 90 KB impossible, the limit is changed by a recorded decision, not silently. axe WCAG 2.2 AA in CI is unchanged.
+
+**Rejected: Next.js with a Node server.** It adds a server that holds sessions and a larger attack surface. The 2025 middleware authorization bypass and the React Server Components remote code execution affected that mode. A static export has neither.
+
+**Consequences.** Whatever needs a server (session checks, redirects by role) is done by the Go API and by the client. The console's menus and settings pages already follow that ([addendum above](#addendum-2026-12-16-the-organization-consoles-menus)).

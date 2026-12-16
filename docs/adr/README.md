@@ -56,7 +56,7 @@ This directory records every significant architecture and tooling decision behin
 
 | ADR | Title | Status | Summary |
 | :--- | :--- | :--- | :--- |
-| [ADR-007](./ADR-007-web-ui-react19-vite-pwa-and-mjml.md) | React 19 PWA + Tailwind + MJML | Accepted | Static code-split PWA, < 85 KB entry. |
+| [ADR-007](./ADR-007-web-ui-react19-vite-pwa-and-mjml.md) | React 19 PWA + Tailwind + MJML | Accepted | Static code-split PWA, < 85 KB entry. Consoles built with Next.js as a static export (addendum 2026-12-16, design). |
 
 ### Delivery, operations & security
 
@@ -74,4 +74,5 @@ This directory records every significant architecture and tooling decision behin
 | [ADR-030](./ADR-030-git-flow-semver-and-tagged-releases.md) | **Git Flow, SemVer & CI-Created Tags** | Accepted | `develop` + `release/*`/`hotfix/*` into `main`; `VERSION` file; CI creates annotated tags and releases. |
 | [ADR-029](./ADR-029-hetzner-cloud-hosting.md) | **Hetzner Cloud as the Hosting Provider** | Accepted | `eu-central` across three locations, Floating IPs for egress, port 25 unblock, second provider for backups and egress fallback. |
 | [ADR-028](./ADR-028-self-managed-infrastructure.md) | **Fully Self-Managed Infrastructure** | Accepted | No managed cloud services; self-run Kubernetes, data stores, secrets, and observability on rented servers. |
-| [ADR-027](./ADR-027-usage-metering-and-billing-boundary.md) | **Usage Metering & Billing Boundary** | Accepted (provider open) | Core-owned `usage_daily`; billing is a swappable adapter; no card data stored. |
+| [ADR-027](./ADR-027-usage-metering-and-billing-boundary.md) | **Usage Metering & Billing Boundary** | Accepted (provider: Stripe) | Core-owned `usage_daily`; billing is a swappable adapter; no card data stored; Stripe chosen 2026-12-16 (design). |
+| [ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md) | **Settings Catalog, Automatic Defaults & Layered Overrides** | Accepted (design) | One typed registry of tenant settings; default → plan → organization → staff override, with the source shown; hard rules are never settings. |
