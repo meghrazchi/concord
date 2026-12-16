@@ -87,7 +87,7 @@ The `owner` sees every menu. The `admin` sees every menu and can do everything e
 
 ## Addendum (2026-12-16): the consoles use Next.js as a static export
 
-**Built (2026-12-16) with one gap: the `/v1` API accepts API keys only, not console sessions.** `web/` is a Next.js 16 static export (`next build --webpack`, no middleware, server actions, API routes, ISR or image optimizer). CSP with script hashes and Trusted Types, Subresource Integrity, the sandboxed message viewer, the service worker for static assets only, axe in CI and Lighthouse are in place; the staff console is not built. This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
+**Built (2026-12-16); the console session calls the `/v1` API on the console host ([API.md](../API.md#the-console-session)).** `web/` is a Next.js 16 static export (`next build --webpack`, no middleware, server actions, API routes, ISR or image optimizer). CSP with script hashes and Trusted Types, Subresource Integrity, the sandboxed message viewer, the service worker for static assets only, axe in CI and Lighthouse are in place; the staff console is not built. This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
 
 **Decision.** The organization console with webmail and the staff console ([ADR-026](./ADR-026-platform-admin-plane-and-abuse-desk.md)) are built with Next.js (App Router) and React 19 with `output: 'export'`. The build produces plain files that the edge serves. Every data call goes to the Go API. There is no Node server in production.
 

@@ -39,6 +39,10 @@ var mailboxProcedures = map[string]bool{
 type authInterceptor struct {
 	auth   Authenticator
 	access AccessTokenAuthenticator
+	// sessions and console resolve a console session that the console
+	// adapter forwards (authn.SessionHeader); nil refuses sessions.
+	sessions SessionAuthenticator
+	console  ServiceAuthenticator
 }
 
 var _ connect.Interceptor = authInterceptor{}
@@ -53,6 +57,9 @@ func (a authInterceptor) authenticate(ctx context.Context, procedure string, hea
 	token, err := authn.BearerToken(header)
 	if err != nil {
 		return nil, ToConnect(model.ErrUnauthenticated)
+	}
+	if _, forwarded := header[http.CanonicalHeaderKey(authn.SessionHeader)]; forwarded {
+		return a.authenticateSession(ctx, procedure, token, header)
 	}
 	if strings.HasPrefix(token, authn.MailboxBearerPrefix) && !mailboxProcedures[procedure] {
 		// Refused before any verification: the answer is the one for an
@@ -75,6 +82,28 @@ func (a authInterceptor) authenticate(ctx context.Context, procedure string, hea
 		return nil, ToConnect(err)
 	}
 	if principal.OrgID == "" || (principal.Kind == model.CredentialMailbox && !mailboxProcedures[procedure]) {
+		return nil, ToConnect(model.ErrUnauthenticated)
+	}
+	return WithPrincipal(ctx, principal), nil
+}
+
+// authenticateSession resolves a console session forwarded by the console
+// adapter. The bearer must be the console service token: the adapter has
+// checked the console host, Origin and CSRF token, which the core cannot, so
+// nobody else may present a session this way. The mailbox-only procedures
+// never accept one.
+func (a authInterceptor) authenticateSession(ctx context.Context, procedure, bearer string, header http.Header) (context.Context, error) {
+	if a.sessions == nil || a.console == nil || mailboxProcedures[procedure] {
+		return nil, ToConnect(model.ErrUnauthenticated)
+	}
+	if _, err := a.console.AuthenticateService(ctx, bearer); err != nil {
+		return nil, ToConnect(model.ErrUnauthenticated)
+	}
+	principal, err := a.sessions.SessionPrincipal(ctx, header.Get(authn.SessionHeader), model.OrgID(header.Get(authn.OrgHeader)))
+	if err != nil {
+		return nil, ToConnect(err)
+	}
+	if principal.OrgID == "" {
 		return nil, ToConnect(model.ErrUnauthenticated)
 	}
 	return WithPrincipal(ctx, principal), nil

@@ -101,10 +101,14 @@ func NewRecorder(ids ports.IDGenerator, clk ports.Clock) *Recorder {
 
 // ActorType returns the audit actor type of a principal.
 func ActorType(p model.Principal) model.ActorType {
-	if p.Kind == model.CredentialMCP {
+	switch p.Kind {
+	case model.CredentialMCP:
 		return model.ActorMCPToken
+	case model.CredentialSession:
+		return model.ActorUser
+	default:
+		return model.ActorCredential
 	}
-	return model.ActorCredential
 }
 
 // Record appends e for principal p (the actor is always p's credential).

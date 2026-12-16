@@ -12,6 +12,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/provision"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
@@ -59,6 +60,40 @@ func (s *Service) authorizeMember(ctx context.Context, token string, org model.O
 // in org for scope.
 func (s *Service) Authorize(ctx context.Context, token string, org model.OrgID, scope model.Scope) (Member, error) {
 	return s.authorizeMember(ctx, token, org, scope)
+}
+
+// SessionPrincipal resolves a console session to the principal it acts as in
+// one organization, for the REST API: the member's role scopes, the member as
+// the actor. org may be empty when the user belongs to exactly one
+// organization; with several, naming one is required (ErrInvalid). An
+// organization the user is not a member of is ErrNotFound, like
+// authorizeMember. An unknown, revoked or expired session is
+// ErrUnauthenticated.
+func (s *Service) SessionPrincipal(ctx context.Context, token string, org model.OrgID) (model.Principal, error) {
+	cur, err := s.Authenticate(ctx, token)
+	if err != nil {
+		return model.Principal{}, err
+	}
+	if org == "" {
+		mine, err := s.d.Store.ListUserMemberships(ctx, cur.User.ID)
+		if err != nil {
+			return model.Principal{}, fmt.Errorf("identity: memberships: %w", err)
+		}
+		if len(mine) != 1 {
+			return model.Principal{}, model.Invalid("org", "name the organization in the "+authn.OrgHeader+" header")
+		}
+		return mine[0].Principal(), nil
+	}
+	if _, err := model.ParseOrgID(string(org)); err != nil {
+		return model.Principal{}, model.ErrNotFound
+	}
+	m, err := s.d.Store.GetMembership(ctx, org, cur.User.ID)
+	if errors.Is(err, model.ErrNotFound) {
+		return model.Principal{}, model.ErrNotFound
+	} else if err != nil {
+		return model.Principal{}, fmt.Errorf("identity: membership: %w", err)
+	}
+	return m.Principal(), nil
 }
 
 // orgAudit records a membership change in the organization's audit log as

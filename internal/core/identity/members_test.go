@@ -426,3 +426,61 @@ func TestMemberStoreFailures(t *testing.T) {
 	require.ErrorIs(t, fixture.svc.RemoveMember(ctx, fixture.c, owner, org, dev.ID), errBoom)
 	fixture.store.set("GetMembership", nil)
 }
+
+// SessionPrincipal is what lets the console's session call the REST API: the
+// role's scopes, in an organization of the user's memberships, with the
+// member as the actor.
+func TestSessionPrincipal(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	ownerTok, _ := fixture.signup(t, "owner@example.com")
+	acme := fixture.org(t, ownerTok, "acme")
+	globex := fixture.org(t, ownerTok, "globex")
+	devTok, dev := fixture.join(t, ownerTok, acme, "dev@example.com", model.RoleDeveloper)
+	otherTok, _ := fixture.signup(t, "other@example.com")
+	leaverTok, _ := fixture.join(t, ownerTok, acme, "leaver@example.com", model.RoleMarketer)
+
+	t.Run("the role's scopes in the named organization", func(t *testing.T) {
+		t.Parallel()
+		p, err := fixture.svc.SessionPrincipal(ctx, devTok, acme)
+		require.NoError(t, err)
+		assert.Equal(t, acme, p.OrgID)
+		assert.Equal(t, model.CredentialSession, p.Kind)
+		assert.Equal(t, string(dev.ID), p.ActorID())
+		assert.True(t, p.HasScope(model.ScopeDNSWrite))
+		assert.False(t, p.HasScope(model.ScopeMemberWrite), "a developer does not manage members")
+	})
+	t.Run("one membership needs no organization", func(t *testing.T) {
+		t.Parallel()
+		p, err := fixture.svc.SessionPrincipal(ctx, devTok, "")
+		require.NoError(t, err)
+		assert.Equal(t, acme, p.OrgID)
+	})
+	t.Run("several memberships need a choice", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixture.svc.SessionPrincipal(ctx, ownerTok, "")
+		require.ErrorIs(t, err, model.ErrInvalid)
+		p, err := fixture.svc.SessionPrincipal(ctx, ownerTok, globex)
+		require.NoError(t, err)
+		assert.Equal(t, globex, p.OrgID)
+		assert.True(t, p.HasScope(model.ScopeMemberWrite))
+	})
+	t.Run("an organization the user is not a member of", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixture.svc.SessionPrincipal(ctx, devTok, globex)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = fixture.svc.SessionPrincipal(ctx, otherTok, acme)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = fixture.svc.SessionPrincipal(ctx, devTok, "not-an-org")
+		require.ErrorIs(t, err, model.ErrNotFound)
+	})
+	t.Run("a revoked or unknown session", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, fixture.svc.Logout(ctx, fixture.c, leaverTok))
+		_, err := fixture.svc.SessionPrincipal(ctx, leaverTok, acme)
+		require.ErrorIs(t, err, model.ErrUnauthenticated)
+		_, err = fixture.svc.SessionPrincipal(ctx, "cses_unknown", acme)
+		require.ErrorIs(t, err, model.ErrUnauthenticated)
+	})
+}

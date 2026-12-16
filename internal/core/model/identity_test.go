@@ -107,6 +107,8 @@ func TestMembershipPrincipal(t *testing.T) {
 	p := m.Principal()
 	assert.Equal(t, OrgID("org_x"), p.OrgID)
 	assert.Empty(t, p.CredentialID)
+	assert.Equal(t, CredentialSession, p.Kind)
+	assert.Equal(t, "usr_x", p.ActorID(), "the member is the actor, not a key")
 	assert.True(t, p.HasScope(ScopeSendMkt))
 	assert.False(t, p.HasScope(ScopeSendTx))
 }

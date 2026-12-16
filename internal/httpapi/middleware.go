@@ -208,6 +208,9 @@ func rateLimit(cfg RateLimit, now func() time.Time, next http.Handler) http.Hand
 // credentialKey returns the bucket key for a well-formed bearer token. The
 // secret is only hashed, never stored.
 func credentialKey(r *http.Request) (string, bool) {
+	if cred, ok := sessionCredentialFrom(r.Context()); ok {
+		return sessionBucketKey(cred), true
+	}
 	tok, err := authn.BearerToken(r.Header)
 	if err != nil {
 		return "", false

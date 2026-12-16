@@ -154,9 +154,13 @@ type Principal struct {
 
 // ActorID identifies what authenticated the call, for the audit log, the
 // per-token send budget and idempotency fingerprints: the credential ID of
-// a key, or the grant ID of an OAuth access token (stable across refresh
-// rotation, so rotating tokens never resets a budget).
+// a key, the grant ID of an OAuth access token (stable across refresh
+// rotation, so rotating tokens never resets a budget), or the member of a
+// console session (stable across the member's sessions).
 func (p Principal) ActorID() string {
+	if p.Kind == CredentialSession {
+		return string(p.UserID)
+	}
 	if p.GrantID != "" {
 		return string(p.GrantID)
 	}

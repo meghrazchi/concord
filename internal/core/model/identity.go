@@ -221,9 +221,10 @@ type Membership struct {
 }
 
 // Principal returns the principal a console session acts as in the
-// membership's organization: the role's scopes, no credential.
+// membership's organization: the role's scopes, no credential, the member
+// as the actor.
 func (m Membership) Principal() Principal {
-	return Principal{OrgID: m.OrgID, Scopes: m.Role.Scopes()}
+	return Principal{OrgID: m.OrgID, Kind: CredentialSession, UserID: m.UserID, Scopes: m.Role.Scopes()}
 }
 
 // Invitation offers a role in an organization to an e-mail address. The
