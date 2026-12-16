@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -354,6 +355,11 @@ func effectiveLimit(ctx context.Context, resolver LimitResolver, org model.Organ
 	value, ok := effective.Value.(int64)
 	if !ok {
 		return settings.Effective{}, 0, unavailable("settings", fmt.Errorf("%s is not an integer limit", key))
+	}
+	// The catalog's ranges keep limits far below this; a value outside it
+	// means a broken catalog, so the send fails closed instead of wrapping.
+	if value < 0 || value > math.MaxInt32 {
+		return settings.Effective{}, 0, unavailable("settings", fmt.Errorf("%s is outside the limits a gate accepts", key))
 	}
 	return effective, int(value), nil
 }

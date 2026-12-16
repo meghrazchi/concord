@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -213,10 +214,26 @@ func (textResolver) Effective(context.Context, model.Organization, string) (sett
 	return settings.Effective{Value: "ten"}, nil
 }
 
-// A catalog that cannot answer fails the send closed, never open.
+type hugeResolver struct{}
+
+func (hugeResolver) Effective(context.Context, model.Organization, string) (settings.Effective, error) {
+	return settings.Effective{Value: int64(math.MaxInt32) + 1}, nil
+}
+
+type negativeResolver struct{}
+
+func (negativeResolver) Effective(context.Context, model.Organization, string) (settings.Effective, error) {
+	return settings.Effective{Value: int64(-1)}, nil
+}
+
+// A catalog that cannot answer, or answers a limit no gate accepts, fails
+// the send closed, never open.
 func TestGatesFailClosedWhenTheCatalogFails(t *testing.T) {
 	t.Parallel()
-	for name, resolver := range map[string]policy.LimitResolver{"unavailable": brokenResolver{}, "not a number": textResolver{}} {
+	for name, resolver := range map[string]policy.LimitResolver{
+		"unavailable": brokenResolver{}, "not a number": textResolver{},
+		"above the gate range": hugeResolver{}, "negative": negativeResolver{},
+	} {
 		fixture := newEnv()
 		deps := fixture.deps()
 		deps.Settings = resolver
