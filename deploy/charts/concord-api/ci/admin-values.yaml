@@ -1,0 +1,14 @@
+# Renders the admin role (the staff console backend) with its secrets, roster
+# mount and Zero Trust NetworkPolicy (helm-check runs every file in ci/).
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+env:
+  CONCORD_ENV: prod
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_CORE_URL: http://concord-core:80
+  CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
+admin:
+  enabled: true
+  env:
+    CONCORD_ADMIN_ORIGIN: https://staff.concord.example
