@@ -1,6 +1,6 @@
 # ADR-027: Usage Metering & Billing Boundary
 
-- **Status:** Accepted (billing provider: open decision)
+- **Status:** Accepted (billing provider: Stripe, decided 2026-12-16, not built yet)
 - **Date:** 2026-12-04
 
 ## Context
@@ -60,3 +60,63 @@ A nightly reconciliation job compares `usage_daily` with counts from `email_even
 **Reconciliation.** Each export pass compares `usage_daily` with the ledger over the lookback window and exports the drift in parts per million (`ConcordBillingReconciliationDrift` above 0.1%). The comparisons with `email_events` and with the provider's own report that the Verification section lists are not built: the first waits for `email_events`, the second for a provider.
 
 **Consequences.** Billing is optional (`CONCORD_BILLING_DRIVER` empty turns it off). The file driver must be owned by one replica. Plan limits are changed by pull request and reach every replica with the next deploy; a plan assignment reaches the next send at once.
+
+## Addendum (2026-12-16): Stripe is the billing provider
+
+**Design, not built yet.** The decision is Stripe. The port (`internal/billing`) has the `memory` and `file` drivers only; the `stripe` driver does not exist. This addendum closes the open decision of the status line and replaces "the first implementation is chosen by the end of Phase 4" in point 4.
+
+**Driver.** A `stripe` driver sits behind the existing port and must pass `billingtest.Run`, like the other drivers:
+
+- **`SyncCustomer`** creates or updates a Stripe Customer. Stripe receives the opaque organization ID, the display name and the organization's billing contact, nothing else. Concord keeps only the opaque reference. Card details are entered on Stripe Checkout and the Stripe Customer Portal, which Stripe hosts; Concord never sees or stores them (point 5).
+- **`ReportUsage`** sends a Stripe usage-based billing meter event. The idempotency key of the export ledger (`<org>:<day>:recipients_accepted:r<revision>`, [OPERATIONS.md §6](../OPERATIONS.md#billing-export-and-reconciliation)) is also the Stripe idempotency key, so a retry never bills twice.
+- **`HandleWebhook`** verifies the `Stripe-Signature` header: the HMAC over the timestamp and the raw body, a timestamp tolerance (5 minutes), and replay protection by remembering event IDs. It maps these events: subscription created, updated and deleted to a plan change (the port's `Event` gains the new plan, a Stripe Price ID mapped back to a plan), `invoice.payment_failed` to `payment_failed` and `invoice.paid` to `payment_recovered`. After `payment_failed` the organization keeps sending for a grace period (the catalog setting `billing.payment_grace_days`). When the grace period ends without a payment, the core moves it to the `restricted` plan (point 6) and sending pauses at the restricted quota. `payment_recovered` restores the plan. No data is deleted.
+
+**Plans and Prices.** Each paid plan in `plans.yaml` names its Stripe Price by an ID, so Stripe stays a mapping and Concord's plan stays the source of limits. The `free` plan has no Stripe subscription.
+
+**Secrets.** The Stripe API key and the webhook signing secret live in OpenBao at `concord/shared/stripe`, keys `api_key` and `webhook_secret`, read through external-secrets like every other secret ([DEPLOYMENT.md §8](../DEPLOYMENT.md#8-secrets)). Rotation is in [OPERATIONS.md](../OPERATIONS.md#stripe-webhook-secret-rotation-design-not-built-yet).
+
+**Privacy.** Stripe becomes a sub-processor of account and billing data only: the organization's billing contact and opaque references, never message data ([COMPLIANCE.md §1](../COMPLIANCE.md#1-roles)). It is listed 30 days before it receives data.
+
+**Consequences.** The `Event` type of the port changes, so the `memory` and `file` drivers and `billingtest` change with it. Stripe outages delay invoices and plan changes but never sending, because quotas stay in the core.
+
+## Addendum (2026-12-16): credits and gift credits
+
+**Design, not built yet.** No credit table, RPC or endpoint exists.
+
+**The ledger.** Each organization has a `credit_ledger`. It is append-only: rows are only inserted.
+
+- The application role has `INSERT` and `SELECT` on the table and no `UPDATE` or `DELETE` (GRANTs). A trigger also rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role, so the ledger stays read-only even through a bug or a migration mistake. Row-level security is forced, like on every tenant table ([ADR-003](./ADR-003-multi-tenant-b2b-isolation-postgres-rls.md)).
+- A mistake is fixed by a new `reversal` entry that references the original, never by an edit.
+
+**Entries.** Each row has:
+
+| Field | Meaning |
+| :--- | :--- |
+| `kind` | `gift` (a staff grant), `purchase` (a Stripe payment), `usage` (consumed by billed usage at export time), `expiry` or `reversal` |
+| `amount` | A signed integer in the smallest unit of the organization's billing currency (cents for USD or EUR). No floating point |
+| `balance_after` | The balance after this entry |
+| `actor` | The staff ID for `gift` and `reversal`; `system` for `usage` and `expiry`; `stripe` for `purchase` |
+| `reason`, `ticket` | Required for `gift` and `reversal`. The reason must not hold personal data |
+| `reverses` | For a `reversal`, the entry it reverses |
+| `expires_at` | Optional, for a gift |
+| `idempotency_key` | A repeated request inserts nothing new |
+| `created_at` | UTC time of the insert |
+
+The balance is derived from the ledger and never edited. The running `balance_after` column is checked against the sum of the amounts by a test and by a scheduled check.
+
+**Who can write.** Only the staff `admin` role can grant a gift or a reversal, through new `AdminService` RPCs, `GrantCredit` and `ReverseCreditEntry`, from the staff console ([ADR-026 addendum](./ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-the-staff-consoles-menus-overrides-and-domain-disputes)). The `support`, `abuse` and `sre` roles can read the ledger only. An organization can read its balance and history (the Billing and usage menu, `GET /v1/credits`, `GET /v1/credits/ledger`, the SDK and the read-only MCP tool `credits.get`) and can never write; `concordctl credits balance|ledger` reads the same data, and staff use `concordctl admin credits grant|reverse|ledger` ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6) ([API.md §6g](../API.md#6g-credits-design-not-built-yet)). Every grant and reversal also writes the organization's `audit_logs` with `actor_type = staff`, which the organization sees. The alert of ADR-026 fires on a ledger row from staff that has no matching audit row.
+
+**Order of use.** Credits are consumed before Stripe charges. With Stripe they map to the Stripe customer balance, so invoices show them. The ledger in Concord is the source of truth, and the nightly reconciliation compares it with Stripe.
+
+**Limit.** The catalog setting `billing.max_gift_credit_per_grant` ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md); changed by staff `admin` only) caps one grant, so a typo cannot grant a large amount. A larger grant is refused with `CREDIT_GRANT_TOO_LARGE`.
+
+**Open detail.** `usage` entries need the price of the billed usage at export time. How the price reaches the exporter (from the plan data or from Stripe) is settled when the driver is built.
+
+**Verification.** Planned tests:
+
+- A migration test that `UPDATE` and `DELETE` on `credit_ledger` fail for the application role and for the owner role, and that `TRUNCATE` fails.
+- A test that non-admin staff roles and every organization role cannot grant or reverse.
+- The ADR-032 parity test covers the credits reads and the grant and reversal RPCs.
+- A grant repeated with the same idempotency key inserts one row.
+- The balance equals the ledger sum.
+- A reversal restores the balance and leaves the original row unchanged.
