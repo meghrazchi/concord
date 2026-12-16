@@ -84,6 +84,17 @@ func (q *Queries) CountInboundRoutes(ctx context.Context, arg CountInboundRoutes
 	return count, err
 }
 
+const countMailboxes = `-- name: CountMailboxes :one
+SELECT count(*) FROM mailboxes WHERE org_id = $1
+`
+
+func (q *Queries) CountMailboxes(ctx context.Context, orgID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countMailboxes, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAlias = `-- name: CreateAlias :exec
 INSERT INTO aliases (id, org_id, domain_id, local_part, targets, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -577,6 +588,18 @@ func (q *Queries) ListMailboxes(ctx context.Context, arg ListMailboxesParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockOrgMailboxCreation = `-- name: LockOrgMailboxCreation :exec
+SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0))
+`
+
+// Serializes the mailbox creates of one organization until the transaction
+// ends, so the count before an insert cannot go stale (mailboxes.max_count).
+// A hash collision only serializes the creates of two organizations.
+func (q *Queries) LockOrgMailboxCreation(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, lockOrgMailboxCreation, lockKey)
+	return err
 }
 
 const mailboxExists = `-- name: MailboxExists :one

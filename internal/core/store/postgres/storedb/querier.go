@@ -71,6 +71,7 @@ type Querier interface {
 	CountFeedbackReportsInRange(ctx context.Context, arg CountFeedbackReportsInRangeParams) (int64, error)
 	CountInboundRoutes(ctx context.Context, arg CountInboundRoutesParams) (int64, error)
 	CountMailboxShares(ctx context.Context, arg CountMailboxSharesParams) (int64, error)
+	CountMailboxes(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
 	CountPasskeys(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -302,6 +303,10 @@ type Querier interface {
 	// mailbox elsewhere).
 	LockMailboxForAppPasswords(ctx context.Context, arg LockMailboxForAppPasswordsParams) (uuid.UUID, error)
 	LockMemberRole(ctx context.Context, arg LockMemberRoleParams) (string, error)
+	// Serializes the mailbox creates of one organization until the transaction
+	// ends, so the count before an insert cannot go stale (mailboxes.max_count).
+	// A hash collision only serializes the creates of two organizations.
+	LockOrgMailboxCreation(ctx context.Context, lockKey string) error
 	// Serializes schedule creates of one organization until the transaction ends,
 	// so the count before an insert cannot go stale (the limit of
 	// ports.MaxSchedulesPerOrganization).

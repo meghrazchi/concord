@@ -31,6 +31,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -70,9 +71,6 @@ type Client struct {
 
 // Config tunes lifetimes, limits and links. Zero values take the defaults.
 type Config struct {
-	// DefaultPlan is the plan of an organization created from the console
-	// (ADR-027); empty leaves it without a plan.
-	DefaultPlan string
 	// SessionIdle ends a session that is not used (default 12h).
 	SessionIdle time.Duration
 	// SessionAbsolute ends a session regardless of use (default 7 days).
@@ -148,6 +146,9 @@ type Deps struct {
 	Clock ports.Clock
 	// Logger receives operational logs (never addresses, tokens or codes).
 	Logger *slog.Logger
+	// Plans supplies the plan of a new organization (provision.NewOrganization);
+	// nil leaves new organizations without a plan.
+	Plans *plan.Catalog
 	// Rand is the randomness source (default crypto/rand).
 	Rand io.Reader
 	// Spawn runs a background step (token issue and mail of sign-up,
