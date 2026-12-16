@@ -622,9 +622,10 @@ paths:
       summary: SyncBillingPaymentMethods
       description: |-
         SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-         to the billing provider, one configuration per plan, and reports the
-         plans whose configuration differed. With dry_run nothing changes. It is
-         idempotent. Errors: NOT_FOUND when this deployment has no hosted
+         to the billing provider, one configuration per plan, and the catalog's
+         prices (plans.yaml prices_cents) as provider products and prices found
+         by lookup key, and reports what differed. With dry_run nothing changes.
+         It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
          billing; UNAVAILABLE when the provider fails.
       operationId: concord.core.v1.AdminService.SyncBillingPaymentMethods
       parameters:
@@ -1708,6 +1709,15 @@ components:
           type: boolean
           title: applied
           description: True when the differences were applied (not a dry run).
+        priceDrift:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.BillingDrift'
+          title: price_drift
+          description: |-
+            One entry per price that was missing at the provider or whose amount
+             differed (a new price takes the lookup key and the old one is archived;
+             applied unless dry_run).
       title: SyncBillingPaymentMethodsResponse
       additionalProperties: false
       description: SyncBillingPaymentMethodsResponse reports the differences found.

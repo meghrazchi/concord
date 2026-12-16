@@ -142,7 +142,7 @@ func RunHostedPages(t *testing.T, provider billing.HostedPages, configure func(p
 
 	t.Run("checkout and portal return a hosted URL", func(t *testing.T) {
 		checkout, err := provider.CreateCheckoutURL(ctx, billing.CheckoutRequest{
-			CustomerRef: "cus_1", Plan: "starter", PriceID: "price_1", PaymentMethods: []string{"card"},
+			CustomerRef: "cus_1", Plan: "starter", PriceKey: "concord_starter_monthly_v1", PaymentMethods: []string{"card"},
 			SuccessURL: "https://app.example/b?ok", CancelURL: "https://app.example/b?no",
 		})
 		require.NoError(t, err)
@@ -153,7 +153,7 @@ func RunHostedPages(t *testing.T, provider billing.HostedPages, configure func(p
 	})
 
 	t.Run("checkout refuses a request without a customer or price", func(t *testing.T) {
-		_, err := provider.CreateCheckoutURL(ctx, billing.CheckoutRequest{Plan: "starter", PriceID: "price_1", PaymentMethods: []string{"card"}})
+		_, err := provider.CreateCheckoutURL(ctx, billing.CheckoutRequest{Plan: "starter", PriceKey: "concord_starter_monthly_v1", PaymentMethods: []string{"card"}})
 		require.Error(t, err)
 		_, err = provider.CreateCheckoutURL(ctx, billing.CheckoutRequest{CustomerRef: "cus_1", Plan: "starter", PaymentMethods: []string{"card"}})
 		assert.Error(t, err)
@@ -189,7 +189,7 @@ func RunHostedPages(t *testing.T, provider billing.HostedPages, configure func(p
 
 	t.Run("checkout uses the plan configuration once it exists", func(t *testing.T) {
 		url, err := provider.CreateCheckoutURL(ctx, billing.CheckoutRequest{
-			CustomerRef: "cus_1", Plan: "starter", PriceID: "price_1",
+			CustomerRef: "cus_1", Plan: "starter", PriceKey: "concord_starter_monthly_v1",
 			SuccessURL: "https://app.example/b?ok", CancelURL: "https://app.example/b?no",
 		})
 		require.NoError(t, err)

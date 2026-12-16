@@ -260,7 +260,11 @@ type SyncBillingPaymentMethodsResponse struct {
 	// One entry per plan that differed (applied unless dry_run).
 	Drift []*BillingDrift `protobuf:"bytes,1,rep,name=drift,proto3" json:"drift,omitempty"`
 	// True when the differences were applied (not a dry run).
-	Applied       bool `protobuf:"varint,2,opt,name=applied,proto3" json:"applied,omitempty"`
+	Applied bool `protobuf:"varint,2,opt,name=applied,proto3" json:"applied,omitempty"`
+	// One entry per price that was missing at the provider or whose amount
+	// differed (a new price takes the lookup key and the old one is archived;
+	// applied unless dry_run).
+	PriceDrift    []*BillingDrift `protobuf:"bytes,3,rep,name=price_drift,json=priceDrift,proto3" json:"price_drift,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -307,6 +311,13 @@ func (x *SyncBillingPaymentMethodsResponse) GetApplied() bool {
 		return x.Applied
 	}
 	return false
+}
+
+func (x *SyncBillingPaymentMethodsResponse) GetPriceDrift() []*BillingDrift {
+	if x != nil {
+		return x.PriceDrift
+	}
+	return nil
 }
 
 // StaffDomainDispute is a dispute as platform staff see it.
@@ -2354,10 +2365,12 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\x1bconcord/core/v1/admin.proto\x12\x0fconcord.core.v1\x1a\x1dconcord/core/v1/billing.proto\x1a\x1cconcord/core/v1/credit.proto\x1a\x1cconcord/core/v1/domain.proto\x1a\"concord/core/v1/organization.proto\x1a\x1econcord/core/v1/settings.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"V\n" +
 	" SyncBillingPaymentMethodsRequest\x12\x19\n" +
 	"\bstaff_id\x18\x01 \x01(\tR\astaffId\x12\x17\n" +
-	"\adry_run\x18\x02 \x01(\bR\x06dryRun\"r\n" +
+	"\adry_run\x18\x02 \x01(\bR\x06dryRun\"\xb2\x01\n" +
 	"!SyncBillingPaymentMethodsResponse\x123\n" +
 	"\x05drift\x18\x01 \x03(\v2\x1d.concord.core.v1.BillingDriftR\x05drift\x12\x18\n" +
-	"\aapplied\x18\x02 \x01(\bR\aapplied\"\xd0\x01\n" +
+	"\aapplied\x18\x02 \x01(\bR\aapplied\x12>\n" +
+	"\vprice_drift\x18\x03 \x03(\v2\x1d.concord.core.v1.BillingDriftR\n" +
+	"priceDrift\"\xd0\x01\n" +
 	"\x12StaffDomainDispute\x128\n" +
 	"\adispute\x18\x01 \x01(\v2\x1e.concord.core.v1.DomainDisputeR\adispute\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x18\n" +
@@ -2604,70 +2617,71 @@ var file_concord_core_v1_admin_proto_goTypes = []any{
 }
 var file_concord_core_v1_admin_proto_depIdxs = []int32{
 	36, // 0: concord.core.v1.SyncBillingPaymentMethodsResponse.drift:type_name -> concord.core.v1.BillingDrift
-	37, // 1: concord.core.v1.StaffDomainDispute.dispute:type_name -> concord.core.v1.DomainDispute
-	38, // 2: concord.core.v1.ListDomainDisputesRequest.status:type_name -> concord.core.v1.DomainDisputeStatus
-	5,  // 3: concord.core.v1.ListDomainDisputesResponse.disputes:type_name -> concord.core.v1.StaffDomainDispute
-	5,  // 4: concord.core.v1.GetDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
-	39, // 5: concord.core.v1.GetDomainDisputeResponse.domain_status:type_name -> concord.core.v1.DomainStatus
-	0,  // 6: concord.core.v1.GetDomainDisputeResponse.opener_evidence:type_name -> concord.core.v1.DisputeEvidence
-	0,  // 7: concord.core.v1.GetDomainDisputeResponse.owner_evidence:type_name -> concord.core.v1.DisputeEvidence
-	1,  // 8: concord.core.v1.ResolveDomainDisputeRequest.decision:type_name -> concord.core.v1.DisputeDecision
-	5,  // 9: concord.core.v1.ResolveDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
-	40, // 10: concord.core.v1.GetOrganizationSettingsResponse.settings:type_name -> concord.core.v1.StaffSetting
-	41, // 11: concord.core.v1.SetSettingOverrideRequest.value:type_name -> google.protobuf.Value
-	42, // 12: concord.core.v1.SetSettingOverrideRequest.expire_time:type_name -> google.protobuf.Timestamp
-	40, // 13: concord.core.v1.SetSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
-	40, // 14: concord.core.v1.ClearSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
-	41, // 15: concord.core.v1.SetPlatformSettingRequest.value:type_name -> google.protobuf.Value
-	41, // 16: concord.core.v1.SetPlatformSettingResponse.value:type_name -> google.protobuf.Value
-	43, // 17: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
-	2,  // 18: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
-	44, // 19: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	44, // 20: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	44, // 21: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	44, // 22: concord.core.v1.SetOrganizationPlanResponse.organization:type_name -> concord.core.v1.Organization
-	42, // 23: concord.core.v1.GrantCreditRequest.expire_time:type_name -> google.protobuf.Timestamp
-	45, // 24: concord.core.v1.GrantCreditResponse.entry:type_name -> concord.core.v1.CreditEntry
-	45, // 25: concord.core.v1.ReverseCreditEntryResponse.entry:type_name -> concord.core.v1.CreditEntry
-	42, // 26: concord.core.v1.ListOrganizationCreditLedgerResponse.next_expiry_time:type_name -> google.protobuf.Timestamp
-	45, // 27: concord.core.v1.ListOrganizationCreditLedgerResponse.entries:type_name -> concord.core.v1.CreditEntry
-	22, // 28: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
-	24, // 29: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
-	26, // 30: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
-	28, // 31: concord.core.v1.AdminService.SetOrganizationPlan:input_type -> concord.core.v1.SetOrganizationPlanRequest
-	20, // 32: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
-	12, // 33: concord.core.v1.AdminService.GetOrganizationSettings:input_type -> concord.core.v1.GetOrganizationSettingsRequest
-	14, // 34: concord.core.v1.AdminService.SetSettingOverride:input_type -> concord.core.v1.SetSettingOverrideRequest
-	16, // 35: concord.core.v1.AdminService.ClearSettingOverride:input_type -> concord.core.v1.ClearSettingOverrideRequest
-	18, // 36: concord.core.v1.AdminService.SetPlatformSetting:input_type -> concord.core.v1.SetPlatformSettingRequest
-	6,  // 37: concord.core.v1.AdminService.ListDomainDisputes:input_type -> concord.core.v1.ListDomainDisputesRequest
-	8,  // 38: concord.core.v1.AdminService.GetDomainDispute:input_type -> concord.core.v1.GetDomainDisputeRequest
-	10, // 39: concord.core.v1.AdminService.ResolveDomainDispute:input_type -> concord.core.v1.ResolveDomainDisputeRequest
-	30, // 40: concord.core.v1.AdminService.GrantCredit:input_type -> concord.core.v1.GrantCreditRequest
-	32, // 41: concord.core.v1.AdminService.ReverseCreditEntry:input_type -> concord.core.v1.ReverseCreditEntryRequest
-	34, // 42: concord.core.v1.AdminService.ListOrganizationCreditLedger:input_type -> concord.core.v1.ListOrganizationCreditLedgerRequest
-	3,  // 43: concord.core.v1.AdminService.SyncBillingPaymentMethods:input_type -> concord.core.v1.SyncBillingPaymentMethodsRequest
-	23, // 44: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
-	25, // 45: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
-	27, // 46: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
-	29, // 47: concord.core.v1.AdminService.SetOrganizationPlan:output_type -> concord.core.v1.SetOrganizationPlanResponse
-	21, // 48: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
-	13, // 49: concord.core.v1.AdminService.GetOrganizationSettings:output_type -> concord.core.v1.GetOrganizationSettingsResponse
-	15, // 50: concord.core.v1.AdminService.SetSettingOverride:output_type -> concord.core.v1.SetSettingOverrideResponse
-	17, // 51: concord.core.v1.AdminService.ClearSettingOverride:output_type -> concord.core.v1.ClearSettingOverrideResponse
-	19, // 52: concord.core.v1.AdminService.SetPlatformSetting:output_type -> concord.core.v1.SetPlatformSettingResponse
-	7,  // 53: concord.core.v1.AdminService.ListDomainDisputes:output_type -> concord.core.v1.ListDomainDisputesResponse
-	9,  // 54: concord.core.v1.AdminService.GetDomainDispute:output_type -> concord.core.v1.GetDomainDisputeResponse
-	11, // 55: concord.core.v1.AdminService.ResolveDomainDispute:output_type -> concord.core.v1.ResolveDomainDisputeResponse
-	31, // 56: concord.core.v1.AdminService.GrantCredit:output_type -> concord.core.v1.GrantCreditResponse
-	33, // 57: concord.core.v1.AdminService.ReverseCreditEntry:output_type -> concord.core.v1.ReverseCreditEntryResponse
-	35, // 58: concord.core.v1.AdminService.ListOrganizationCreditLedger:output_type -> concord.core.v1.ListOrganizationCreditLedgerResponse
-	4,  // 59: concord.core.v1.AdminService.SyncBillingPaymentMethods:output_type -> concord.core.v1.SyncBillingPaymentMethodsResponse
-	44, // [44:60] is the sub-list for method output_type
-	28, // [28:44] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	36, // 1: concord.core.v1.SyncBillingPaymentMethodsResponse.price_drift:type_name -> concord.core.v1.BillingDrift
+	37, // 2: concord.core.v1.StaffDomainDispute.dispute:type_name -> concord.core.v1.DomainDispute
+	38, // 3: concord.core.v1.ListDomainDisputesRequest.status:type_name -> concord.core.v1.DomainDisputeStatus
+	5,  // 4: concord.core.v1.ListDomainDisputesResponse.disputes:type_name -> concord.core.v1.StaffDomainDispute
+	5,  // 5: concord.core.v1.GetDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
+	39, // 6: concord.core.v1.GetDomainDisputeResponse.domain_status:type_name -> concord.core.v1.DomainStatus
+	0,  // 7: concord.core.v1.GetDomainDisputeResponse.opener_evidence:type_name -> concord.core.v1.DisputeEvidence
+	0,  // 8: concord.core.v1.GetDomainDisputeResponse.owner_evidence:type_name -> concord.core.v1.DisputeEvidence
+	1,  // 9: concord.core.v1.ResolveDomainDisputeRequest.decision:type_name -> concord.core.v1.DisputeDecision
+	5,  // 10: concord.core.v1.ResolveDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
+	40, // 11: concord.core.v1.GetOrganizationSettingsResponse.settings:type_name -> concord.core.v1.StaffSetting
+	41, // 12: concord.core.v1.SetSettingOverrideRequest.value:type_name -> google.protobuf.Value
+	42, // 13: concord.core.v1.SetSettingOverrideRequest.expire_time:type_name -> google.protobuf.Timestamp
+	40, // 14: concord.core.v1.SetSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
+	40, // 15: concord.core.v1.ClearSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
+	41, // 16: concord.core.v1.SetPlatformSettingRequest.value:type_name -> google.protobuf.Value
+	41, // 17: concord.core.v1.SetPlatformSettingResponse.value:type_name -> google.protobuf.Value
+	43, // 18: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
+	2,  // 19: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
+	44, // 20: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 21: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 22: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 23: concord.core.v1.SetOrganizationPlanResponse.organization:type_name -> concord.core.v1.Organization
+	42, // 24: concord.core.v1.GrantCreditRequest.expire_time:type_name -> google.protobuf.Timestamp
+	45, // 25: concord.core.v1.GrantCreditResponse.entry:type_name -> concord.core.v1.CreditEntry
+	45, // 26: concord.core.v1.ReverseCreditEntryResponse.entry:type_name -> concord.core.v1.CreditEntry
+	42, // 27: concord.core.v1.ListOrganizationCreditLedgerResponse.next_expiry_time:type_name -> google.protobuf.Timestamp
+	45, // 28: concord.core.v1.ListOrganizationCreditLedgerResponse.entries:type_name -> concord.core.v1.CreditEntry
+	22, // 29: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
+	24, // 30: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
+	26, // 31: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
+	28, // 32: concord.core.v1.AdminService.SetOrganizationPlan:input_type -> concord.core.v1.SetOrganizationPlanRequest
+	20, // 33: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
+	12, // 34: concord.core.v1.AdminService.GetOrganizationSettings:input_type -> concord.core.v1.GetOrganizationSettingsRequest
+	14, // 35: concord.core.v1.AdminService.SetSettingOverride:input_type -> concord.core.v1.SetSettingOverrideRequest
+	16, // 36: concord.core.v1.AdminService.ClearSettingOverride:input_type -> concord.core.v1.ClearSettingOverrideRequest
+	18, // 37: concord.core.v1.AdminService.SetPlatformSetting:input_type -> concord.core.v1.SetPlatformSettingRequest
+	6,  // 38: concord.core.v1.AdminService.ListDomainDisputes:input_type -> concord.core.v1.ListDomainDisputesRequest
+	8,  // 39: concord.core.v1.AdminService.GetDomainDispute:input_type -> concord.core.v1.GetDomainDisputeRequest
+	10, // 40: concord.core.v1.AdminService.ResolveDomainDispute:input_type -> concord.core.v1.ResolveDomainDisputeRequest
+	30, // 41: concord.core.v1.AdminService.GrantCredit:input_type -> concord.core.v1.GrantCreditRequest
+	32, // 42: concord.core.v1.AdminService.ReverseCreditEntry:input_type -> concord.core.v1.ReverseCreditEntryRequest
+	34, // 43: concord.core.v1.AdminService.ListOrganizationCreditLedger:input_type -> concord.core.v1.ListOrganizationCreditLedgerRequest
+	3,  // 44: concord.core.v1.AdminService.SyncBillingPaymentMethods:input_type -> concord.core.v1.SyncBillingPaymentMethodsRequest
+	23, // 45: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
+	25, // 46: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
+	27, // 47: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
+	29, // 48: concord.core.v1.AdminService.SetOrganizationPlan:output_type -> concord.core.v1.SetOrganizationPlanResponse
+	21, // 49: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
+	13, // 50: concord.core.v1.AdminService.GetOrganizationSettings:output_type -> concord.core.v1.GetOrganizationSettingsResponse
+	15, // 51: concord.core.v1.AdminService.SetSettingOverride:output_type -> concord.core.v1.SetSettingOverrideResponse
+	17, // 52: concord.core.v1.AdminService.ClearSettingOverride:output_type -> concord.core.v1.ClearSettingOverrideResponse
+	19, // 53: concord.core.v1.AdminService.SetPlatformSetting:output_type -> concord.core.v1.SetPlatformSettingResponse
+	7,  // 54: concord.core.v1.AdminService.ListDomainDisputes:output_type -> concord.core.v1.ListDomainDisputesResponse
+	9,  // 55: concord.core.v1.AdminService.GetDomainDispute:output_type -> concord.core.v1.GetDomainDisputeResponse
+	11, // 56: concord.core.v1.AdminService.ResolveDomainDispute:output_type -> concord.core.v1.ResolveDomainDisputeResponse
+	31, // 57: concord.core.v1.AdminService.GrantCredit:output_type -> concord.core.v1.GrantCreditResponse
+	33, // 58: concord.core.v1.AdminService.ReverseCreditEntry:output_type -> concord.core.v1.ReverseCreditEntryResponse
+	35, // 59: concord.core.v1.AdminService.ListOrganizationCreditLedger:output_type -> concord.core.v1.ListOrganizationCreditLedgerResponse
+	4,  // 60: concord.core.v1.AdminService.SyncBillingPaymentMethods:output_type -> concord.core.v1.SyncBillingPaymentMethodsResponse
+	45, // [45:61] is the sub-list for method output_type
+	29, // [29:45] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_admin_proto_init() }

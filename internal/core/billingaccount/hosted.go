@@ -75,7 +75,7 @@ func (s *Service) CreateCheckout(ctx context.Context, principal model.Principal,
 	if err != nil {
 		return "", fmt.Errorf("billingaccount: checkout: %w", err)
 	}
-	if !s.deps.Plans.Purchasable(target.Name) || target.Prices[interval] == "" {
+	if !s.deps.Plans.Purchasable(target.Name) || target.PricesCents[interval] == 0 {
 		return "", model.Reject(reason.PlanNotPurchasable, "the plan "+target.Name+" has no "+interval+" price, so it is not sold through checkout") //nolint:wrapcheck // a rejection is returned as is
 	}
 	org, err := s.deps.Orgs.GetOrganization(ctx, principal.OrgID)
@@ -94,8 +94,11 @@ func (s *Service) CreateCheckout(ctx context.Context, principal model.Principal,
 		return "", err
 	}
 	request := billing.CheckoutRequest{
-		CustomerRef: ref, Plan: target.Name, PriceID: target.Prices[interval], UsagePriceID: target.UsagePrice,
+		CustomerRef: ref, Plan: target.Name, PriceKey: s.deps.Plans.PriceLookupKey(target.Name, interval),
 		SuccessURL: s.cfg.ReturnURL + "?checkout=success", CancelURL: s.cfg.ReturnURL + "?checkout=cancel",
+	}
+	if target.MeteredUsage {
+		request.UsagePriceKey = s.deps.Plans.PriceLookupKey(target.Name, plan.UsagePriceKind)
 	}
 	if explicit {
 		request.PaymentMethods = methods
@@ -292,6 +295,58 @@ func (s *Service) SyncPaymentMethods(ctx context.Context, dryRun bool) (SyncResu
 		s.methodDrift.Store(0)
 	}
 	return SyncResult{Drift: drift, Applied: !dryRun}, nil
+}
+
+// desiredPrices is the catalog turned into the prices the provider should
+// hold: for each plan that is bought, a recurring price per interval and, for
+// a plan with metered usage, the usage price at zero.
+func (s *Service) desiredPrices() ([]billing.PriceSpec, error) {
+	var specs []billing.PriceSpec
+	for _, name := range s.deps.Plans.Names() {
+		bought, err := s.deps.Plans.Lookup(name)
+		if err != nil {
+			return nil, fmt.Errorf("billingaccount: %w", err)
+		}
+		base := billing.PriceSpec{
+			Plan: name, ProductID: plan.ProductID(name), ProductName: "Concord " + name, Currency: s.deps.Plans.Currency(),
+		}
+		for _, interval := range []string{plan.IntervalMonthly, plan.IntervalYearly} {
+			if bought.PricesCents[interval] == 0 {
+				continue
+			}
+			spec := base
+			spec.Interval, spec.AmountCents = interval, bought.PricesCents[interval]
+			spec.LookupKey = s.deps.Plans.PriceLookupKey(name, interval)
+			specs = append(specs, spec)
+		}
+		if bought.MeteredUsage {
+			spec := base
+			spec.Interval, spec.Metered = plan.IntervalMonthly, true
+			spec.LookupKey = s.deps.Plans.PriceLookupKey(name, plan.UsagePriceKind)
+			specs = append(specs, spec)
+		}
+	}
+	return specs, nil
+}
+
+// SyncPrices makes the provider's products and prices match the catalog's
+// prices_cents and reports what differed. With dryRun nothing changes. A
+// provider with no price support has nothing to sync. Errors:
+// ErrUnavailable when the provider fails.
+func (s *Service) SyncPrices(ctx context.Context, dryRun bool) ([]billing.Drift, error) {
+	pages, ok := s.deps.Provider.(billing.PricePages)
+	if !ok {
+		return nil, nil
+	}
+	specs, err := s.desiredPrices()
+	if err != nil {
+		return nil, err
+	}
+	drift, err := pages.SyncPrices(ctx, specs, dryRun)
+	if err != nil {
+		return drift, s.providerFailure("sync prices", err)
+	}
+	return drift, nil
 }
 
 // CheckPaymentMethods compares the provider's configuration with the

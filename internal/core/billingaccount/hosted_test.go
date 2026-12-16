@@ -2,6 +2,7 @@ package billingaccount_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -45,7 +46,7 @@ func TestCreateCheckout_opensTheProviderPageForTheCallersOrganization(t *testing
 	checkouts := fix.provider.Checkouts()
 	require.Len(t, checkouts, 1)
 	assert.Equal(t, billing.CheckoutRequest{
-		CustomerRef: customerOf(fix.orgB), Plan: "starter", PriceID: "price_StarterM1", UsagePriceID: "price_StarterU1",
+		CustomerRef: customerOf(fix.orgB), Plan: "starter", PriceKey: "concord_starter_monthly_v1", UsagePriceKey: "concord_starter_usage_v1",
 		SuccessURL: returnURL + "?checkout=success", CancelURL: returnURL + "?checkout=cancel",
 	}, checkouts[0], "the plan's own configuration decides the methods, so none are passed")
 	assert.Contains(t, fix.actions(t, fix.orgB), billingaccount.ActionCheckoutPrefix+"starter")
@@ -61,7 +62,7 @@ func TestCreateCheckout_picksThePriceOfTheInterval(t *testing.T) {
 	_, err = fix.svc.CreateCheckout(t.Context(), billingWriter(fix.orgA), billingaccount.CheckoutInput{Plan: "growth", Interval: plan.IntervalYearly})
 
 	rejectedWith(t, err, reason.PlanNotPurchasable)
-	assert.Equal(t, "price_StarterY1", fix.provider.Checkouts()[0].PriceID)
+	assert.Equal(t, "concord_starter_yearly_v1", fix.provider.Checkouts()[0].PriceKey)
 }
 
 func TestCreateCheckout_refusesWhatItCannotSell(t *testing.T) {
@@ -366,4 +367,38 @@ func TestCheckPaymentMethods_recordsTheDrift(t *testing.T) {
 		_, err = fix.svc.CheckPaymentMethods(t.Context())
 		require.ErrorIs(t, err, model.ErrUnavailable)
 	})
+}
+
+func TestSyncPrices_sendsTheCatalogsPricesAndReportsDrift(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+
+	dry, err := fix.svc.SyncPrices(t.Context(), true)
+	require.NoError(t, err)
+	keys := make([]string, 0, len(dry))
+	for _, drift := range dry {
+		assert.Equal(t, billing.DriftMissing, drift.Kind)
+		keys = append(keys, strings.TrimPrefix(drift.Detail, "price "))
+	}
+	assert.ElementsMatch(t, []string{
+		"concord_starter_monthly_v1", "concord_starter_yearly_v1", "concord_starter_usage_v1", "concord_growth_monthly_v1", "concord_scale_monthly_v1",
+	}, keys, "every bought plan's prices and the usage price; free and restricted have none")
+
+	applied, err := fix.svc.SyncPrices(t.Context(), false)
+	require.NoError(t, err)
+	assert.Len(t, applied, 5)
+	clean, err := fix.svc.SyncPrices(t.Context(), true)
+	require.NoError(t, err)
+	assert.Empty(t, clean, "a second sync changes nothing")
+}
+
+func TestSyncPrices_reportsAProviderFailure(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	fix.provider.FailWith(errors.New("provider down"))
+
+	_, err := fix.svc.SyncPrices(t.Context(), false)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sync prices")
 }

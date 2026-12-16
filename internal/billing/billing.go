@@ -161,11 +161,12 @@ type CheckoutRequest struct {
 	CustomerRef string
 	// Plan is the plan being bought.
 	Plan string
-	// PriceID is the provider's price of Plan for the chosen interval.
-	PriceID string
-	// UsagePriceID is the metered price added to the subscription; empty
-	// when the plan has none.
-	UsagePriceID string
+	// PriceKey is the lookup key of the price of Plan for the chosen
+	// interval; the provider resolves it to its current price.
+	PriceKey string
+	// UsagePriceKey is the lookup key of the metered price added to the
+	// subscription; empty when the plan has none.
+	UsagePriceKey string
 	// PaymentMethods are the methods this customer may pay with, set only
 	// when the organization's methods differ from its plan's (a staff
 	// override); empty uses the provider configuration of Plan.
@@ -215,6 +216,39 @@ type HostedPages interface {
 	// one per plan, and returns the differences it found. With dryRun it
 	// changes nothing.
 	SyncPaymentMethods(ctx context.Context, configs []PaymentMethodConfig, dryRun bool) ([]Drift, error)
+}
+
+// PriceSpec is one price the catalog wants at the provider: a plan's
+// recurring price for an interval, or its metered usage price at zero.
+type PriceSpec struct {
+	// Plan is the plan name; its product is ProductID.
+	Plan string
+	// ProductID is the provider product that holds the plan's prices.
+	ProductID string
+	// ProductName is the product's display name.
+	ProductName string
+	// LookupKey is how the provider finds the price.
+	LookupKey string
+	// Interval is "monthly" or "yearly".
+	Interval string
+	// Metered marks the usage price: reported usage, billed at AmountCents
+	// (zero).
+	Metered bool
+	// AmountCents is the unit amount in the smallest unit of Currency.
+	AmountCents int64
+	// Currency is the lower-case ISO 4217 code.
+	Currency string
+}
+
+// PricePages is implemented by a provider that holds prices found by lookup
+// key.
+type PricePages interface {
+	// SyncPrices makes the provider's products and prices match specs and
+	// returns what differed: "missing" for a price created, "changed" for one
+	// whose amount differs (a new price takes the lookup key and the old one
+	// is archived, so existing subscriptions keep what they pay). It is
+	// idempotent; with dryRun it changes nothing.
+	SyncPrices(ctx context.Context, specs []PriceSpec, dryRun bool) ([]Drift, error)
 }
 
 // CreditPurposeKey and CreditPurposeValue are the metadata a credit purchase

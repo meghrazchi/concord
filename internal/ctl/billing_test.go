@@ -113,6 +113,7 @@ type fakeAdminBilling struct {
 	fakeAdmin
 	request *corev1.SyncBillingPaymentMethodsRequest
 	drift   []*corev1.BillingDrift
+	prices  []*corev1.BillingDrift
 }
 
 func (f *fakeAdminBilling) SyncBillingPaymentMethods(_ context.Context, r *connect.Request[corev1.SyncBillingPaymentMethodsRequest]) (*connect.Response[corev1.SyncBillingPaymentMethodsResponse], error) {
@@ -121,7 +122,7 @@ func (f *fakeAdminBilling) SyncBillingPaymentMethods(_ context.Context, r *conne
 	if f.err != nil {
 		return nil, f.err
 	}
-	return connect.NewResponse(&corev1.SyncBillingPaymentMethodsResponse{Drift: f.drift, Applied: !r.Msg.GetDryRun()}), nil
+	return connect.NewResponse(&corev1.SyncBillingPaymentMethodsResponse{Drift: f.drift, PriceDrift: f.prices, Applied: !r.Msg.GetDryRun()}), nil
 }
 
 func billingAdminEnv(t *testing.T, core *fakeAdminBilling) map[string]string {
@@ -135,26 +136,30 @@ func billingAdminEnv(t *testing.T, core *fakeAdminBilling) map[string]string {
 
 func TestAdminBillingSync(t *testing.T) {
 	t.Parallel()
-	core := &fakeAdminBilling{drift: []*corev1.BillingDrift{{Plan: "growth", Kind: "changed", Detail: "want [card], have [card sepa_debit]"}}}
+	core := &fakeAdminBilling{
+		drift:  []*corev1.BillingDrift{{Plan: "growth", Kind: "changed", Detail: "want [card], have [card sepa_debit]"}},
+		prices: []*corev1.BillingDrift{{Plan: "starter", Kind: "missing", Detail: "price concord_starter_monthly_v1 2900 usd cents"}},
+	}
 	env := billingAdminEnv(t, core)
 
 	code, out, errOut := runAdmin(t, env, "billing", "sync", "--staff", "staff_ada", "--dry-run")
 	require.Equal(t, ctl.ExitOK, code, errOut)
 	assert.Contains(t, out, "growth: changed (want [card], have [card sepa_debit])")
-	assert.Contains(t, out, "nothing was changed (dry run)")
+	assert.Contains(t, out, "starter: price missing (price concord_starter_monthly_v1 2900 usd cents)")
+	assert.Contains(t, out, "2 difference(s) found; nothing was changed (dry run)")
 	assert.True(t, core.request.GetDryRun())
 	assert.Equal(t, "staff_ada", core.request.GetStaffId())
 	assert.Equal(t, "Bearer "+adminToken, core.auth)
 
 	code, out, errOut = runAdmin(t, env, "billing", "sync", "--staff", "staff_ada")
 	require.Equal(t, ctl.ExitOK, code, errOut)
-	assert.Contains(t, out, "1 plan(s) differed and were synced")
+	assert.Contains(t, out, "2 difference(s) found and synced")
 	assert.False(t, core.request.GetDryRun())
 
-	core.drift = nil
+	core.drift, core.prices = nil, nil
 	code, out, _ = runAdmin(t, env, "billing", "sync", "--staff", "staff_ada")
 	assert.Equal(t, ctl.ExitOK, code)
-	assert.Equal(t, "payment methods match the catalog\n", out)
+	assert.Equal(t, "payment methods and prices match the catalog\n", out)
 }
 
 func TestAdminBillingSyncRefusalsAndUsage(t *testing.T) {

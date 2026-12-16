@@ -32,6 +32,7 @@ type Provider struct {
 	fail            error
 	secret          []byte
 	configs         map[string][]string
+	prices          map[string]billing.PriceSpec
 	checkouts       []billing.CheckoutRequest
 	creditCheckouts []billing.CreditCheckoutRequest
 }
@@ -40,13 +41,14 @@ var (
 	_ billing.Provider    = (*Provider)(nil)
 	_ billing.HostedPages = (*Provider)(nil)
 	_ billing.CreditPages = (*Provider)(nil)
+	_ billing.PricePages  = (*Provider)(nil)
 )
 
 // New returns an empty provider.
 func New() *Provider {
 	return &Provider{
 		customers: map[string]string{}, contacts: map[string]string{}, reported: map[string]billing.UsageRecord{},
-		configs: map[string][]string{},
+		configs: map[string][]string{}, prices: map[string]billing.PriceSpec{},
 	}
 }
 
@@ -165,7 +167,7 @@ func (p *Provider) CreateCheckoutURL(_ context.Context, request billing.Checkout
 	if p.fail != nil {
 		return "", p.fail
 	}
-	if request.CustomerRef == "" || request.PriceID == "" {
+	if request.CustomerRef == "" || request.PriceKey == "" {
 		return "", errors.New("memory: a checkout needs a customer and a price")
 	}
 	p.checkouts = append(p.checkouts, request)
@@ -226,6 +228,32 @@ func (p *Provider) SyncPaymentMethods(_ context.Context, configs []billing.Payme
 		}
 		if !dryRun {
 			p.configs[config.Plan] = sortedCopy(config.Methods)
+		}
+	}
+	return drift, nil
+}
+
+// SyncPrices implements billing.PricePages: prices held by lookup key, a
+// changed amount replacing the price that holds the key.
+func (p *Provider) SyncPrices(_ context.Context, specs []billing.PriceSpec, dryRun bool) ([]billing.Drift, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return nil, p.fail
+	}
+	var drift []billing.Drift
+	for _, spec := range specs {
+		have, exists := p.prices[spec.LookupKey]
+		switch {
+		case !exists:
+			drift = append(drift, billing.Drift{Plan: spec.Plan, Kind: billing.DriftMissing, Detail: "price " + spec.LookupKey})
+		case have.AmountCents != spec.AmountCents || have.Currency != spec.Currency:
+			drift = append(drift, billing.Drift{Plan: spec.Plan, Kind: billing.DriftChanged, Detail: fmt.Sprintf("price %s: have %d, want %d", spec.LookupKey, have.AmountCents, spec.AmountCents)})
+		default:
+			continue
+		}
+		if !dryRun {
+			p.prices[spec.LookupKey] = spec
 		}
 	}
 	return drift, nil

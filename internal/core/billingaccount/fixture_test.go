@@ -49,15 +49,15 @@ plans:
     storage_bytes: 1048576
     mcp_hourly_budget: 50
     max_body_retention_days: 60
-    stripe_prices: {monthly: price_StarterM1, yearly: price_StarterY1}
-    stripe_usage_price: price_StarterU1
+    prices_cents: {monthly: 2900, yearly: 29000}
+    metered_usage: true
   growth:
     daily_sends: 5000
     mailboxes: 50
     storage_bytes: 1048576
     mcp_hourly_budget: 400
     max_body_retention_days: 90
-    stripe_prices: {monthly: price_GrowthM1}
+    prices_cents: {monthly: 14900}
     payment_methods: [card, sepa_debit, invoice]
   scale:
     daily_sends: 50000
@@ -65,7 +65,7 @@ plans:
     storage_bytes: 1048576
     mcp_hourly_budget: 900
     max_body_retention_days: 90
-    stripe_prices: {monthly: price_ScaleM1}
+    prices_cents: {monthly: 69900}
     payment_methods: [invoice]
 `
 

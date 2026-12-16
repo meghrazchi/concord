@@ -3,6 +3,7 @@ package stripe_test
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,10 +19,21 @@ func syncStarter(t *testing.T, driver *stripe.Provider, methods ...string) {
 	require.NoError(t, err)
 }
 
+// fakeWithStarterPrices is a Stripe that holds the monthly and the usage
+// price of the starter plan under their lookup keys.
+func fakeWithStarterPrices(t *testing.T) (fake *stripetest.Server, monthly, usage stripetest.Price) {
+	t.Helper()
+	fake = stripetest.New(t)
+	fake.SeedProduct("concord_starter")
+	monthly = fake.SeedPrice("concord_starter", "concord_starter_monthly_v1", 2900, "usd")
+	usage = fake.SeedPrice("concord_starter", "concord_starter_usage_v1", 0, "usd")
+	return fake, monthly, usage
+}
+
 func TestCheckout(t *testing.T) {
 	t.Parallel()
 	request := billing.CheckoutRequest{
-		CustomerRef: "cus_1", Plan: "starter", PriceID: "price_starter", UsagePriceID: "price_starter_usage",
+		CustomerRef: "cus_1", Plan: "starter", PriceKey: "concord_starter_monthly_v1", UsagePriceKey: "concord_starter_usage_v1",
 		SuccessURL: "https://app.example/billing?checkout=success", CancelURL: "https://app.example/billing?checkout=cancel",
 	}
 	lastForm := func(fake *stripetest.Server) map[string][]string {
@@ -31,7 +43,7 @@ func TestCheckout(t *testing.T) {
 
 	t.Run("a subscription with the plan's payment method configuration", func(t *testing.T) {
 		t.Parallel()
-		fake := stripetest.New(t)
+		fake, monthly, usage := fakeWithStarterPrices(t)
 		driver := newDriver(t, fake)
 		syncStarter(t, driver, "card")
 
@@ -42,15 +54,15 @@ func TestCheckout(t *testing.T) {
 		form := lastForm(fake)
 		assert.Equal(t, []string{"subscription"}, form["mode"])
 		assert.Equal(t, []string{"cus_1"}, form["customer"])
-		assert.Equal(t, []string{"price_starter"}, form["line_items[0][price]"])
-		assert.Equal(t, []string{"price_starter_usage"}, form["line_items[1][price]"])
+		assert.Equal(t, []string{monthly.ID}, form["line_items[0][price]"], "the lookup key is resolved to the price ID")
+		assert.Equal(t, []string{usage.ID}, form["line_items[1][price]"])
 		assert.NotEmpty(t, form["payment_method_configuration"])
 		assert.Empty(t, form["payment_method_types[0]"], "the plan's configuration decides, nothing is passed per organization")
 	})
 
 	t.Run("an organization with its own methods passes them explicitly", func(t *testing.T) {
 		t.Parallel()
-		fake := stripetest.New(t)
+		fake, _, _ := fakeWithStarterPrices(t)
 		driver := newDriver(t, fake)
 		override := request
 		override.PaymentMethods = []string{"card", "sepa_debit", "bank_transfer", "invoice"}
@@ -69,7 +81,8 @@ func TestCheckout(t *testing.T) {
 
 	t.Run("refuses an organization whose methods cannot be paid on a checkout page", func(t *testing.T) {
 		t.Parallel()
-		driver := newDriver(t, stripetest.New(t))
+		fake, _, _ := fakeWithStarterPrices(t)
+		driver := newDriver(t, fake)
 		invoiceOnly := request
 		invoiceOnly.PaymentMethods = []string{"invoice"}
 		_, err := driver.CreateCheckoutURL(t.Context(), invoiceOnly)
@@ -82,9 +95,49 @@ func TestCheckout(t *testing.T) {
 
 	t.Run("a plan with no configuration asks for a sync", func(t *testing.T) {
 		t.Parallel()
-		driver := newDriver(t, stripetest.New(t))
+		fake, _, _ := fakeWithStarterPrices(t)
+		driver := newDriver(t, fake)
 		_, err := driver.CreateCheckoutURL(t.Context(), request)
 		assert.ErrorIs(t, err, billing.ErrNotConfigured)
+	})
+
+	t.Run("a lookup key no price holds asks for a sync", func(t *testing.T) {
+		t.Parallel()
+		driver := newDriver(t, stripetest.New(t))
+		_, err := driver.CreateCheckoutURL(t.Context(), request)
+		require.ErrorIs(t, err, billing.ErrNotConfigured)
+		assert.Contains(t, err.Error(), "concord_starter_monthly_v1")
+	})
+
+	t.Run("resolves each lookup key once per TTL", func(t *testing.T) {
+		t.Parallel()
+		fake, _, _ := fakeWithStarterPrices(t)
+		now := fixedNow
+		driver, err := stripe.New(stripe.Config{
+			APIKey: stripetest.APIKey, BaseURL: fake.URL, HTTPClient: fake.Client(), PriceCacheTTL: time.Minute, Now: func() time.Time { return now },
+		})
+		require.NoError(t, err)
+		syncStarter(t, driver, "card")
+		priceLookups := func() int {
+			count := 0
+			for _, received := range fake.Requests() {
+				if received.Method == "GET" && received.Path == "/v1/prices" {
+					count++
+				}
+			}
+			return count
+		}
+
+		for range 2 {
+			_, err = driver.CreateCheckoutURL(t.Context(), request)
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, priceLookups(), "the second checkout is served from memory")
+
+		now = now.Add(2 * time.Minute)
+		_, err = driver.CreateCheckoutURL(t.Context(), request)
+		require.NoError(t, err)
+		assert.Equal(t, 2, priceLookups(), "after the TTL the key is looked up again")
 	})
 
 	t.Run("refuses a request without return URLs", func(t *testing.T) {
