@@ -207,3 +207,18 @@ func TestPaymentGraceDaysIsAPlatformSettingWithinBounds(t *testing.T) {
 	assert.True(t, setting.VisibleToOrg)
 	assert.True(t, setting.StaffMayChange(settings.StaffAdmin))
 }
+
+func TestEffective_StringList(t *testing.T) {
+	t.Parallel()
+	list := []string{"card", "sepa_debit"}
+
+	got, err := settings.Effective{Value: list}.StringList()
+
+	require.NoError(t, err)
+	assert.Equal(t, list, got)
+	got[0] = "changed"
+	assert.Equal(t, "card", list[0], "the caller owns a copy")
+
+	_, err = settings.Effective{Value: int64(7)}.StringList()
+	require.ErrorIs(t, err, settings.ErrType)
+}

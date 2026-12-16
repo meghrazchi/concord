@@ -76,6 +76,12 @@ const (
 	// the settings the catalog lets organizations change. A staff override
 	// is not reachable with it.
 	ScopeSettingsWrite Scope = "settings:write"
+	// ScopeBillingWrite allows opening the hosted billing pages: the checkout
+	// that subscribes to or changes a plan, and the customer portal that
+	// manages saved payment methods and invoices (ADR-027 addendum
+	// 2026-12-16). It reaches no card data and no tool: opening a payment
+	// page is a decision of a person, so it is not an OAuth scope.
+	ScopeBillingWrite Scope = "billing:write"
 )
 
 var allScopes = []Scope{
@@ -84,7 +90,7 @@ var allScopes = []Scope{
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
 	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential, ScopeContactRead, ScopeContactWrite,
-	ScopeCampaignRead, ScopeCampaignWrite, ScopeSettingsRead, ScopeSettingsWrite,
+	ScopeCampaignRead, ScopeCampaignWrite, ScopeSettingsRead, ScopeSettingsWrite, ScopeBillingWrite,
 }
 
 // AllScopes returns every known scope (a copy).

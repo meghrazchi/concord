@@ -255,6 +255,11 @@ func (s *Setting) validatePermissions(fail func(string, ...any) error) error {
 			return fail("organization role %q does not hold %s", role, model.ScopeSettingsWrite)
 		}
 	}
+	return s.validateScopeShape(fail)
+}
+
+// validateScopeShape checks that the roles and plan value fit the scope.
+func (s *Setting) validateScopeShape(fail func(string, ...any) error) error {
 	switch s.Scope {
 	case ScopeOrganization:
 		if len(s.OrgRoles) == 0 {

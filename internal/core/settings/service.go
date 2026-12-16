@@ -109,6 +109,32 @@ func (s *Service) Effective(ctx context.Context, org model.Organization, key str
 	return s.resolve(setting, org, snapshot, platform), nil
 }
 
+// ForPlan resolves one setting for a plan alone: the platform value over the
+// default, then the plan's own value, with no organization or override. The
+// billing sync uses it to turn the catalog into one provider configuration
+// per plan. Errors: ErrNotFound for an unregistered key, ErrUnavailable when
+// the platform values cannot be read.
+func (s *Service) ForPlan(ctx context.Context, key string, forPlan plan.Plan) (Effective, error) {
+	setting, ok := s.reg.Lookup(key)
+	if !ok {
+		return Effective{}, fmt.Errorf("settings: %q is not registered: %w", key, model.ErrNotFound)
+	}
+	platform, err := s.loadPlatform(ctx, s.d.Clock.Now())
+	if err != nil {
+		return Effective{}, err
+	}
+	layers := Layers{PlanName: forPlan.Name}
+	if setting.PlanList != nil {
+		layers.Plan = planListValue(setting.PlanList(forPlan))
+	} else if setting.PlanLimit != nil {
+		layers.Plan = setting.PlanLimit(forPlan.Limits)
+	}
+	if text, found := platform.values[setting.Key]; found {
+		layers.Platform = decodeOrNil(setting, text)
+	}
+	return Resolve(setting, layers), nil
+}
+
 // Bool resolves the bool setting key for organization orgID. Errors:
 // ErrNotFound for an unregistered key or organization, ErrInvalid when the
 // setting is not a bool, ErrUnavailable when the stores fail.

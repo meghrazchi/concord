@@ -90,6 +90,10 @@ func (p *Provider) SyncCustomer(_ context.Context, customer billing.Customer) (s
 		return "", billing.ErrUnsupported
 	}
 	ref, ok := p.customers[customer.OrgID]
+	if !ok && customer.ExistingRef != "" {
+		ref, ok = customer.ExistingRef, true
+		p.customers[customer.OrgID] = ref
+	}
 	if !ok {
 		ref = "cus_mem_" + customer.OrgID
 		p.customers[customer.OrgID] = ref

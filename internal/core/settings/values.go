@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // ErrOutsideBounds reports an integer value outside the bounds its reader
@@ -35,4 +36,14 @@ func (e Effective) Int(minimum, maximum int) (int, error) {
 		return 0, fmt.Errorf("settings: %w: %d not in [%d, %d]", ErrOutsideBounds, value, minimum, maximum)
 	}
 	return int(value), nil
+}
+
+// StringList returns a list setting's effective value. The caller owns the
+// returned slice. Errors: ErrType when the setting is not a list.
+func (e Effective) StringList() ([]string, error) {
+	value, ok := e.Value.([]string)
+	if !ok {
+		return nil, fmt.Errorf("settings: %w: %T is not a list", ErrType, e.Value)
+	}
+	return slices.Clone(value), nil
 }

@@ -60,8 +60,14 @@ const (
 	ContentRejected         Reason = "CONTENT_REJECTED"
 	ComplianceMissing       Reason = "COMPLIANCE_MISSING"
 	SpamScoreTooHigh        Reason = "SPAM_SCORE_TOO_HIGH"
-	Unavailable             Reason = "UNAVAILABLE"
-	Internal                Reason = "INTERNAL"
+	// BillingNotEnabled: this deployment has no billing provider that hosts payment pages.
+	BillingNotEnabled Reason = "BILLING_NOT_ENABLED"
+	// PlanNotPurchasable: the plan cannot be bought through checkout.
+	PlanNotPurchasable Reason = "PLAN_NOT_PURCHASABLE"
+	// BillingByInvoice: the organization is billed by invoice, not on a payment page.
+	BillingByInvoice Reason = "BILLING_BY_INVOICE"
+	Unavailable      Reason = "UNAVAILABLE"
+	Internal         Reason = "INTERNAL"
 )
 
 // SMTPReply is an SMTP reply code with its RFC 3463 enhanced status code.
@@ -188,6 +194,18 @@ var table = []Info{
 	{
 		SettingNotEditable, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
 		"The catalog does not let organizations change this setting, or a staff override is in force; the error detail names the source.",
+	},
+	{
+		BillingNotEnabled, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Billing is not turned on for this deployment, so there is no hosted payment page to open.",
+	},
+	{
+		PlanNotPurchasable, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Choose a plan that is sold through checkout: the free and restricted plans are not, and a plan needs a price before it is.",
+	},
+	{
+		BillingByInvoice, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The organization is billed by invoice with net terms, so checkout is not offered; contact support to change the plan.",
 	},
 	{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
