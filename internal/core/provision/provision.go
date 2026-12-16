@@ -2,8 +2,8 @@ package provision
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -69,14 +69,17 @@ func ResolveMailboxLimits(ctx context.Context, limits Limits, org model.Organiza
 	if err != nil {
 		return MailboxLimits{}, fmt.Errorf("provision: %w", err)
 	}
-	maxCount, countOK := count.Value.(int64)
-	storageBytes, storageOK := storage.Value.(int64)
-	if !countOK || !storageOK {
-		return MailboxLimits{}, errors.New("provision: the mailbox settings are not numbers")
+	maxCount, err := count.Int(0, math.MaxInt32)
+	if err != nil {
+		return MailboxLimits{}, fmt.Errorf("provision: %s: %w", settings.KeyMailboxCount, err)
+	}
+	storageBytes, err := storage.Int64()
+	if err != nil {
+		return MailboxLimits{}, fmt.Errorf("provision: %s: %w", settings.KeyMailboxStorageBytes, err)
 	}
 	return MailboxLimits{
 		Enforced: count.PlanName != "" || count.Source != settings.SourceDefault,
-		MaxCount: int(maxCount), StorageBytes: storageBytes,
+		MaxCount: maxCount, StorageBytes: storageBytes,
 	}, nil
 }
 
