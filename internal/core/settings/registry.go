@@ -39,6 +39,22 @@ const (
 	// true); nothing enforces it yet, because a second factor belongs to a
 	// user and not to an organization (see ADR-032).
 	KeyMFARequired = "security.mfa_required"
+	// KeyPaymentGraceDays is how many days an organization keeps sending
+	// after a payment failed, before the core moves it to the restricted
+	// plan (ADR-027 addendum 2026-12-16).
+	KeyPaymentGraceDays = "billing.payment_grace_days"
+	// KeyPaymentMethods are the payment methods the organization may pay
+	// with. The platform value is the default, a plan narrows or widens it,
+	// and staff override it for one organization (ADR-027 addendum
+	// 2026-12-16, payment methods).
+	KeyPaymentMethods = "billing.payment_methods"
+)
+
+// Bounds of KeyPaymentGraceDays, in days.
+const (
+	MinPaymentGraceDays     = 0
+	MaxPaymentGraceDays     = 90
+	DefaultPaymentGraceDays = 7
 )
 
 // Registry is an immutable set of settings, ordered by key.
@@ -129,6 +145,18 @@ func Default() (*Registry, error) {
 			Key: KeyBodyRetentionMaxDays, Category: "retention", Type: TypeInt, Default: int64(30), Min: int64(0), Max: int64(model.MaxBodyRetentionDays),
 			Description: "Longest transactional body retention, in days, the plan allows (reported; the hard ceiling of 90 days stays).",
 			Scope:       ScopePlan, PlanLimit: func(l plan.Limits) int64 { return int64(l.MaxBodyRetentionDays) }, StaffRoles: staff, VisibleToOrg: true,
+		},
+		Setting{
+			Key: KeyPaymentGraceDays, Category: "billing", Type: TypeInt, Default: int64(DefaultPaymentGraceDays),
+			Min: int64(MinPaymentGraceDays), Max: int64(MaxPaymentGraceDays),
+			Description: "Days an organization keeps sending after a payment failed, before it moves to the restricted plan. Zero restricts at once; no data is deleted.",
+			Scope:       ScopePlatform, StaffRoles: staff, VisibleToOrg: true,
+		},
+		Setting{
+			Key: KeyPaymentMethods, Category: "billing", Type: TypeEnumList, Default: []string{model.PaymentMethodCard},
+			Allowed:     model.PaymentMethods(),
+			Description: "Payment methods the organization may pay with: card, sepa_debit, us_bank_account, bank_transfer, paypal and invoice (net terms). Staff can override it for one organization; the organization cannot change it.",
+			Scope:       ScopePlan, PlanList: func(p plan.Plan) []string { return p.PaymentMethods }, StaffRoles: staff, VisibleToOrg: true,
 		},
 		Setting{
 			Key: KeyMFARequired, Category: "security", Type: TypeBool, Default: true,

@@ -31,6 +31,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [dkim-rotation.md](./dkim-rotation.md) | P2/P3 | DKIM key rotation failing |
 | [delegated-dkim.md](./delegated-dkim.md) | P2 | Publishing delegated DKIM keys to the platform `_dk` zone failing |
 | [background-jobs.md](./background-jobs.md) | P2/P3 | Reputation, body purge or usage metering jobs failing |
+| [billing-payments.md](./billing-payments.md) | P2/P3 | Billing webhooks failing or unmatched, payment grace check stalled, restricted surge, payment method drift |
 | [feedback-reports.md](./feedback-reports.md) | P3 | DMARC and TLS-RPT reports dropped |
 | [unsubscribe-failing.md](./unsubscribe-failing.md) | P2 | One-click unsubscribe failing |
 | [service-down.md](./service-down.md) | P1/P2 | A service down, unscraped, short of replicas or crash-looping |

@@ -94,6 +94,9 @@ var (
 	ErrCampaignState           = &Error{Reason: "CAMPAIGN_STATE_CONFLICT"}   // ErrCampaignState: the campaign status does not allow the change.
 	ErrSettingOutOfRange       = &Error{Reason: "SETTING_OUT_OF_RANGE"}      // ErrSettingOutOfRange: the value is outside the plan's allowed range.
 	ErrSettingNotEditable      = &Error{Reason: "SETTING_NOT_EDITABLE"}      // ErrSettingNotEditable: the catalog does not let the caller change the setting.
+	ErrBillingNotEnabled       = &Error{Reason: "BILLING_NOT_ENABLED"}       // ErrBillingNotEnabled: this deployment has no hosted billing.
+	ErrPlanNotPurchasable      = &Error{Reason: "PLAN_NOT_PURCHASABLE"}      // ErrPlanNotPurchasable: the plan has no price for the interval.
+	ErrBillingByInvoice        = &Error{Reason: "BILLING_BY_INVOICE"}        // ErrBillingByInvoice: the organization pays by invoice only; staff arrange it.
 	ErrTrackingNotReady        = &Error{Reason: "TRACKING_NOT_READY"}        // ErrTrackingNotReady: tracking host not verified or certificate not installed.
 	ErrTemplateInvalid         = &Error{Reason: "TEMPLATE_INVALID"}          // ErrTemplateInvalid: the template does not compile, breaks a limit or renders unsafe HTML.
 	ErrTemplateNotFound        = &Error{Reason: "TEMPLATE_NOT_FOUND"}        // ErrTemplateNotFound: no such template, or no published version.

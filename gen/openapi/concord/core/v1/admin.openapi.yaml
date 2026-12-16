@@ -490,8 +490,71 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.SuspendOrganizationResponse'
+  /concord.core.v1.AdminService/SyncBillingPaymentMethods:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SyncBillingPaymentMethods
+      description: |-
+        SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+         to the billing provider, one configuration per plan, and reports the
+         plans whose configuration differed. With dry_run nothing changes. It is
+         idempotent. Errors: NOT_FOUND when this deployment has no hosted
+         billing; UNAVAILABLE when the provider fails.
+      operationId: concord.core.v1.AdminService.SyncBillingPaymentMethods
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SyncBillingPaymentMethodsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SyncBillingPaymentMethodsResponse'
 components:
   schemas:
+    concord.core.v1.BillingDrift:
+      type: object
+      properties:
+        plan:
+          type: string
+          title: plan
+          description: The plan name.
+        kind:
+          type: string
+          title: kind
+          description: '"missing" (the provider has no configuration for the plan)
+            or "changed".'
+        detail:
+          type: string
+          title: detail
+          description: What differs, in words; it names payment methods and never
+            a customer.
+      title: BillingDrift
+      additionalProperties: false
+      description: |-
+        BillingDrift is one plan whose configuration at the billing provider
+         differs from the catalog.
     concord.core.v1.ClearSettingOverrideRequest:
       type: object
       properties:
@@ -1185,6 +1248,7 @@ components:
         - SETTING_TYPE_DURATION
         - SETTING_TYPE_ENUM
         - SETTING_TYPE_STRING
+        - SETTING_TYPE_ENUM_LIST
       description: SettingType is the type of a setting's value.
     concord.core.v1.StaffDomainDispute:
       type: object
@@ -1277,6 +1341,38 @@ components:
         - SUSPENSION_CODE_SECURITY
         - SUSPENSION_CODE_CUSTOMER_REQUEST
       description: SuspensionCode says why staff suspend an organization.
+    concord.core.v1.SyncBillingPaymentMethodsRequest:
+      type: object
+      properties:
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the audit trail.
+        dryRun:
+          type: boolean
+          title: dry_run
+          description: Report the differences without applying them.
+      title: SyncBillingPaymentMethodsRequest
+      additionalProperties: false
+      description: |-
+        SyncBillingPaymentMethodsRequest asks for a sync or, with dry_run, only
+         for the report.
+    concord.core.v1.SyncBillingPaymentMethodsResponse:
+      type: object
+      properties:
+        drift:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.BillingDrift'
+          title: drift
+          description: One entry per plan that differed (applied unless dry_run).
+        applied:
+          type: boolean
+          title: applied
+          description: True when the differences were applied (not a dry run).
+      title: SyncBillingPaymentMethodsResponse
+      additionalProperties: false
+      description: SyncBillingPaymentMethodsResponse reports the differences found.
     connect-protocol-version:
       type: number
       title: Connect-Protocol-Version

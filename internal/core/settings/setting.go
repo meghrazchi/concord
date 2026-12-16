@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -23,19 +24,23 @@ const MaxKeyLen = 40
 type Type string
 
 // Setting types. In JSON an int is a whole number, a duration a string such
-// as "90s" or "2h", a bool a boolean, and an enum and a string a string.
+// as "90s" or "2h", a bool a boolean, an enum and a string a string, and an
+// enum list an array of strings.
 const (
 	TypeInt      Type = "int"
 	TypeBool     Type = "bool"
 	TypeDuration Type = "duration"
 	TypeEnum     Type = "enum"
 	TypeString   Type = "string"
+	// TypeEnumList is a non-empty list of distinct values of Allowed, kept
+	// in the order of Allowed so two lists with the same members are equal.
+	TypeEnumList Type = "enum_list"
 )
 
 // Valid reports whether t is a known type.
 func (t Type) Valid() bool {
 	switch t {
-	case TypeInt, TypeBool, TypeDuration, TypeEnum, TypeString:
+	case TypeInt, TypeBool, TypeDuration, TypeEnum, TypeString, TypeEnumList:
 		return true
 	}
 	return false
@@ -116,6 +121,10 @@ type Setting struct {
 	// means the plan holds none. For an organization-scoped setting the plan
 	// value is also the upper bound of the organization's own choice.
 	PlanLimit func(plan.Limits) int64
+	// PlanList reads the plan's list of an enum list setting from
+	// plans.yaml; nil means the plan holds none, and a plan whose list is
+	// empty leaves the platform value in force.
+	PlanList func(plan.Plan) []string
 	// Unplanned gives the value for an organization that has no plan, or one
 	// the plan catalog no longer knows (ADR-027 addendum: it keeps its own
 	// DailySendQuota); nil means the platform default applies.
@@ -182,6 +191,9 @@ func (s *Setting) validateRange(fail func(string, ...any) error) error {
 	if s.PlanLimit != nil && s.Type != TypeInt {
 		return fail("only an int setting can take its value from the plan")
 	}
+	if s.PlanList != nil && s.Type != TypeEnumList {
+		return fail("only an enum list setting can take its list from the plan")
+	}
 	return nil
 }
 
@@ -200,7 +212,7 @@ func (s *Setting) validateBounds(value any, fail func(string, ...any) error) err
 		if !s.within(value, s.Min, s.Max) {
 			return fail("the default must be inside [Min, Max]")
 		}
-	case TypeEnum:
+	case TypeEnum, TypeEnumList:
 		if len(s.Allowed) < 2 {
 			return fail("an enum needs at least two allowed values")
 		}
@@ -243,17 +255,22 @@ func (s *Setting) validatePermissions(fail func(string, ...any) error) error {
 			return fail("organization role %q does not hold %s", role, model.ScopeSettingsWrite)
 		}
 	}
+	return s.validateScopeShape(fail)
+}
+
+// validateScopeShape checks that the roles and plan value fit the scope.
+func (s *Setting) validateScopeShape(fail func(string, ...any) error) error {
 	switch s.Scope {
 	case ScopeOrganization:
 		if len(s.OrgRoles) == 0 {
 			return fail("an organization-scoped setting needs the organization roles that may change it")
 		}
 	case ScopePlan:
-		if s.PlanLimit == nil || len(s.OrgRoles) > 0 {
+		if (s.PlanLimit == nil && s.PlanList == nil) || len(s.OrgRoles) > 0 {
 			return fail("a plan-scoped setting reads the plan and no organization role changes it")
 		}
 	case ScopePlatform:
-		if s.PlanLimit != nil || len(s.OrgRoles) > 0 {
+		if s.PlanLimit != nil || s.PlanList != nil || len(s.OrgRoles) > 0 {
 			return fail("a platform-scoped setting has no plan value and no organization role")
 		}
 	}
@@ -295,6 +312,9 @@ func (s *Setting) Contains(r Range, value any) bool {
 		return s.within(value, r.Min, r.Max)
 	case TypeEnum:
 		return slices.Contains(r.Allowed, asString(value))
+	case TypeEnumList:
+		list, isList := value.([]string)
+		return isList && len(list) > 0 && !slices.ContainsFunc(list, func(item string) bool { return !slices.Contains(r.Allowed, item) })
 	case TypeString:
 		return len(asString(value)) <= r.MaxLen
 	case TypeBool:
@@ -347,8 +367,57 @@ func (s *Setting) Parse(raw any) (any, error) {
 			return text, nil
 		}
 		return nil, fmt.Errorf("%w: must be text without control characters", ErrType)
+	case TypeEnumList:
+		return s.parseEnumList(raw)
 	}
 	return nil, fmt.Errorf("%w: expected %s", ErrType, s.Type)
+}
+
+// parseEnumList accepts a list of strings (a Go []string or the []any of
+// decoded JSON). Every item must be an allowed value, none may repeat, and
+// the list is not empty. The result is in the order of Allowed.
+func (s *Setting) parseEnumList(raw any) (any, error) {
+	var items []string
+	switch list := raw.(type) {
+	case []string:
+		items = list
+	case []any:
+		for _, item := range list {
+			text, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("%w: every item must be text", ErrType)
+			}
+			items = append(items, text)
+		}
+	default:
+		return nil, fmt.Errorf("%w: must be a list of %v", ErrType, s.Allowed)
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("%w: the list must not be empty", ErrType)
+	}
+	canonical := make([]string, 0, len(items))
+	for _, allowed := range s.Allowed {
+		switch count := countOf(items, allowed); {
+		case count > 1:
+			return nil, fmt.Errorf("%w: %q appears more than once", ErrType, allowed)
+		case count == 1:
+			canonical = append(canonical, allowed)
+		}
+	}
+	if len(canonical) != len(items) {
+		return nil, fmt.Errorf("%w: every item must be one of %v", ErrType, s.Allowed)
+	}
+	return canonical, nil
+}
+
+func countOf(items []string, wanted string) int {
+	count := 0
+	for _, item := range items {
+		if item == wanted {
+			count++
+		}
+	}
+	return count
 }
 
 func parseInt(raw any) (any, error) {
@@ -392,6 +461,8 @@ func (s *Setting) Encode(value any) string {
 		return v.String()
 	case string:
 		return v
+	case []string:
+		return strings.Join(v, ",")
 	}
 	return fmt.Sprint(value)
 }
@@ -415,6 +486,8 @@ func (s *Setting) Decode(text string) (any, error) {
 		return parseDuration(text)
 	case TypeEnum, TypeString:
 		return s.Parse(text)
+	case TypeEnumList:
+		return s.parseEnumList(strings.Split(text, ","))
 	}
 	return nil, fmt.Errorf("%w: unknown type", ErrType)
 }
@@ -422,8 +495,15 @@ func (s *Setting) Decode(text string) (any, error) {
 // JSONValue returns value in its JSON form: whole numbers as int64, a
 // duration as its text.
 func (s *Setting) JSONValue(value any) any {
-	if d, ok := value.(time.Duration); ok {
-		return d.String()
+	switch v := value.(type) {
+	case time.Duration:
+		return v.String()
+	case []string:
+		items := make([]any, len(v))
+		for i, item := range v {
+			items[i] = item
+		}
+		return items
 	}
 	return value
 }

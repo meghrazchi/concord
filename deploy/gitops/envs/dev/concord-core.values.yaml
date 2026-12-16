@@ -27,7 +27,9 @@ env:
   CONCORD_SCAN_DRIVER: noop
   CONCORD_CLAMD_ADDR: ""
 
-# The relay needs no KumoMTA token; nothing on the dev cluster checks DNSBLs.
+# The relay needs no KumoMTA token; nothing on the dev cluster checks DNSBLs;
+# billing is off (CONCORD_BILLING_DRIVER stays empty, so the chart renders no
+# Stripe secret).
 secretEnv:
   CONCORD_KUMOMTA_TOKEN: null
   CONCORD_SPAMHAUS_DQS_KEY: null

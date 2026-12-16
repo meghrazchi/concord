@@ -130,7 +130,7 @@ func (c *Config) validateUnsubscribe() error {
 // one-click unsubscribe use case (when the unsubscribe variables are set
 // too), click and open tracking (when the tracking variables are set) and
 // MTA-STS policies of verified domains.
-func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, certs *certificate.Service, codec *unsubscribe.Codec,
+func (c *Core) addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, certs *certificate.Service, codec *unsubscribe.Codec,
 	trackingSvc *tracking.Service, contacts *contact.Service, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if cfg.EdgeToken == "" {
@@ -157,6 +157,9 @@ func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *d
 	}
 	if codec != nil && contacts != nil {
 		handler.WithContactConfirmation(contacts)
+	}
+	if c.BillingAccount != nil {
+		handler.WithBillingWebhook(c.BillingAccount)
 	}
 	services.Edge = handler
 	if certs != nil {

@@ -1,6 +1,7 @@
 package porttest
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -40,13 +41,17 @@ func validBillingExport() model.BillingExport {
 func RunBillingStoreSuite(t *testing.T, newDriver TxFactory) {
 	t.Helper()
 	for name, run := range map[string]func(*testing.T, TxFactory){
-		"a metered day is open until it is exported": billingOpenUntilExported,
-		"a revision and a key are recorded once":     billingRecordedOnce,
-		"an invalid export is refused":               billingInvalidExport,
-		"the filter is validated":                    billingFilterValidated,
-		"balances are paged":                         billingPaged,
-		"customers":                                  billingCustomers,
-		"set the organization plan":                  billingSetPlan,
+		"a metered day is open until it is exported":           billingOpenUntilExported,
+		"a revision and a key are recorded once":               billingRecordedOnce,
+		"an invalid export is refused":                         billingInvalidExport,
+		"the filter is validated":                              billingFilterValidated,
+		"balances are paged":                                   billingPaged,
+		"customers":                                            billingCustomers,
+		"set the organization plan":                            billingSetPlan,
+		"a customer reference finds only its own organization": billingFindCustomerOrg,
+		"payment state is stored, listed and removed":          billingPaymentState,
+		"payment state of another tenant is invisible":         billingPaymentStateIsolation,
+		"webhook event IDs are remembered once":                billingEvents,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -191,4 +196,142 @@ func billingSetPlan(t *testing.T, newDriver TxFactory) {
 	require.ErrorIs(t, err, model.ErrInvalid)
 	_, err = stores.Organizations.SetOrganizationPlan(t.Context(), missingOrg(t), "starter")
 	require.ErrorIs(t, err, model.ErrNotFound)
+}
+
+func billingFindCustomerOrg(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	stores, _ := newDriver(t)
+	first, second := newOrg(t, stores), newOrg(t, stores)
+	ref := unique("cus_")
+	require.NoError(t, stores.Billing.SetBillingCustomer(t.Context(), first.ID, ref, "stripe", at(1)))
+	require.NoError(t, stores.Billing.SetBillingCustomer(t.Context(), second.ID, unique("cus_"), "stripe", at(1)))
+
+	found, err := stores.Billing.FindBillingCustomerOrg(t.Context(), "stripe", ref)
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, found)
+
+	_, err = stores.Billing.FindBillingCustomerOrg(t.Context(), "memory", ref)
+	require.ErrorIs(t, err, model.ErrNotFound, "the same reference at another provider is another customer")
+	_, err = stores.Billing.FindBillingCustomerOrg(t.Context(), "stripe", ref+"x")
+	require.ErrorIs(t, err, model.ErrNotFound, "only an exact reference matches")
+	_, err = stores.Billing.FindBillingCustomerOrg(t.Context(), "stripe", "")
+	require.ErrorIs(t, err, model.ErrInvalid)
+	_, err = stores.Billing.FindBillingCustomerOrg(t.Context(), "", ref)
+	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+func billingPaymentState(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	ctx := t.Context()
+	stores, _ := newDriver(t)
+	org := newOrg(t, stores)
+	_, err := stores.Billing.GetBillingPaymentState(ctx, org.ID)
+	require.ErrorIs(t, err, model.ErrNotFound, "an organization whose payments are fine has no state")
+
+	grace := model.BillingPaymentState{Status: model.PaymentStateGrace, FailedAt: at(2), PreviousPlan: "growth"}
+	require.NoError(t, stores.Billing.PutBillingPaymentState(ctx, org.ID, grace))
+	got, err := stores.Billing.GetBillingPaymentState(ctx, org.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.BillingPaymentState{OrgID: org.ID, Status: "grace", FailedAt: at(2), PreviousPlan: "growth"}, got)
+
+	listed, err := stores.Billing.ListBillingPaymentStates(ctx, model.PaymentStateGrace, "", 10)
+	require.NoError(t, err)
+	assert.Contains(t, listed, got)
+	restrictedList, err := stores.Billing.ListBillingPaymentStates(ctx, model.PaymentStateRestricted, "", 10)
+	require.NoError(t, err)
+	for _, state := range restrictedList {
+		assert.NotEqual(t, org.ID, state.OrgID)
+	}
+
+	restricted := model.BillingPaymentState{Status: model.PaymentStateRestricted, FailedAt: at(2), PreviousPlan: "growth", RestrictedAt: at(9)}
+	require.NoError(t, stores.Billing.PutBillingPaymentState(ctx, org.ID, restricted), "a state is replaced")
+	got, err = stores.Billing.GetBillingPaymentState(ctx, org.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.PaymentStateRestricted, got.Status)
+	assert.Equal(t, at(9), got.RestrictedAt)
+
+	for name, invalid := range map[string]model.BillingPaymentState{
+		"an unknown status":                {Status: "paused", FailedAt: at(1)},
+		"no failure time":                  {Status: model.PaymentStateGrace},
+		"restricted without its own time":  {Status: model.PaymentStateRestricted, FailedAt: at(1)},
+		"a previous plan that is too long": {Status: model.PaymentStateGrace, FailedAt: at(1), PreviousPlan: string(make([]byte, 40))},
+	} {
+		require.ErrorIs(t, stores.Billing.PutBillingPaymentState(ctx, org.ID, invalid), model.ErrInvalid, name)
+	}
+	require.ErrorIs(t, stores.Billing.PutBillingPaymentState(ctx, missingOrg(t), grace), model.ErrNotFound)
+
+	require.NoError(t, stores.Billing.DeleteBillingPaymentState(ctx, org.ID))
+	require.NoError(t, stores.Billing.DeleteBillingPaymentState(ctx, org.ID), "removing none succeeds")
+	_, err = stores.Billing.GetBillingPaymentState(ctx, org.ID)
+	require.ErrorIs(t, err, model.ErrNotFound)
+
+	_, err = stores.Billing.ListBillingPaymentStates(ctx, "paused", "", 10)
+	require.ErrorIs(t, err, model.ErrInvalid)
+	_, err = stores.Billing.ListBillingPaymentStates(ctx, model.PaymentStateGrace, "", 0)
+	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+func billingPaymentStateIsolation(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	ctx := t.Context()
+	stores, tx := newDriver(t)
+	first, second := newOrg(t, stores), newOrg(t, stores)
+	state := model.BillingPaymentState{Status: model.PaymentStateGrace, FailedAt: at(2), PreviousPlan: "growth"}
+	require.NoError(t, stores.Billing.PutBillingPaymentState(ctx, first.ID, state))
+	require.NoError(t, stores.Billing.SetBillingCustomer(ctx, first.ID, "cus_isolated", "stripe", at(1)))
+
+	require.NoError(t, tx.InTenantTx(ctx, second.ID, func(ctx context.Context, inTx ports.Stores) error {
+		_, err := inTx.Billing.FindBillingCustomerOrg(ctx, "stripe", "cus_isolated")
+		require.ErrorIs(t, err, model.ErrNotFound, "another tenant's customer must look absent")
+		_, err = inTx.Billing.GetBillingPaymentState(ctx, first.ID)
+		require.ErrorIs(t, err, model.ErrNotFound, "another tenant's state must look absent")
+		require.ErrorIs(t, inTx.Billing.PutBillingPaymentState(ctx, first.ID, state), model.ErrNotFound)
+		require.ErrorIs(t, inTx.Billing.DeleteBillingPaymentState(ctx, first.ID), model.ErrNotFound)
+		listed, err := inTx.Billing.ListBillingPaymentStates(ctx, model.PaymentStateGrace, "", 10)
+		require.NoError(t, err)
+		assert.Empty(t, listed, "a tenant's list holds only its own states")
+		return nil
+	}))
+	_, err := stores.Billing.GetBillingPaymentState(ctx, first.ID)
+	require.NoError(t, err, "the state of the first organization is untouched")
+}
+
+func billingEvents(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	ctx := t.Context()
+	stores, _ := newDriver(t)
+	id := unique("evt_")
+
+	seen, err := stores.Billing.HasBillingEvent(ctx, "stripe", id)
+	require.NoError(t, err)
+	assert.False(t, seen)
+	isNew, err := stores.Billing.RecordBillingEvent(ctx, "stripe", id, at(1))
+	require.NoError(t, err)
+	assert.True(t, isNew)
+	isNew, err = stores.Billing.RecordBillingEvent(ctx, "stripe", id, at(2))
+	require.NoError(t, err)
+	assert.False(t, isNew, "a replayed event is not new")
+	seen, err = stores.Billing.HasBillingEvent(ctx, "stripe", id)
+	require.NoError(t, err)
+	assert.True(t, seen)
+	other, err := stores.Billing.HasBillingEvent(ctx, "memory", id)
+	require.NoError(t, err)
+	assert.False(t, other, "event IDs are per provider")
+
+	_, err = stores.Billing.RecordBillingEvent(ctx, "", id, at(1))
+	require.ErrorIs(t, err, model.ErrInvalid)
+	_, err = stores.Billing.RecordBillingEvent(ctx, "stripe", "", at(1))
+	require.ErrorIs(t, err, model.ErrInvalid)
+	_, err = stores.Billing.RecordBillingEvent(ctx, "stripe", id, time.Time{})
+	require.ErrorIs(t, err, model.ErrInvalid)
+
+	removed, err := stores.Billing.PruneBillingEvents(ctx, at(1))
+	require.NoError(t, err)
+	assert.Zero(t, removed, "the cutoff is exclusive")
+	removed, err = stores.Billing.PruneBillingEvents(ctx, at(2))
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), removed)
+	seen, err = stores.Billing.HasBillingEvent(ctx, "stripe", id)
+	require.NoError(t, err)
+	assert.False(t, seen, "a pruned event is forgotten")
 }

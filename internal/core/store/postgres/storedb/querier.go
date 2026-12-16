@@ -126,6 +126,7 @@ type Querier interface {
 	DecideEgressWarmup(ctx context.Context, arg DecideEgressWarmupParams) (bool, error)
 	DeleteAlias(ctx context.Context, arg DeleteAliasParams) (string, error)
 	DeleteAudience(ctx context.Context, arg DeleteAudienceParams) (int64, error)
+	DeleteBillingPaymentState(ctx context.Context, orgID uuid.UUID) error
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteCertificate(ctx context.Context, arg DeleteCertificateParams) error
 	DeleteContact(ctx context.Context, arg DeleteContactParams) (int64, error)
@@ -157,6 +158,10 @@ type Querier interface {
 	// is not found or not a completed export.
 	ExpireMailboxDataRequest(ctx context.Context, arg ExpireMailboxDataRequestParams) (int64, error)
 	FailCertificate(ctx context.Context, arg FailCertificateParams) (int64, error)
+	// Payment state, webhook events and the customer lookup (migration 00045).
+	// Cross-tenant through the SECURITY DEFINER function: the organization that
+	// owns the customer reference, or no row.
+	FindBillingCustomerOrg(ctx context.Context, arg FindBillingCustomerOrgParams) (uuid.UUID, error)
 	FindContactByEmail(ctx context.Context, arg FindContactByEmailParams) (FindContactByEmailRow, error)
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
@@ -166,6 +171,7 @@ type Querier interface {
 	GetAppPasswordByKeyID(ctx context.Context, arg GetAppPasswordByKeyIDParams) (AppPassword, error)
 	GetAudience(ctx context.Context, arg GetAudienceParams) (Audience, error)
 	GetBillingCustomer(ctx context.Context, orgID uuid.UUID) (string, error)
+	GetBillingPaymentState(ctx context.Context, orgID uuid.UUID) (GetBillingPaymentStateRow, error)
 	GetBlob(ctx context.Context, arg GetBlobParams) ([]byte, error)
 	GetCampaign(ctx context.Context, arg GetCampaignParams) (Campaign, error)
 	GetCertificate(ctx context.Context, arg GetCertificateParams) (DomainCertificate, error)
@@ -209,6 +215,7 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
+	HasBillingEvent(ctx context.Context, arg HasBillingEventParams) (bool, error)
 	InsertAudience(ctx context.Context, arg InsertAudienceParams) error
 	// ON CONFLICT DO NOTHING is the idempotency of a fan-out batch: only rows
 	// that were really inserted are counted, split by outcome in one row.
@@ -235,6 +242,9 @@ type Querier interface {
 	// Cross-tenant through the SECURITY DEFINER function (the billing exporter);
 	// a JSON array of at most row_limit balances, ordered by organization, day.
 	ListBillingBalances(ctx context.Context, arg ListBillingBalancesParams) ([]byte, error)
+	// Cross-tenant through the SECURITY DEFINER function (the grace check); a
+	// JSON array of at most row_limit states, ordered by organization.
+	ListBillingPaymentStates(ctx context.Context, arg ListBillingPaymentStatesParams) ([]byte, error)
 	ListCampaignRecipientOutcomes(ctx context.Context, arg ListCampaignRecipientOutcomesParams) ([]ListCampaignRecipientOutcomesRow, error)
 	ListCampaigns(ctx context.Context, arg ListCampaignsParams) ([]Campaign, error)
 	// Cross-tenant through the SECURITY DEFINER function (the edge reconciler).
@@ -366,6 +376,7 @@ type Querier interface {
 	PauseDomain(ctx context.Context, arg PauseDomainParams) (Domain, error)
 	// A running schedule is fenced out: the epoch grows and the lease ends.
 	PauseSchedule(ctx context.Context, arg PauseScheduleParams) (Schedule, error)
+	PruneBillingEvents(ctx context.Context, before time.Time) (int64, error)
 	// Cross-tenant through the SECURITY DEFINER function (the retention loop).
 	PurgeFeedbackReports(ctx context.Context, arg PurgeFeedbackReportsParams) (int64, error)
 	PurgeOAuthClients(ctx context.Context, arg PurgeOAuthClientsParams) (int64, error)
@@ -373,6 +384,7 @@ type Querier interface {
 	PurgeOAuthGrants(ctx context.Context, arg PurgeOAuthGrantsParams) (int64, error)
 	PurgeOAuthTokens(ctx context.Context, arg PurgeOAuthTokensParams) (int64, error)
 	PurgeOrganization(ctx context.Context, arg PurgeOrganizationParams) (bool, error)
+	PutBillingPaymentState(ctx context.Context, arg PutBillingPaymentStateParams) error
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
 	PutEgressIP(ctx context.Context, arg PutEgressIPParams) error
@@ -385,6 +397,7 @@ type Querier interface {
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
 	PutPlatformSetting(ctx context.Context, arg PutPlatformSettingParams) error
 	PutSettingOverride(ctx context.Context, arg PutSettingOverrideParams) error
+	RecordBillingEvent(ctx context.Context, arg RecordBillingEventParams) (bool, error)
 	// One row per revision: a second writer of the same revision inserts nothing.
 	RecordBillingExport(ctx context.Context, arg RecordBillingExportParams) (int64, error)
 	RecordPasskeyUse(ctx context.Context, arg RecordPasskeyUseParams) (int64, error)

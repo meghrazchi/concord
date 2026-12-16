@@ -82,6 +82,21 @@ type BillingExport struct {
 	ExportedAt     time.Time
 }
 
+type BillingPaymentState struct {
+	OrgID        uuid.UUID
+	Status       string
+	FailedAt     time.Time
+	PreviousPlan string
+	RestrictedAt *time.Time
+	UpdatedAt    time.Time
+}
+
+type BillingWebhookEvent struct {
+	Provider   string
+	EventID    string
+	ReceivedAt time.Time
+}
+
 type Campaign struct {
 	ID              uuid.UUID
 	OrgID           uuid.UUID

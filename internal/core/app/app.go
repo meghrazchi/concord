@@ -443,9 +443,27 @@ type Config struct {
 	UsageAggregatorBatch int `env:"USAGE_AGGREGATOR_BATCH"`
 	// BillingDriver selects the billing provider driver
 	// (CONCORD_BILLING_DRIVER): empty (default) turns the usage export off,
-	// "file" appends usage records to BillingFilePath, "memory" is for
-	// tests and development (ADR-027).
+	// "file" appends usage records to BillingFilePath, "stripe" reports usage
+	// to Stripe and takes its webhooks (StripeAPIKey, StripeWebhookSecret),
+	// "memory" is for tests and development (ADR-027).
 	BillingDriver string `env:"BILLING_DRIVER"`
+	// StripeAPIKey is the Stripe secret or restricted key of the stripe billing
+	// driver (CONCORD_STRIPE_API_KEY, OpenBao concord/shared/stripe key
+	// api_key). A secret: never logged.
+	StripeAPIKey string `env:"STRIPE_API_KEY"`
+	// StripeWebhookSecret holds the signing secrets (whsec_...) of the Stripe
+	// webhook endpoint, comma-separated (CONCORD_STRIPE_WEBHOOK_SECRET,
+	// OpenBao key webhook_secret). Several are accepted while one is being
+	// rotated. A secret: never logged.
+	StripeWebhookSecret string `env:"STRIPE_WEBHOOK_SECRET"`
+	// BillingReturnURL is the console page Stripe's hosted pages send the
+	// customer back to (CONCORD_BILLING_RETURN_URL). Empty turns Checkout and
+	// the Customer Portal off (BILLING_NOT_ENABLED).
+	BillingReturnURL string `env:"BILLING_RETURN_URL"`
+	// BillingAccountInterval is the wait between payment grace checks
+	// (CONCORD_BILLING_ACCOUNT_INTERVAL); 0 uses the default (10m), otherwise
+	// at least 1m.
+	BillingAccountInterval time.Duration `env:"BILLING_ACCOUNT_INTERVAL"`
 	// BillingFilePath is the JSON Lines export of the file driver
 	// (CONCORD_BILLING_FILE_PATH); one core replica must own the file.
 	BillingFilePath string `env:"BILLING_FILE_PATH"`

@@ -286,7 +286,19 @@ env:
   # Billing export (ADR-027): off unless a driver is set. "file" appends
   # usage records to CONCORD_BILLING_FILE_PATH (one replica must own the
   # file); "memory" is for development. docs/OPERATIONS.md section 6 (billing export).
+  # "stripe" reports usage to Stripe, takes its webhooks (POST /webhooks/stripe
+  # on the unsubscribe host of the edge role) and opens Checkout and the
+  # Customer Portal. It needs a Stripe price for every plan that is sold in
+  # internal/core/plan/plans.yaml (the core refuses to start without them) and
+  # the secrets CONCORD_STRIPE_API_KEY and CONCORD_STRIPE_WEBHOOK_SECRET from
+  # OpenBao concord/shared/stripe (secretEnv below). Enable it per environment
+  # in deploy/gitops/envs/<env>/concord-core.values.yaml. It stays off in dev.
   # CONCORD_BILLING_DRIVER: ""
+  # Console page Stripe sends the customer back to after Checkout or the
+  # Customer Portal; empty turns both off (BILLING_NOT_ENABLED).
+  # CONCORD_BILLING_RETURN_URL: https://console.example/billing
+  # Wait between payment grace checks (default 10m, at least 1m).
+  # CONCORD_BILLING_ACCOUNT_INTERVAL: 10m
   # CONCORD_BILLING_FILE_PATH: /var/lib/concord/billing/usage.jsonl
   # CONCORD_BILLING_EXPORT_INTERVAL: 1h
   # CONCORD_BILLING_EXPORT_GRACE: 1h
@@ -412,6 +424,16 @@ secretEnv:
   CONCORD_KUMOMTA_TOKEN:
     secretName: concord-core-kumomta
     key: token
+  # Stripe (CONCORD_BILLING_DRIVER=stripe; docs/OPERATIONS.md "Stripe webhook
+  # secret rotation"): a restricted API key and the webhook endpoint's signing
+  # secret (several, comma-separated, while it is being rotated). Rendered only
+  # when env.CONCORD_BILLING_DRIVER is "stripe" (templates/core.yaml).
+  CONCORD_STRIPE_API_KEY:
+    secretName: concord-core-stripe
+    key: api_key
+  CONCORD_STRIPE_WEBHOOK_SECRET:
+    secretName: concord-core-stripe
+    key: webhook_secret
   # Spamhaus DQS key of the DNSBL watchdog (zen.dqs.spamhaus.net).
   CONCORD_SPAMHAUS_DQS_KEY:
     secretName: concord-core-dnsbl
@@ -463,6 +485,9 @@ externalSecrets:
     concord-core-kumomta:
       remoteKey: concord/shared/kumomta
       keys: {token: inject_token}
+    concord-core-stripe:
+      remoteKey: concord/shared/stripe
+      keys: {api_key: api_key, webhook_secret: webhook_secret}
     concord-core-dnsbl:
       remoteKey: concord/core/dnsbl
       keys: {spamhaus_dqs_key: spamhaus_dqs_key}

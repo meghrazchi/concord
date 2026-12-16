@@ -53,6 +53,9 @@ enum SettingType {
   SETTING_TYPE_ENUM = 4;
   // Text of at most the range's max_length bytes.
   SETTING_TYPE_STRING = 5;
+  // A non-empty list of distinct values from the range's allowed values, as a
+  // JSON array of strings.
+  SETTING_TYPE_ENUM_LIST = 6;
 }
 
 // SettingSource is the layer an effective value came from. Clients must

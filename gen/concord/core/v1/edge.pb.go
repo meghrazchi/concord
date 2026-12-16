@@ -131,6 +131,118 @@ func (MailClientSecurity) EnumDescriptor() ([]byte, []int) {
 	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{1}
 }
 
+// HandleBillingWebhookRequest carries one webhook request as received.
+type HandleBillingWebhookRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request body, byte for byte: the signature covers it, so it must
+	// not be parsed or re-encoded on the way. At most 256 KiB.
+	Body []byte `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
+	// The Stripe-Signature header value, at most 2048 bytes.
+	Signature     string `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HandleBillingWebhookRequest) Reset() {
+	*x = HandleBillingWebhookRequest{}
+	mi := &file_concord_core_v1_edge_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandleBillingWebhookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandleBillingWebhookRequest) ProtoMessage() {}
+
+func (x *HandleBillingWebhookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_edge_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandleBillingWebhookRequest.ProtoReflect.Descriptor instead.
+func (*HandleBillingWebhookRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *HandleBillingWebhookRequest) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *HandleBillingWebhookRequest) GetSignature() string {
+	if x != nil {
+		return x.Signature
+	}
+	return ""
+}
+
+// HandleBillingWebhookResponse says what the core did, for the edge's log.
+type HandleBillingWebhookResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The provider's event type, or empty when the core ignored it.
+	EventType string `protobuf:"bytes,1,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	// What the core did with it: "applied", "duplicate", "ignored", "pending",
+	// "unchanged", "unknown_customer", "no_customer" or "unknown_price".
+	Outcome       string `protobuf:"bytes,2,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HandleBillingWebhookResponse) Reset() {
+	*x = HandleBillingWebhookResponse{}
+	mi := &file_concord_core_v1_edge_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandleBillingWebhookResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandleBillingWebhookResponse) ProtoMessage() {}
+
+func (x *HandleBillingWebhookResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_edge_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandleBillingWebhookResponse.ProtoReflect.Descriptor instead.
+func (*HandleBillingWebhookResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *HandleBillingWebhookResponse) GetEventType() string {
+	if x != nil {
+		return x.EventType
+	}
+	return ""
+}
+
+func (x *HandleBillingWebhookResponse) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
 // TrackingRequest is what the edge saw of one tracking request.
 type TrackingRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -152,7 +264,7 @@ type TrackingRequest struct {
 
 func (x *TrackingRequest) Reset() {
 	*x = TrackingRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[0]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -164,7 +276,7 @@ func (x *TrackingRequest) String() string {
 func (*TrackingRequest) ProtoMessage() {}
 
 func (x *TrackingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[0]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -177,7 +289,7 @@ func (x *TrackingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrackingRequest.ProtoReflect.Descriptor instead.
 func (*TrackingRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{0}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *TrackingRequest) GetToken() string {
@@ -219,7 +331,7 @@ type RecordClickRequest struct {
 
 func (x *RecordClickRequest) Reset() {
 	*x = RecordClickRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[1]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -231,7 +343,7 @@ func (x *RecordClickRequest) String() string {
 func (*RecordClickRequest) ProtoMessage() {}
 
 func (x *RecordClickRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[1]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -244,7 +356,7 @@ func (x *RecordClickRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordClickRequest.ProtoReflect.Descriptor instead.
 func (*RecordClickRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{1}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *RecordClickRequest) GetRequest() *TrackingRequest {
@@ -265,7 +377,7 @@ type RecordClickResponse struct {
 
 func (x *RecordClickResponse) Reset() {
 	*x = RecordClickResponse{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[2]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -277,7 +389,7 @@ func (x *RecordClickResponse) String() string {
 func (*RecordClickResponse) ProtoMessage() {}
 
 func (x *RecordClickResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[2]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -290,7 +402,7 @@ func (x *RecordClickResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordClickResponse.ProtoReflect.Descriptor instead.
 func (*RecordClickResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{2}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RecordClickResponse) GetUrl() string {
@@ -311,7 +423,7 @@ type RecordOpenRequest struct {
 
 func (x *RecordOpenRequest) Reset() {
 	*x = RecordOpenRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[3]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -323,7 +435,7 @@ func (x *RecordOpenRequest) String() string {
 func (*RecordOpenRequest) ProtoMessage() {}
 
 func (x *RecordOpenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[3]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -336,7 +448,7 @@ func (x *RecordOpenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordOpenRequest.ProtoReflect.Descriptor instead.
 func (*RecordOpenRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{3}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *RecordOpenRequest) GetRequest() *TrackingRequest {
@@ -355,7 +467,7 @@ type RecordOpenResponse struct {
 
 func (x *RecordOpenResponse) Reset() {
 	*x = RecordOpenResponse{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[4]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -367,7 +479,7 @@ func (x *RecordOpenResponse) String() string {
 func (*RecordOpenResponse) ProtoMessage() {}
 
 func (x *RecordOpenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[4]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -380,7 +492,7 @@ func (x *RecordOpenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordOpenResponse.ProtoReflect.Descriptor instead.
 func (*RecordOpenResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{4}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{6}
 }
 
 // CheckUnsubscribeTokenRequest carries the token of an unsubscribe URL.
@@ -395,7 +507,7 @@ type CheckUnsubscribeTokenRequest struct {
 
 func (x *CheckUnsubscribeTokenRequest) Reset() {
 	*x = CheckUnsubscribeTokenRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[5]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -407,7 +519,7 @@ func (x *CheckUnsubscribeTokenRequest) String() string {
 func (*CheckUnsubscribeTokenRequest) ProtoMessage() {}
 
 func (x *CheckUnsubscribeTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[5]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -420,7 +532,7 @@ func (x *CheckUnsubscribeTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckUnsubscribeTokenRequest.ProtoReflect.Descriptor instead.
 func (*CheckUnsubscribeTokenRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{5}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CheckUnsubscribeTokenRequest) GetToken() string {
@@ -440,7 +552,7 @@ type CheckUnsubscribeTokenResponse struct {
 
 func (x *CheckUnsubscribeTokenResponse) Reset() {
 	*x = CheckUnsubscribeTokenResponse{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[6]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -452,7 +564,7 @@ func (x *CheckUnsubscribeTokenResponse) String() string {
 func (*CheckUnsubscribeTokenResponse) ProtoMessage() {}
 
 func (x *CheckUnsubscribeTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[6]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -465,7 +577,7 @@ func (x *CheckUnsubscribeTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckUnsubscribeTokenResponse.ProtoReflect.Descriptor instead.
 func (*CheckUnsubscribeTokenResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{6}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{8}
 }
 
 // UnsubscribeRequest carries the token of a one-click unsubscribe POST.
@@ -483,7 +595,7 @@ type UnsubscribeRequest struct {
 
 func (x *UnsubscribeRequest) Reset() {
 	*x = UnsubscribeRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[7]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -495,7 +607,7 @@ func (x *UnsubscribeRequest) String() string {
 func (*UnsubscribeRequest) ProtoMessage() {}
 
 func (x *UnsubscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[7]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -508,7 +620,7 @@ func (x *UnsubscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsubscribeRequest.ProtoReflect.Descriptor instead.
 func (*UnsubscribeRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{7}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *UnsubscribeRequest) GetToken() string {
@@ -537,7 +649,7 @@ type UnsubscribeResponse struct {
 
 func (x *UnsubscribeResponse) Reset() {
 	*x = UnsubscribeResponse{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[8]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -549,7 +661,7 @@ func (x *UnsubscribeResponse) String() string {
 func (*UnsubscribeResponse) ProtoMessage() {}
 
 func (x *UnsubscribeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[8]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -562,7 +674,7 @@ func (x *UnsubscribeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsubscribeResponse.ProtoReflect.Descriptor instead.
 func (*UnsubscribeResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{8}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *UnsubscribeResponse) GetAlreadyUnsubscribed() bool {
@@ -584,7 +696,7 @@ type ConfirmContactRequest struct {
 
 func (x *ConfirmContactRequest) Reset() {
 	*x = ConfirmContactRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[9]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -596,7 +708,7 @@ func (x *ConfirmContactRequest) String() string {
 func (*ConfirmContactRequest) ProtoMessage() {}
 
 func (x *ConfirmContactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[9]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -609,7 +721,7 @@ func (x *ConfirmContactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmContactRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmContactRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{9}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ConfirmContactRequest) GetToken() string {
@@ -630,7 +742,7 @@ type ConfirmContactResponse struct {
 
 func (x *ConfirmContactResponse) Reset() {
 	*x = ConfirmContactResponse{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[10]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -642,7 +754,7 @@ func (x *ConfirmContactResponse) String() string {
 func (*ConfirmContactResponse) ProtoMessage() {}
 
 func (x *ConfirmContactResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[10]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -655,7 +767,7 @@ func (x *ConfirmContactResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmContactResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmContactResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{10}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ConfirmContactResponse) GetAlreadyConfirmed() bool {
@@ -677,7 +789,7 @@ type GetMTASTSPolicyRequest struct {
 
 func (x *GetMTASTSPolicyRequest) Reset() {
 	*x = GetMTASTSPolicyRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[11]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -689,7 +801,7 @@ func (x *GetMTASTSPolicyRequest) String() string {
 func (*GetMTASTSPolicyRequest) ProtoMessage() {}
 
 func (x *GetMTASTSPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[11]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -702,7 +814,7 @@ func (x *GetMTASTSPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMTASTSPolicyRequest.ProtoReflect.Descriptor instead.
 func (*GetMTASTSPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{11}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetMTASTSPolicyRequest) GetDomain() string {
@@ -730,7 +842,7 @@ type GetMTASTSPolicyResponse struct {
 
 func (x *GetMTASTSPolicyResponse) Reset() {
 	*x = GetMTASTSPolicyResponse{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[12]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -742,7 +854,7 @@ func (x *GetMTASTSPolicyResponse) String() string {
 func (*GetMTASTSPolicyResponse) ProtoMessage() {}
 
 func (x *GetMTASTSPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[12]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -755,7 +867,7 @@ func (x *GetMTASTSPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMTASTSPolicyResponse.ProtoReflect.Descriptor instead.
 func (*GetMTASTSPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{12}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetMTASTSPolicyResponse) GetPolicy() string {
@@ -791,7 +903,7 @@ type GetMailClientConfigRequest struct {
 
 func (x *GetMailClientConfigRequest) Reset() {
 	*x = GetMailClientConfigRequest{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[13]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -803,7 +915,7 @@ func (x *GetMailClientConfigRequest) String() string {
 func (*GetMailClientConfigRequest) ProtoMessage() {}
 
 func (x *GetMailClientConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[13]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -816,7 +928,7 @@ func (x *GetMailClientConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMailClientConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetMailClientConfigRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{13}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetMailClientConfigRequest) GetDomain() string {
@@ -843,7 +955,7 @@ type MailClientServer struct {
 
 func (x *MailClientServer) Reset() {
 	*x = MailClientServer{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[14]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -855,7 +967,7 @@ func (x *MailClientServer) String() string {
 func (*MailClientServer) ProtoMessage() {}
 
 func (x *MailClientServer) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[14]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -868,7 +980,7 @@ func (x *MailClientServer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailClientServer.ProtoReflect.Descriptor instead.
 func (*MailClientServer) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{14}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *MailClientServer) GetProtocol() MailClientProtocol {
@@ -911,7 +1023,7 @@ type GetMailClientConfigResponse struct {
 
 func (x *GetMailClientConfigResponse) Reset() {
 	*x = GetMailClientConfigResponse{}
-	mi := &file_concord_core_v1_edge_proto_msgTypes[15]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -923,7 +1035,7 @@ func (x *GetMailClientConfigResponse) String() string {
 func (*GetMailClientConfigResponse) ProtoMessage() {}
 
 func (x *GetMailClientConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_edge_proto_msgTypes[15]
+	mi := &file_concord_core_v1_edge_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -936,7 +1048,7 @@ func (x *GetMailClientConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMailClientConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetMailClientConfigResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{15}
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetMailClientConfigResponse) GetServers() []*MailClientServer {
@@ -950,7 +1062,14 @@ var File_concord_core_v1_edge_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_edge_proto_rawDesc = "" +
 	"\n" +
-	"\x1aconcord/core/v1/edge.proto\x12\x0fconcord.core.v1\"\x87\x01\n" +
+	"\x1aconcord/core/v1/edge.proto\x12\x0fconcord.core.v1\"O\n" +
+	"\x1bHandleBillingWebhookRequest\x12\x12\n" +
+	"\x04body\x18\x01 \x01(\fR\x04body\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\tR\tsignature\"W\n" +
+	"\x1cHandleBillingWebhookResponse\x12\x1d\n" +
+	"\n" +
+	"event_type\x18\x01 \x01(\tR\teventType\x12\x18\n" +
+	"\aoutcome\x18\x02 \x01(\tR\aoutcome\"\x87\x01\n" +
 	"\x0fTrackingRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x1d\n" +
@@ -1000,7 +1119,7 @@ const file_concord_core_v1_edge_proto_rawDesc = "" +
 	"\x12MailClientSecurity\x12$\n" +
 	" MAIL_CLIENT_SECURITY_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18MAIL_CLIENT_SECURITY_TLS\x10\x01\x12!\n" +
-	"\x1dMAIL_CLIENT_SECURITY_STARTTLS\x10\x022\xe8\x05\n" +
+	"\x1dMAIL_CLIENT_SECURITY_STARTTLS\x10\x022\xe2\x06\n" +
 	"\vEdgeService\x12{\n" +
 	"\x15CheckUnsubscribeToken\x12-.concord.core.v1.CheckUnsubscribeTokenRequest\x1a..concord.core.v1.CheckUnsubscribeTokenResponse\"\x03\x90\x02\x01\x12]\n" +
 	"\vUnsubscribe\x12#.concord.core.v1.UnsubscribeRequest\x1a$.concord.core.v1.UnsubscribeResponse\"\x03\x90\x02\x02\x12f\n" +
@@ -1009,7 +1128,8 @@ const file_concord_core_v1_edge_proto_rawDesc = "" +
 	"\x13GetMailClientConfig\x12+.concord.core.v1.GetMailClientConfigRequest\x1a,.concord.core.v1.GetMailClientConfigResponse\"\x03\x90\x02\x01\x12Z\n" +
 	"\vRecordClick\x12#.concord.core.v1.RecordClickRequest\x1a$.concord.core.v1.RecordClickResponse\"\x00\x12W\n" +
 	"\n" +
-	"RecordOpen\x12\".concord.core.v1.RecordOpenRequest\x1a#.concord.core.v1.RecordOpenResponse\"\x00B\xb8\x01\n" +
+	"RecordOpen\x12\".concord.core.v1.RecordOpenRequest\x1a#.concord.core.v1.RecordOpenResponse\"\x00\x12x\n" +
+	"\x14HandleBillingWebhook\x12,.concord.core.v1.HandleBillingWebhookRequest\x1a-.concord.core.v1.HandleBillingWebhookResponse\"\x03\x90\x02\x02B\xb8\x01\n" +
 	"\x13com.concord.core.v1B\tEdgeProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
 var (
@@ -1025,49 +1145,53 @@ func file_concord_core_v1_edge_proto_rawDescGZIP() []byte {
 }
 
 var file_concord_core_v1_edge_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_concord_core_v1_edge_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_concord_core_v1_edge_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_concord_core_v1_edge_proto_goTypes = []any{
 	(MailClientProtocol)(0),               // 0: concord.core.v1.MailClientProtocol
 	(MailClientSecurity)(0),               // 1: concord.core.v1.MailClientSecurity
-	(*TrackingRequest)(nil),               // 2: concord.core.v1.TrackingRequest
-	(*RecordClickRequest)(nil),            // 3: concord.core.v1.RecordClickRequest
-	(*RecordClickResponse)(nil),           // 4: concord.core.v1.RecordClickResponse
-	(*RecordOpenRequest)(nil),             // 5: concord.core.v1.RecordOpenRequest
-	(*RecordOpenResponse)(nil),            // 6: concord.core.v1.RecordOpenResponse
-	(*CheckUnsubscribeTokenRequest)(nil),  // 7: concord.core.v1.CheckUnsubscribeTokenRequest
-	(*CheckUnsubscribeTokenResponse)(nil), // 8: concord.core.v1.CheckUnsubscribeTokenResponse
-	(*UnsubscribeRequest)(nil),            // 9: concord.core.v1.UnsubscribeRequest
-	(*UnsubscribeResponse)(nil),           // 10: concord.core.v1.UnsubscribeResponse
-	(*ConfirmContactRequest)(nil),         // 11: concord.core.v1.ConfirmContactRequest
-	(*ConfirmContactResponse)(nil),        // 12: concord.core.v1.ConfirmContactResponse
-	(*GetMTASTSPolicyRequest)(nil),        // 13: concord.core.v1.GetMTASTSPolicyRequest
-	(*GetMTASTSPolicyResponse)(nil),       // 14: concord.core.v1.GetMTASTSPolicyResponse
-	(*GetMailClientConfigRequest)(nil),    // 15: concord.core.v1.GetMailClientConfigRequest
-	(*MailClientServer)(nil),              // 16: concord.core.v1.MailClientServer
-	(*GetMailClientConfigResponse)(nil),   // 17: concord.core.v1.GetMailClientConfigResponse
+	(*HandleBillingWebhookRequest)(nil),   // 2: concord.core.v1.HandleBillingWebhookRequest
+	(*HandleBillingWebhookResponse)(nil),  // 3: concord.core.v1.HandleBillingWebhookResponse
+	(*TrackingRequest)(nil),               // 4: concord.core.v1.TrackingRequest
+	(*RecordClickRequest)(nil),            // 5: concord.core.v1.RecordClickRequest
+	(*RecordClickResponse)(nil),           // 6: concord.core.v1.RecordClickResponse
+	(*RecordOpenRequest)(nil),             // 7: concord.core.v1.RecordOpenRequest
+	(*RecordOpenResponse)(nil),            // 8: concord.core.v1.RecordOpenResponse
+	(*CheckUnsubscribeTokenRequest)(nil),  // 9: concord.core.v1.CheckUnsubscribeTokenRequest
+	(*CheckUnsubscribeTokenResponse)(nil), // 10: concord.core.v1.CheckUnsubscribeTokenResponse
+	(*UnsubscribeRequest)(nil),            // 11: concord.core.v1.UnsubscribeRequest
+	(*UnsubscribeResponse)(nil),           // 12: concord.core.v1.UnsubscribeResponse
+	(*ConfirmContactRequest)(nil),         // 13: concord.core.v1.ConfirmContactRequest
+	(*ConfirmContactResponse)(nil),        // 14: concord.core.v1.ConfirmContactResponse
+	(*GetMTASTSPolicyRequest)(nil),        // 15: concord.core.v1.GetMTASTSPolicyRequest
+	(*GetMTASTSPolicyResponse)(nil),       // 16: concord.core.v1.GetMTASTSPolicyResponse
+	(*GetMailClientConfigRequest)(nil),    // 17: concord.core.v1.GetMailClientConfigRequest
+	(*MailClientServer)(nil),              // 18: concord.core.v1.MailClientServer
+	(*GetMailClientConfigResponse)(nil),   // 19: concord.core.v1.GetMailClientConfigResponse
 }
 var file_concord_core_v1_edge_proto_depIdxs = []int32{
-	2,  // 0: concord.core.v1.RecordClickRequest.request:type_name -> concord.core.v1.TrackingRequest
-	2,  // 1: concord.core.v1.RecordOpenRequest.request:type_name -> concord.core.v1.TrackingRequest
+	4,  // 0: concord.core.v1.RecordClickRequest.request:type_name -> concord.core.v1.TrackingRequest
+	4,  // 1: concord.core.v1.RecordOpenRequest.request:type_name -> concord.core.v1.TrackingRequest
 	0,  // 2: concord.core.v1.MailClientServer.protocol:type_name -> concord.core.v1.MailClientProtocol
 	1,  // 3: concord.core.v1.MailClientServer.security:type_name -> concord.core.v1.MailClientSecurity
-	16, // 4: concord.core.v1.GetMailClientConfigResponse.servers:type_name -> concord.core.v1.MailClientServer
-	7,  // 5: concord.core.v1.EdgeService.CheckUnsubscribeToken:input_type -> concord.core.v1.CheckUnsubscribeTokenRequest
-	9,  // 6: concord.core.v1.EdgeService.Unsubscribe:input_type -> concord.core.v1.UnsubscribeRequest
-	11, // 7: concord.core.v1.EdgeService.ConfirmContact:input_type -> concord.core.v1.ConfirmContactRequest
-	13, // 8: concord.core.v1.EdgeService.GetMTASTSPolicy:input_type -> concord.core.v1.GetMTASTSPolicyRequest
-	15, // 9: concord.core.v1.EdgeService.GetMailClientConfig:input_type -> concord.core.v1.GetMailClientConfigRequest
-	3,  // 10: concord.core.v1.EdgeService.RecordClick:input_type -> concord.core.v1.RecordClickRequest
-	5,  // 11: concord.core.v1.EdgeService.RecordOpen:input_type -> concord.core.v1.RecordOpenRequest
-	8,  // 12: concord.core.v1.EdgeService.CheckUnsubscribeToken:output_type -> concord.core.v1.CheckUnsubscribeTokenResponse
-	10, // 13: concord.core.v1.EdgeService.Unsubscribe:output_type -> concord.core.v1.UnsubscribeResponse
-	12, // 14: concord.core.v1.EdgeService.ConfirmContact:output_type -> concord.core.v1.ConfirmContactResponse
-	14, // 15: concord.core.v1.EdgeService.GetMTASTSPolicy:output_type -> concord.core.v1.GetMTASTSPolicyResponse
-	17, // 16: concord.core.v1.EdgeService.GetMailClientConfig:output_type -> concord.core.v1.GetMailClientConfigResponse
-	4,  // 17: concord.core.v1.EdgeService.RecordClick:output_type -> concord.core.v1.RecordClickResponse
-	6,  // 18: concord.core.v1.EdgeService.RecordOpen:output_type -> concord.core.v1.RecordOpenResponse
-	12, // [12:19] is the sub-list for method output_type
-	5,  // [5:12] is the sub-list for method input_type
+	18, // 4: concord.core.v1.GetMailClientConfigResponse.servers:type_name -> concord.core.v1.MailClientServer
+	9,  // 5: concord.core.v1.EdgeService.CheckUnsubscribeToken:input_type -> concord.core.v1.CheckUnsubscribeTokenRequest
+	11, // 6: concord.core.v1.EdgeService.Unsubscribe:input_type -> concord.core.v1.UnsubscribeRequest
+	13, // 7: concord.core.v1.EdgeService.ConfirmContact:input_type -> concord.core.v1.ConfirmContactRequest
+	15, // 8: concord.core.v1.EdgeService.GetMTASTSPolicy:input_type -> concord.core.v1.GetMTASTSPolicyRequest
+	17, // 9: concord.core.v1.EdgeService.GetMailClientConfig:input_type -> concord.core.v1.GetMailClientConfigRequest
+	5,  // 10: concord.core.v1.EdgeService.RecordClick:input_type -> concord.core.v1.RecordClickRequest
+	7,  // 11: concord.core.v1.EdgeService.RecordOpen:input_type -> concord.core.v1.RecordOpenRequest
+	2,  // 12: concord.core.v1.EdgeService.HandleBillingWebhook:input_type -> concord.core.v1.HandleBillingWebhookRequest
+	10, // 13: concord.core.v1.EdgeService.CheckUnsubscribeToken:output_type -> concord.core.v1.CheckUnsubscribeTokenResponse
+	12, // 14: concord.core.v1.EdgeService.Unsubscribe:output_type -> concord.core.v1.UnsubscribeResponse
+	14, // 15: concord.core.v1.EdgeService.ConfirmContact:output_type -> concord.core.v1.ConfirmContactResponse
+	16, // 16: concord.core.v1.EdgeService.GetMTASTSPolicy:output_type -> concord.core.v1.GetMTASTSPolicyResponse
+	19, // 17: concord.core.v1.EdgeService.GetMailClientConfig:output_type -> concord.core.v1.GetMailClientConfigResponse
+	6,  // 18: concord.core.v1.EdgeService.RecordClick:output_type -> concord.core.v1.RecordClickResponse
+	8,  // 19: concord.core.v1.EdgeService.RecordOpen:output_type -> concord.core.v1.RecordOpenResponse
+	3,  // 20: concord.core.v1.EdgeService.HandleBillingWebhook:output_type -> concord.core.v1.HandleBillingWebhookResponse
+	13, // [13:21] is the sub-list for method output_type
+	5,  // [5:13] is the sub-list for method input_type
 	5,  // [5:5] is the sub-list for extension type_name
 	5,  // [5:5] is the sub-list for extension extendee
 	0,  // [0:5] is the sub-list for field type_name
@@ -1084,7 +1208,7 @@ func file_concord_core_v1_edge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_edge_proto_rawDesc), len(file_concord_core_v1_edge_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

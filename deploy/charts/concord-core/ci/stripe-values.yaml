@@ -1,0 +1,5 @@
+# The Stripe driver is on: the chart renders the concord-core-stripe
+# ExternalSecret and the CONCORD_STRIPE_* variables (scripts/helm-lint.sh
+# checks they are absent without it).
+env:
+  CONCORD_BILLING_DRIVER: stripe

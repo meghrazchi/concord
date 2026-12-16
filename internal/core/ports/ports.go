@@ -1146,6 +1146,38 @@ type BillingStore interface {
 	// SetBillingCustomer stores or replaces the provider reference. Errors:
 	// ErrInvalid for an empty reference or provider; ErrNotFound.
 	SetBillingCustomer(ctx context.Context, orgID model.OrgID, customerRef, provider string, at time.Time) error
+	// FindBillingCustomerOrg returns the organization whose customer at
+	// provider has reference customerRef (a webhook names only the
+	// customer). It reads across tenants through a SECURITY DEFINER
+	// function and answers only an exact match; another tenant's customer is
+	// never reachable by a guess. Errors: ErrNotFound when no organization
+	// has the customer, ErrInvalid for an empty argument.
+	FindBillingCustomerOrg(ctx context.Context, provider, customerRef string) (model.OrgID, error)
+	// GetBillingPaymentState returns the payment state of orgID. Errors:
+	// ErrNotFound when the organization has none (its payments are fine).
+	GetBillingPaymentState(ctx context.Context, orgID model.OrgID) (model.BillingPaymentState, error)
+	// PutBillingPaymentState stores or replaces the payment state. Errors:
+	// ErrInvalid for an invalid state; ErrNotFound for another tenant.
+	PutBillingPaymentState(ctx context.Context, orgID model.OrgID, state model.BillingPaymentState) error
+	// DeleteBillingPaymentState removes the state, so the organization's
+	// payments count as fine; removing none succeeds.
+	DeleteBillingPaymentState(ctx context.Context, orgID model.OrgID) error
+	// ListBillingPaymentStates returns, across every organization (inside a
+	// tenant transaction: only that tenant), the states with status
+	// (PaymentStateGrace or PaymentStateRestricted), ordered by
+	// organization, after afterOrg. Errors: ErrInvalid for an unknown status
+	// or a limit outside 1 to MaxBillingBalancePage.
+	ListBillingPaymentStates(ctx context.Context, status string, afterOrg model.OrgID, limit int) ([]model.BillingPaymentState, error)
+	// RecordBillingEvent remembers a provider webhook event ID, for replay
+	// protection, and reports whether it is new. The ID is opaque and no
+	// tenant owns it, so this is a platform call. Errors: ErrInvalid for an
+	// empty argument.
+	RecordBillingEvent(ctx context.Context, provider, eventID string, receivedAt time.Time) (isNew bool, err error)
+	// HasBillingEvent reports whether the event ID was recorded.
+	HasBillingEvent(ctx context.Context, provider, eventID string) (bool, error)
+	// PruneBillingEvents forgets the event IDs recorded before the given
+	// time and returns how many it removed.
+	PruneBillingEvents(ctx context.Context, before time.Time) (int64, error)
 }
 
 // Transactor runs units of work atomically (the data-access skill's

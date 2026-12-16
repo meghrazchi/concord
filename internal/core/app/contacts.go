@@ -69,7 +69,7 @@ func (c *Core) addContactsAndEdge(cfg Config, services *rpc.Services, drivers Dr
 	if err := c.addContacts(cfg, drivers, services, codec, msgs, limiter, ids, clk, rec, log); err != nil {
 		return err
 	}
-	return addEdgeService(cfg, services, drivers, doms, certs, codec, trackingSvc, c.Contacts, ids, clk, rec, log)
+	return c.addEdgeService(cfg, services, drivers, doms, certs, codec, trackingSvc, c.Contacts, ids, clk, rec, log)
 }
 
 // confirmationMailer sends the double opt-in email through the normal

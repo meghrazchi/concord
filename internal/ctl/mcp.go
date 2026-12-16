@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -186,7 +185,7 @@ func newBridgeClient(sio IO, endpoint, key string) *http.Client {
 // or ctx is canceled.
 func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger) error {
 	impl := &mcp.Implementation{Name: "concordctl", Version: version.Get().Version}
-	var local atomic.Pointer[mcp.ServerSession]
+	local := newLocalSession()
 	remote := mcp.NewClient(impl, &mcp.ClientOptions{
 		Logger: log,
 		// Elicitation (recipient confirmation) is forwarded to the local
@@ -194,18 +193,7 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 		// with codeElicitationUnsupported, which makes the remote server
 		// require the explicit "confirm" argument instead; any other failure
 		// makes the remote server refuse the send.
-		ElicitationHandler: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-			ss := local.Load()
-			if ss == nil || !localCanElicit(ss.InitializeParams(), req.Params) {
-				return nil, &jsonrpc.Error{Code: codeElicitationUnsupported, Message: "local client does not support elicitation"}
-			}
-			res, err := ss.Elicit(ctx, req.Params)
-			if err != nil {
-				log.WarnContext(ctx, "elicitation not forwarded", "error", err)
-				return nil, fmt.Errorf("forwarding elicitation: %w", err)
-			}
-			return res, nil
-		},
+		ElicitationHandler: elicitationHandler(local, log),
 	})
 	remoteSession, err := remote.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: endpoint, HTTPClient: newBridgeClient(sio, endpoint, key), DisableStandaloneSSE: true,
@@ -239,7 +227,7 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 	if err != nil {
 		return fmt.Errorf("serving stdio: %w", err)
 	}
-	local.Store(serverSession)
+	local.set(serverSession)
 	done := make(chan error, 1)
 	go func() { done <- serverSession.Wait() }()
 	select {
@@ -248,6 +236,58 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 	case <-ctx.Done():
 		closeQuietly(serverSession)
 		return ignoreClosed(<-done)
+	}
+}
+
+// localSession is the stdio session the bridge serves, set once it is
+// connected. The local client can send a tool call as soon as the stdio
+// server starts, before Connect returns, so the remote server may ask for a
+// confirmation while the session is still unknown. Answering "cannot elicit"
+// in that gap would let the remote server accept a bare "confirm" argument
+// instead of asking the human, so elicitation waits for the session.
+type localSession struct {
+	ready   chan struct{}
+	session *mcp.ServerSession
+}
+
+func newLocalSession() *localSession { return &localSession{ready: make(chan struct{})} }
+
+// set records the connected session; it is called once.
+func (l *localSession) set(session *mcp.ServerSession) {
+	l.session = session
+	close(l.ready)
+}
+
+// wait returns the session once it is set. Errors: ctx's, when it ends
+// first; the caller then fails closed.
+func (l *localSession) wait(ctx context.Context) (*mcp.ServerSession, error) {
+	select {
+	case <-l.ready:
+		return l.session, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for the local session: %w", ctx.Err())
+	}
+}
+
+// elicitationHandler forwards the remote server's confirmation requests to
+// the local client. Only a connected local client that did not advertise
+// elicitation gets codeElicitationUnsupported; every other failure is an
+// error, which the remote server treats as a refused send.
+func elicitationHandler(local *localSession, log *slog.Logger) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	return func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		session, err := local.wait(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !localCanElicit(session.InitializeParams(), req.Params) {
+			return nil, &jsonrpc.Error{Code: codeElicitationUnsupported, Message: "local client does not support elicitation"}
+		}
+		res, err := session.Elicit(ctx, req.Params)
+		if err != nil {
+			log.WarnContext(ctx, "elicitation not forwarded", "error", err)
+			return nil, fmt.Errorf("forwarding elicitation: %w", err)
+		}
+		return res, nil
 	}
 }
 

@@ -78,7 +78,7 @@ var tenantTables = []string{
 	"mailbox_data_requests", "mailbox_shares", "templates", "template_versions",
 	"contacts", "audiences", "audience_members", "contact_import_jobs", "schedules", "schedule_slots",
 	"campaigns", "campaign_recipients",
-	"billing_exports", "billing_customers",
+	"billing_exports", "billing_customers", "billing_payment_state",
 	"organization_settings", "setting_overrides",
 	"domain_claims", "domain_disputes",
 }
@@ -96,7 +96,7 @@ var identityTenantTables = []string{"oauth_grants", "oauth_codes", "oauth_tokens
 var platformTables = []string{
 	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users", "oauth_clients",
 	"webauthn_credentials", "webauthn_challenges",
-	"egress_ips", "ip_warmup_daily", "purged_organizations", "platform_settings",
+	"egress_ips", "ip_warmup_daily", "purged_organizations", "platform_settings", "billing_webhook_events",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -243,7 +243,12 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 		}); err != nil {
 			return err
 		}
-		return tx.Billing.SetBillingCustomer(ctx, org.ID, "cus_"+tag, "memory", org.CreatedAt)
+		if err := tx.Billing.SetBillingCustomer(ctx, org.ID, "cus_"+tag, "memory", org.CreatedAt); err != nil {
+			return err
+		}
+		return tx.Billing.PutBillingPaymentState(ctx, org.ID, model.BillingPaymentState{
+			Status: model.PaymentStateGrace, FailedAt: org.CreatedAt, PreviousPlan: "starter",
+		})
 	}))
 	// organization_settings and setting_overrides: one value and one staff
 	// override of the organization.

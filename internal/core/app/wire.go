@@ -12,7 +12,9 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/meghrazchi/concord/internal/billing"
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/billingaccount"
 	"github.com/meghrazchi/concord/internal/core/billingexport"
 	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/contact"
@@ -90,6 +92,12 @@ type Core struct {
 	// BillingExporter reports closed usage days to the billing provider; nil
 	// when CONCORD_BILLING_DRIVER is empty. Start runs it.
 	BillingExporter *billingexport.Exporter
+	// BillingAccount runs the payment grace and the hosted billing pages and
+	// handles the provider's webhooks; nil when CONCORD_BILLING_DRIVER is
+	// empty.
+	BillingAccount *billingaccount.Service
+	// billingProvider is the billing driver (nil when billing is off).
+	billingProvider billing.Provider
 	// billingCloser closes the billing driver (the file driver holds a file).
 	billingCloser io.Closer
 	// Aggregator rolls the message ledger up into the usage record; nil
@@ -717,6 +725,9 @@ func (c *Core) meteringLoops() []loop {
 	}
 	if c.BillingExporter != nil {
 		wired = append(wired, loop{"billing export", c.BillingExporter.Run})
+	}
+	if c.BillingAccount != nil {
+		wired = append(wired, loop{"billing payment grace", c.BillingAccount.Run})
 	}
 	if c.Purger != nil {
 		wired = append(wired, loop{"body purge", c.Purger.Run})

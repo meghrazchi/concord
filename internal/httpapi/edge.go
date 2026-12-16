@@ -101,7 +101,8 @@ type EdgeOptions struct {
 }
 
 // Edge is the public, unauthenticated handler of concord-api --role=edge:
-// RFC 8058 one-click unsubscribe on the unsubscribe host, click and open
+// RFC 8058 one-click unsubscribe and the billing provider's webhook
+// (POST /webhooks/stripe) on the unsubscribe host, click and open
 // tracking on links.<domain> hosts, MTA-STS
 // policies (RFC 8461) on mta-sts.<domain> hosts, and mail-client
 // autoconfig and autodiscover on autoconfig.<domain> and
@@ -165,6 +166,7 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	edge.unsub.HandleFunc("POST "+unsubscribePrefix+"{token}", edge.oneClick)
 	edge.unsub.HandleFunc("GET "+confirmPrefix+"{token}", edge.confirmContactPage)
 	edge.unsub.HandleFunc("POST "+confirmPrefix+"{token}", edge.confirmContact)
+	edge.unsub.HandleFunc("POST "+billingWebhookPath, edge.billingWebhook)
 	edge.track.HandleFunc("GET "+clickPrefix+"{token}", edge.click)
 	edge.track.HandleFunc("GET "+openPrefix+"{token}", edge.open)
 	edge.mtasts.HandleFunc("GET "+mtaSTSPath, edge.policy)
@@ -175,7 +177,7 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	edge.mailCfg.HandleFunc("GET "+autodiscoverJSONPath, edge.autodiscoverJSON)
 
 	var handler http.Handler = http.HandlerFunc(edge.route)
-	handler = bodyLimit(MaxEdgeBodyBytes, handler)
+	handler = edgeBodyLimit(handler)
 	limit, err := newEdgeLimiter("", opts.RateLimit, opts.Now, opts.SharedLimiter, opts.Meter)
 	if err != nil {
 		return nil, err
@@ -184,7 +186,11 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	if err != nil {
 		return nil, err
 	}
-	handler = edgeRateLimit(limit, trackingLimit, handler)
+	webhookLimit, err := newEdgeLimiter("billing-webhook:", DefaultBillingWebhookRateLimit, opts.Now, opts.SharedLimiter, opts.Meter)
+	if err != nil {
+		return nil, err
+	}
+	handler = edgeRateLimit(limit, trackingLimit, webhookLimit, handler)
 	handler = edgeRecoverer(opts.Logger, handler)
 	handler = accessLog(opts.Logger, opts.Now, handler)
 	handler = clientAddress(opts.TrustedProxies, handler)

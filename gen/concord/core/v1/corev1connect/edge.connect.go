@@ -51,6 +51,9 @@ const (
 	EdgeServiceRecordClickProcedure = "/concord.core.v1.EdgeService/RecordClick"
 	// EdgeServiceRecordOpenProcedure is the fully-qualified name of the EdgeService's RecordOpen RPC.
 	EdgeServiceRecordOpenProcedure = "/concord.core.v1.EdgeService/RecordOpen"
+	// EdgeServiceHandleBillingWebhookProcedure is the fully-qualified name of the EdgeService's
+	// HandleBillingWebhook RPC.
+	EdgeServiceHandleBillingWebhookProcedure = "/concord.core.v1.EdgeService/HandleBillingWebhook"
 )
 
 // EdgeServiceClient is a client for the concord.core.v1.EdgeService service.
@@ -112,6 +115,17 @@ type EdgeServiceClient interface {
 	// opens are recorded and marked in the event detail. Errors: as
 	// RecordClick.
 	RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error)
+	// HandleBillingWebhook hands the billing provider's webhook (POST
+	// /webhooks/stripe) to the core, which verifies the provider's signature
+	// over the raw body, drops replays by event ID, and applies the event to
+	// the organization its customer reference names (ADR-027). The edge
+	// forwards the body untouched and decides nothing. It is idempotent: an
+	// event already applied is acknowledged and changes nothing. Errors:
+	// INVALID_ARGUMENT when the signature does not verify; NOT_FOUND when the
+	// deployment's billing driver has no webhooks; UNAUTHENTICATED without
+	// the edge token; UNAVAILABLE when the store is down (the provider
+	// retries).
+	HandleBillingWebhook(context.Context, *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error)
 }
 
 // NewEdgeServiceClient constructs a client for the concord.core.v1.EdgeService service. By default,
@@ -172,6 +186,13 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(edgeServiceMethods.ByName("RecordOpen")),
 			connect.WithClientOptions(opts...),
 		),
+		handleBillingWebhook: connect.NewClient[v1.HandleBillingWebhookRequest, v1.HandleBillingWebhookResponse](
+			httpClient,
+			baseURL+EdgeServiceHandleBillingWebhookProcedure,
+			connect.WithSchema(edgeServiceMethods.ByName("HandleBillingWebhook")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -184,6 +205,7 @@ type edgeServiceClient struct {
 	getMailClientConfig   *connect.Client[v1.GetMailClientConfigRequest, v1.GetMailClientConfigResponse]
 	recordClick           *connect.Client[v1.RecordClickRequest, v1.RecordClickResponse]
 	recordOpen            *connect.Client[v1.RecordOpenRequest, v1.RecordOpenResponse]
+	handleBillingWebhook  *connect.Client[v1.HandleBillingWebhookRequest, v1.HandleBillingWebhookResponse]
 }
 
 // CheckUnsubscribeToken calls concord.core.v1.EdgeService.CheckUnsubscribeToken.
@@ -219,6 +241,11 @@ func (c *edgeServiceClient) RecordClick(ctx context.Context, req *connect.Reques
 // RecordOpen calls concord.core.v1.EdgeService.RecordOpen.
 func (c *edgeServiceClient) RecordOpen(ctx context.Context, req *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error) {
 	return c.recordOpen.CallUnary(ctx, req)
+}
+
+// HandleBillingWebhook calls concord.core.v1.EdgeService.HandleBillingWebhook.
+func (c *edgeServiceClient) HandleBillingWebhook(ctx context.Context, req *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error) {
+	return c.handleBillingWebhook.CallUnary(ctx, req)
 }
 
 // EdgeServiceHandler is an implementation of the concord.core.v1.EdgeService service.
@@ -280,6 +307,17 @@ type EdgeServiceHandler interface {
 	// opens are recorded and marked in the event detail. Errors: as
 	// RecordClick.
 	RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error)
+	// HandleBillingWebhook hands the billing provider's webhook (POST
+	// /webhooks/stripe) to the core, which verifies the provider's signature
+	// over the raw body, drops replays by event ID, and applies the event to
+	// the organization its customer reference names (ADR-027). The edge
+	// forwards the body untouched and decides nothing. It is idempotent: an
+	// event already applied is acknowledged and changes nothing. Errors:
+	// INVALID_ARGUMENT when the signature does not verify; NOT_FOUND when the
+	// deployment's billing driver has no webhooks; UNAUTHENTICATED without
+	// the edge token; UNAVAILABLE when the store is down (the provider
+	// retries).
+	HandleBillingWebhook(context.Context, *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error)
 }
 
 // NewEdgeServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -336,6 +374,13 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(edgeServiceMethods.ByName("RecordOpen")),
 		connect.WithHandlerOptions(opts...),
 	)
+	edgeServiceHandleBillingWebhookHandler := connect.NewUnaryHandler(
+		EdgeServiceHandleBillingWebhookProcedure,
+		svc.HandleBillingWebhook,
+		connect.WithSchema(edgeServiceMethods.ByName("HandleBillingWebhook")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.EdgeService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case EdgeServiceCheckUnsubscribeTokenProcedure:
@@ -352,6 +397,8 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 			edgeServiceRecordClickHandler.ServeHTTP(w, r)
 		case EdgeServiceRecordOpenProcedure:
 			edgeServiceRecordOpenHandler.ServeHTTP(w, r)
+		case EdgeServiceHandleBillingWebhookProcedure:
+			edgeServiceHandleBillingWebhookHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -387,4 +434,8 @@ func (UnimplementedEdgeServiceHandler) RecordClick(context.Context, *connect.Req
 
 func (UnimplementedEdgeServiceHandler) RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.RecordOpen is not implemented"))
+}
+
+func (UnimplementedEdgeServiceHandler) HandleBillingWebhook(context.Context, *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.HandleBillingWebhook is not implemented"))
 }

@@ -96,3 +96,56 @@ func (e BillingExport) Validate() error {
 	}
 	return nil
 }
+
+// Payment states of an organization whose payment failed (ADR-027 addendum
+// 2026-12-16). An organization whose payments are fine has no state.
+const (
+	// PaymentStateGrace means a payment failed and the organization keeps
+	// sending until the grace period ends.
+	PaymentStateGrace = "grace"
+	// PaymentStateRestricted means the grace period ended and the core moved
+	// the organization to the restricted plan.
+	PaymentStateRestricted = "restricted"
+)
+
+// maxPaymentStatePlanLength is the longest plan name a payment state remembers.
+const maxPaymentStatePlanLength = MaxPlanNameLen
+
+// BillingPaymentState is what the core remembers about an organization whose
+// payment failed: when the failure counts from, which plan to give back when
+// it pays, and whether the restriction applies yet.
+type BillingPaymentState struct {
+	// OrgID is the organization (set by the list read).
+	OrgID OrgID
+	// Status is PaymentStateGrace or PaymentStateRestricted.
+	Status string
+	// FailedAt is when the failure counts from: the time the core learned of
+	// it, or the due date of an invoice with net terms, whichever is later.
+	FailedAt time.Time
+	// PreviousPlan is the plan to restore when the customer pays; empty when
+	// the organization had none (the default plan is restored).
+	PreviousPlan string
+	// RestrictedAt is when the core restricted the organization; zero while
+	// in grace.
+	RestrictedAt time.Time
+}
+
+// Validate checks the state. Errors: ErrInvalid naming the field.
+func (s BillingPaymentState) Validate() error {
+	switch {
+	case s.Status != PaymentStateGrace && s.Status != PaymentStateRestricted:
+		return Invalid("status", "must be grace or restricted")
+	case s.FailedAt.IsZero():
+		return Invalid("failed_at", "is required")
+	case len(s.PreviousPlan) > maxPaymentStatePlanLength:
+		return Invalid("previous_plan", "is too long")
+	case s.Status == PaymentStateRestricted && s.RestrictedAt.IsZero():
+		return Invalid("restricted_at", "is required for a restricted state")
+	}
+	return nil
+}
+
+// GraceEnds is when the grace period ends given its length in days.
+func (s BillingPaymentState) GraceEnds(graceDays int) time.Time {
+	return s.FailedAt.AddDate(0, 0, graceDays)
+}

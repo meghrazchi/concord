@@ -26,13 +26,14 @@ func (c *fixedClock) Now() time.Time { return c.now }
 // ledger is a ports.BillingStore over maps: usage per day is set by the
 // test, the rest behaves like the contract says.
 type ledger struct {
-	mu        sync.Mutex
-	usage     map[model.BillingBalance]int64 // key: org and day only
-	exports   map[string]model.BillingExport
-	byDay     map[string][]model.BillingExport
-	customers map[model.OrgID]string
-	failWrite error
-	syncs     int
+	ports.BillingStore // the payment state and event methods the exporter never calls
+	mu                 sync.Mutex
+	usage              map[model.BillingBalance]int64 // key: org and day only
+	exports            map[string]model.BillingExport
+	byDay              map[string][]model.BillingExport
+	customers          map[model.OrgID]string
+	failWrite          error
+	syncs              int
 }
 
 func newLedger() *ledger {

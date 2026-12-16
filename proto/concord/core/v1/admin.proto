@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package concord.core.v1;
 
+import "concord/core/v1/billing.proto";
 import "concord/core/v1/domain.proto";
 import "concord/core/v1/organization.proto";
 import "concord/core/v1/settings.proto";
@@ -83,6 +84,29 @@ service AdminService {
   // evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
   // the domain to take has mailboxes, aliases or inbound routes.
   rpc ResolveDomainDispute(ResolveDomainDisputeRequest) returns (ResolveDomainDisputeResponse) {}
+  // SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+  // to the billing provider, one configuration per plan, and reports the
+  // plans whose configuration differed. With dry_run nothing changes. It is
+  // idempotent. Errors: NOT_FOUND when this deployment has no hosted
+  // billing; UNAVAILABLE when the provider fails.
+  rpc SyncBillingPaymentMethods(SyncBillingPaymentMethodsRequest) returns (SyncBillingPaymentMethodsResponse) {}
+}
+
+// SyncBillingPaymentMethodsRequest asks for a sync or, with dry_run, only
+// for the report.
+message SyncBillingPaymentMethodsRequest {
+  // The staff member's identifier, for the audit trail.
+  string staff_id = 1;
+  // Report the differences without applying them.
+  bool dry_run = 2;
+}
+
+// SyncBillingPaymentMethodsResponse reports the differences found.
+message SyncBillingPaymentMethodsResponse {
+  // One entry per plan that differed (applied unless dry_run).
+  repeated BillingDrift drift = 1;
+  // True when the differences were applied (not a dry run).
+  bool applied = 2;
 }
 
 // StaffDomainDispute is a dispute as platform staff see it.

@@ -109,6 +109,32 @@ func (s *Service) Effective(ctx context.Context, org model.Organization, key str
 	return s.resolve(setting, org, snapshot, platform), nil
 }
 
+// ForPlan resolves one setting for a plan alone: the platform value over the
+// default, then the plan's own value, with no organization or override. The
+// billing sync uses it to turn the catalog into one provider configuration
+// per plan. Errors: ErrNotFound for an unregistered key, ErrUnavailable when
+// the platform values cannot be read.
+func (s *Service) ForPlan(ctx context.Context, key string, forPlan plan.Plan) (Effective, error) {
+	setting, ok := s.reg.Lookup(key)
+	if !ok {
+		return Effective{}, fmt.Errorf("settings: %q is not registered: %w", key, model.ErrNotFound)
+	}
+	platform, err := s.loadPlatform(ctx, s.d.Clock.Now())
+	if err != nil {
+		return Effective{}, err
+	}
+	layers := Layers{PlanName: forPlan.Name}
+	if setting.PlanList != nil {
+		layers.Plan = planListValue(setting.PlanList(forPlan))
+	} else if setting.PlanLimit != nil {
+		layers.Plan = setting.PlanLimit(forPlan.Limits)
+	}
+	if text, found := platform.values[setting.Key]; found {
+		layers.Platform = decodeOrNil(setting, text)
+	}
+	return Resolve(setting, layers), nil
+}
+
 // Bool resolves the bool setting key for organization orgID. Errors:
 // ErrNotFound for an unregistered key or organization, ErrInvalid when the
 // setting is not a bool, ErrUnavailable when the stores fail.
@@ -221,11 +247,14 @@ func decodeOrNil(setting *Setting, text string) any {
 // it had before plans existed (ADR-027 addendum), which is the
 // organization's own daily quota or the environment default.
 func (s *Service) planValue(setting *Setting, org model.Organization) (value any, planName string) {
-	if setting.PlanLimit == nil {
+	if setting.PlanLimit == nil && setting.PlanList == nil {
 		return nil, ""
 	}
 	if s.d.Plans != nil {
 		if resolved, _ := s.d.Plans.For(org); resolved.Name != "" {
+			if setting.PlanList != nil {
+				return planListValue(setting.PlanList(resolved)), resolved.Name
+			}
 			return setting.PlanLimit(resolved.Limits), resolved.Name
 		}
 	}
@@ -240,6 +269,15 @@ func (s *Service) planValue(setting *Setting, org model.Organization) (value any
 	return nil, ""
 }
 
+// planListValue is the plan layer of an enum list: nil when the plan holds
+// no list, so the platform value stays in force.
+func planListValue(list []string) any {
+	if len(list) == 0 {
+		return nil
+	}
+	return list
+}
+
 // outOfRange is the SETTING_OUT_OF_RANGE refusal; its details carry the
 // range.
 func outOfRange(setting *Setting, valueRange Range) error {
@@ -252,6 +290,9 @@ func outOfRange(setting *Setting, valueRange Range) error {
 	case TypeEnum:
 		metadata["allowed"] = fmt.Sprint(valueRange.Allowed)
 		phrase = "one of " + metadata["allowed"]
+	case TypeEnumList:
+		metadata["allowed"] = fmt.Sprint(valueRange.Allowed)
+		phrase = "a list of values from " + metadata["allowed"]
 	case TypeString:
 		metadata["max_length"] = strconv.Itoa(valueRange.MaxLen)
 		phrase = "at most " + metadata["max_length"] + " characters"

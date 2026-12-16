@@ -9,6 +9,17 @@
 #   mcp_hourly_budget       recipients one MCP credential may send to per hour
 #   max_body_retention_days upper bound of the transactional body retention
 #
+#   stripe_prices           Stripe Price ID per billing interval (monthly,
+#                           yearly). A plan that is bought needs a monthly one
+#                           when the stripe billing driver is on; free and
+#                           restricted have none. Set when prices are decided
+#                           (PLAN.md risk 6). Ids look like price_1Abc...
+#   stripe_usage_price      the metered Stripe Price ID added to the subscription
+#   payment_methods         the payment methods the plan offers (card,
+#                           sepa_debit, us_bank_account, bank_transfer, paypal,
+#                           invoice); empty means the platform value of the
+#                           setting billing.payment_methods (card)
+#
 # "restricted" is where non-payment moves an organization (ADR-027 point 6):
 # the normal quota gate then keeps sending to a trickle; no data is deleted.
 version: 1
@@ -28,12 +39,14 @@ plans:
     mcp_hourly_budget: 200
     max_body_retention_days: 60
   growth:
+    payment_methods: [card, sepa_debit, us_bank_account]
     daily_sends: 100000
     mailboxes: 100
     storage_bytes: 107374182400
     mcp_hourly_budget: 1000
     max_body_retention_days: 90
   scale:
+    payment_methods: [card, sepa_debit, us_bank_account, bank_transfer, invoice]
     daily_sends: 1000000
     mailboxes: 1000
     storage_bytes: 1099511627776

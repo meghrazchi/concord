@@ -155,6 +155,8 @@ func settingType(t settings.Type) corev1.SettingType {
 		return corev1.SettingType_SETTING_TYPE_ENUM
 	case settings.TypeString:
 		return corev1.SettingType_SETTING_TYPE_STRING
+	case settings.TypeEnumList:
+		return corev1.SettingType_SETTING_TYPE_ENUM_LIST
 	}
 	return corev1.SettingType_SETTING_TYPE_UNSPECIFIED
 }

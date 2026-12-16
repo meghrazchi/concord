@@ -37,6 +37,7 @@ type fakeCore struct {
 	corev1connect.UnimplementedCredentialServiceHandler
 	corev1connect.UnimplementedWebhookServiceHandler
 	corev1connect.UnimplementedUsageServiceHandler
+	corev1connect.UnimplementedBillingServiceHandler
 	corev1connect.UnimplementedReputationServiceHandler
 	corev1connect.UnimplementedDNSProviderServiceHandler
 	corev1connect.UnimplementedFeedbackServiceHandler
@@ -345,6 +346,7 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewBillingServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(core) },
@@ -376,6 +378,20 @@ func newAPI(t *testing.T, mutate func(*httpapi.Options)) (*httpapi.API, *fakeCor
 		t.Fatal(err)
 	}
 	return api, f
+}
+
+func (f *fakeCore) CreateCheckoutSession(_ context.Context, r *connect.Request[corev1.CreateCheckoutSessionRequest]) (*connect.Response[corev1.CreateCheckoutSessionResponse], error) {
+	if err := f.record("CreateCheckoutSession", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.CreateCheckoutSessionResponse{Url: "https://pay.example/checkout/" + r.Msg.GetPlan()}), nil
+}
+
+func (f *fakeCore) CreatePortalSession(_ context.Context, r *connect.Request[corev1.CreatePortalSessionRequest]) (*connect.Response[corev1.CreatePortalSessionResponse], error) {
+	if err := f.record("CreatePortalSession", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.CreatePortalSessionResponse{Url: "https://pay.example/portal"}), nil
 }
 
 func (f *fakeCore) GetUsage(_ context.Context, r *connect.Request[corev1.GetUsageRequest]) (*connect.Response[corev1.GetUsageResponse], error) {

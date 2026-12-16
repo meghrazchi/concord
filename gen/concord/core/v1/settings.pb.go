@@ -39,6 +39,9 @@ const (
 	SettingType_SETTING_TYPE_ENUM SettingType = 4
 	// Text of at most the range's max_length bytes.
 	SettingType_SETTING_TYPE_STRING SettingType = 5
+	// A non-empty list of distinct values from the range's allowed values, as a
+	// JSON array of strings.
+	SettingType_SETTING_TYPE_ENUM_LIST SettingType = 6
 )
 
 // Enum value maps for SettingType.
@@ -50,6 +53,7 @@ var (
 		3: "SETTING_TYPE_DURATION",
 		4: "SETTING_TYPE_ENUM",
 		5: "SETTING_TYPE_STRING",
+		6: "SETTING_TYPE_ENUM_LIST",
 	}
 	SettingType_value = map[string]int32{
 		"SETTING_TYPE_UNSPECIFIED": 0,
@@ -58,6 +62,7 @@ var (
 		"SETTING_TYPE_DURATION":    3,
 		"SETTING_TYPE_ENUM":        4,
 		"SETTING_TYPE_STRING":      5,
+		"SETTING_TYPE_ENUM_LIST":   6,
 	}
 )
 
@@ -993,14 +998,15 @@ const file_concord_core_v1_settings_proto_rawDesc = "" +
 	"\fStaffSetting\x122\n" +
 	"\asetting\x18\x01 \x01(\v2\x18.concord.core.v1.SettingR\asetting\x12E\n" +
 	"\x12organization_value\x18\x02 \x01(\v2\x16.google.protobuf.ValueR\x11organizationValue\x12<\n" +
-	"\boverride\x18\x03 \x01(\v2 .concord.core.v1.SettingOverrideR\boverride*\xa3\x01\n" +
+	"\boverride\x18\x03 \x01(\v2 .concord.core.v1.SettingOverrideR\boverride*\xbf\x01\n" +
 	"\vSettingType\x12\x1c\n" +
 	"\x18SETTING_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10SETTING_TYPE_INT\x10\x01\x12\x15\n" +
 	"\x11SETTING_TYPE_BOOL\x10\x02\x12\x19\n" +
 	"\x15SETTING_TYPE_DURATION\x10\x03\x12\x15\n" +
 	"\x11SETTING_TYPE_ENUM\x10\x04\x12\x17\n" +
-	"\x13SETTING_TYPE_STRING\x10\x05*\xa2\x01\n" +
+	"\x13SETTING_TYPE_STRING\x10\x05\x12\x1a\n" +
+	"\x16SETTING_TYPE_ENUM_LIST\x10\x06*\xa2\x01\n" +
 	"\rSettingSource\x12\x1e\n" +
 	"\x1aSETTING_SOURCE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16SETTING_SOURCE_DEFAULT\x10\x01\x12\x17\n" +

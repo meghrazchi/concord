@@ -1,6 +1,14 @@
 {{- /* The Mail Core: workload (Rollout), Service, ServiceAccount, PDB, HPA,
      NetworkPolicy and ExternalSecrets, from the concord-lib templates. */}}
-{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{- /* The Stripe secrets are opt-in: without CONCORD_BILLING_DRIVER=stripe the
+     pods neither read them nor depend on OpenBao concord/shared/stripe. */}}
+{{- $values := deepCopy .Values }}
+{{- if ne (toString (.Values.env.CONCORD_BILLING_DRIVER | default "")) "stripe" }}
+{{- $_ := unset $values.secretEnv "CONCORD_STRIPE_API_KEY" }}
+{{- $_ := unset $values.secretEnv "CONCORD_STRIPE_WEBHOOK_SECRET" }}
+{{- $_ := unset $values.externalSecrets.secrets "concord-core-stripe" }}
+{{- end }}
+{{- $ctx := dict "root" . "w" $values "name" .Chart.Name "component" "" }}
 {{- $extraEnv := list }}
 {{- $extraVolumes := list }}
 {{- $extraMounts := list }}
