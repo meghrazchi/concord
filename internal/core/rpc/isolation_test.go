@@ -214,6 +214,9 @@ func (s *isolationStack) snapshot(org isolationOrg) string {
 			return invoke(ctx, key, s.inbox.ListMailboxShares, &corev1.ListMailboxSharesRequest{DomainId: domain, MailboxId: mailbox})
 		},
 		func() (any, error) {
+			return invoke(ctx, key, s.credits.ListCreditLedger, &corev1.ListCreditLedgerRequest{})
+		},
+		func() (any, error) {
 			return invoke(ctx, key, s.inbox.ListMailboxDataRequests, &corev1.ListMailboxDataRequestsRequest{DomainId: domain, MailboxId: mailbox})
 		},
 	}

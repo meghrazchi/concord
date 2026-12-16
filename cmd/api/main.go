@@ -1,5 +1,8 @@
 // Command api is concord-api: it serves the public REST API, console BFF and edge endpoints (docs/API.md). It is an adapter over the Mail Core.
 //
+// "concord-api --role=admin" runs the staff console backend (ADR-026) on its
+// own origin; see admin.go.
+//
 // "concord-api --role=edge" runs the edge role instead: the public,
 // unauthenticated endpoints (RFC 8058 one-click unsubscribe, MTA-STS
 // policies) on their own deployment, isolated from the authenticated API
@@ -177,19 +180,20 @@ func main() { os.Exit(run(context.Background(), os.Args[1:], nil)) }
 
 // Roles of the binary (--role).
 const (
-	roleAPI  = "api"
-	roleEdge = "edge"
+	roleAPI   = "api"
+	roleEdge  = "edge"
+	roleAdmin = "admin"
 )
 
 // errUsage reports invalid command-line arguments.
-var errUsage = errors.New("usage: concord-api [--role=api|edge]")
+var errUsage = errors.New("usage: concord-api [--role=api|edge|admin]")
 
 // parseRole reads --role from args (default api).
 func parseRole(args []string) (string, error) {
 	fs := flag.NewFlagSet(serviceName, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	role := fs.String("role", roleAPI, "api (REST API and console) or edge (public unsubscribe and MTA-STS endpoints)")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*role != roleAPI && *role != roleEdge) {
+	role := fs.String("role", roleAPI, "api (REST API and console), edge (public unsubscribe and MTA-STS endpoints) or admin (staff console backend)")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*role != roleAPI && *role != roleEdge && *role != roleAdmin) {
 		return "", errUsage
 	}
 	return *role, nil
@@ -202,8 +206,11 @@ func run(ctx context.Context, args []string, environ map[string]string) int {
 	if err != nil {
 		return service.ReportConfigError(service.Program{Name: serviceName}, err)
 	}
-	if role == roleEdge {
+	switch role {
+	case roleEdge:
 		return runEdge(ctx, environ)
+	case roleAdmin:
+		return runAdmin(ctx, environ)
 	}
 	prog := service.Program{Name: serviceName}
 	var cfg apiConfig

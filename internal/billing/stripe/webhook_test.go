@@ -142,7 +142,7 @@ func TestEventMapping(t *testing.T) {
 	priced := func(status string, prices ...string) map[string]any {
 		items := make([]any, 0, len(prices))
 		for _, id := range prices {
-			items = append(items, map[string]any{"price": map[string]any{"id": id}})
+			items = append(items, map[string]any{"price": map[string]any{"id": "price_x", "product": id}})
 		}
 		return map[string]any{"customer": "cus_1", "status": status, "items": map[string]any{"data": items}}
 	}
@@ -151,17 +151,17 @@ func TestEventMapping(t *testing.T) {
 		object    map[string]any
 		want      billing.Event
 	}{
-		"subscription created maps its price to a plan":    {"customer.subscription.created", priced("active", "price_starter"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "starter"}},
-		"subscription updated to another plan":             {"customer.subscription.updated", priced("active", "price_growth"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
-		"a trial is the plan":                              {"customer.subscription.updated", priced("trialing", "price_growth"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
-		"past due keeps the plan; the invoice event pays":  {"customer.subscription.updated", priced("past_due", "price_growth"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
-		"the usage price names the plan too":               {"customer.subscription.updated", priced("active", "price_other", "price_growth_usage"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
-		"a price that is not Concord's names no plan":      {"customer.subscription.updated", priced("active", "price_unknown"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1"}},
-		"a canceled subscription ends the plan":            {"customer.subscription.updated", priced("canceled", "price_growth"), billing.Event{Type: billing.EventPlanEnded, CustomerRef: "cus_1"}},
-		"an expired incomplete subscription ends the plan": {"customer.subscription.updated", priced("incomplete_expired", "price_growth"), billing.Event{Type: billing.EventPlanEnded, CustomerRef: "cus_1"}},
-		"an incomplete subscription changes nothing":       {"customer.subscription.created", priced("incomplete", "price_growth"), billing.Event{Type: billing.EventIgnored, CustomerRef: "cus_1"}},
-		"a paused subscription changes nothing":            {"customer.subscription.updated", priced("paused", "price_growth"), billing.Event{Type: billing.EventIgnored, CustomerRef: "cus_1"}},
-		"subscription deleted":                             {"customer.subscription.deleted", priced("canceled", "price_growth"), billing.Event{Type: billing.EventPlanEnded, CustomerRef: "cus_1"}},
+		"subscription created maps its product to a plan":  {"customer.subscription.created", priced("active", "concord_starter"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "starter"}},
+		"subscription updated to another plan":             {"customer.subscription.updated", priced("active", "concord_growth"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
+		"a trial is the plan":                              {"customer.subscription.updated", priced("trialing", "concord_growth"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
+		"past due keeps the plan; the invoice event pays":  {"customer.subscription.updated", priced("past_due", "concord_growth"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
+		"any item of the subscription may name the plan":   {"customer.subscription.updated", priced("active", "concord_other", "concord_growth"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1", Plan: "growth"}},
+		"a product that is not Concord's names no plan":    {"customer.subscription.updated", priced("active", "concord_unknown"), billing.Event{Type: billing.EventPlanChanged, CustomerRef: "cus_1"}},
+		"a canceled subscription ends the plan":            {"customer.subscription.updated", priced("canceled", "concord_growth"), billing.Event{Type: billing.EventPlanEnded, CustomerRef: "cus_1"}},
+		"an expired incomplete subscription ends the plan": {"customer.subscription.updated", priced("incomplete_expired", "concord_growth"), billing.Event{Type: billing.EventPlanEnded, CustomerRef: "cus_1"}},
+		"an incomplete subscription changes nothing":       {"customer.subscription.created", priced("incomplete", "concord_growth"), billing.Event{Type: billing.EventIgnored, CustomerRef: "cus_1"}},
+		"a paused subscription changes nothing":            {"customer.subscription.updated", priced("paused", "concord_growth"), billing.Event{Type: billing.EventIgnored, CustomerRef: "cus_1"}},
+		"subscription deleted":                             {"customer.subscription.deleted", priced("canceled", "concord_growth"), billing.Event{Type: billing.EventPlanEnded, CustomerRef: "cus_1"}},
 		"invoice payment failed":                           {"invoice.payment_failed", map[string]any{"customer": "cus_1"}, billing.Event{Type: billing.EventPaymentFailed, CustomerRef: "cus_1"}},
 		"a charged invoice has no due date to wait for":    {"invoice.payment_failed", map[string]any{"customer": "cus_1", "collection_method": "charge_automatically", "due_date": due.Unix()}, billing.Event{Type: billing.EventPaymentFailed, CustomerRef: "cus_1"}},
 		"a net-terms invoice counts from its due date":     {"invoice.payment_failed", map[string]any{"customer": "cus_1", "collection_method": "send_invoice", "due_date": due.Unix()}, billing.Event{Type: billing.EventPaymentFailed, CustomerRef: "cus_1", DueAt: due}},
@@ -187,6 +187,84 @@ func TestEventMapping(t *testing.T) {
 	}
 }
 
+func TestCreditPurchaseEvents(t *testing.T) {
+	t.Parallel()
+	paid := map[string]any{
+		"id": "pi_1", "customer": "cus_1", "amount": 5000, "amount_received": 4900, "currency": "USD",
+		"metadata": map[string]any{"concord_purpose": "credit_purchase"},
+	}
+	tests := map[string]struct {
+		eventType string
+		object    map[string]any
+		want      billing.Event
+	}{
+		"a succeeded credit purchase credits the amount received": {
+			"payment_intent.succeeded", paid,
+			billing.Event{Type: billing.EventCreditPurchased, CustomerRef: "cus_1", PaymentID: "pi_1", Amount: 4900, Currency: "usd"},
+		},
+		"the amount falls back to the amount": {
+			"payment_intent.succeeded",
+			map[string]any{"id": "pi_2", "customer": "cus_1", "amount": 700, "currency": "eur", "metadata": map[string]any{"concord_purpose": "credit_purchase"}},
+			billing.Event{Type: billing.EventCreditPurchased, CustomerRef: "cus_1", PaymentID: "pi_2", Amount: 700, Currency: "eur"},
+		},
+		"a pending credit purchase changes nothing": {
+			"payment_intent.processing", paid,
+			billing.Event{Type: billing.EventIgnored, CustomerRef: "cus_1"},
+		},
+		"a failed credit purchase is a payment failure": {
+			"payment_intent.payment_failed", paid,
+			billing.Event{Type: billing.EventPaymentFailed, CustomerRef: "cus_1"},
+		},
+		"a refund of a credit purchase": {
+			"charge.refunded",
+			map[string]any{"payment_intent": "pi_credit", "refunded": true},
+			billing.Event{Type: billing.EventCreditPurchaseReversed, CustomerRef: "cus_9", PaymentID: "pi_credit"},
+		},
+		"a partial refund changes nothing": {
+			"charge.refunded",
+			map[string]any{"payment_intent": "pi_credit", "refunded": false},
+			billing.Event{Type: billing.EventIgnored},
+		},
+		"a dispute of a credit purchase": {
+			"charge.dispute.created",
+			map[string]any{"payment_intent": "pi_credit"},
+			billing.Event{Type: billing.EventCreditPurchaseReversed, CustomerRef: "cus_9", PaymentID: "pi_credit"},
+		},
+		"a refund of a subscription payment": {
+			"charge.refunded",
+			map[string]any{"payment_intent": "pi_plan", "refunded": true},
+			billing.Event{Type: billing.EventIgnored},
+		},
+		"a charge with no payment intent": {
+			"charge.dispute.created",
+			map[string]any{},
+			billing.Event{Type: billing.EventIgnored},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := stripetest.New(t)
+			fake.AddPaymentIntent("pi_credit", "cus_9", true)
+			fake.AddPaymentIntent("pi_plan", "cus_9", false)
+			driver := newDriver(t, fake)
+			body := stripetest.EventBody("evt_c", tc.eventType, tc.object)
+			got, err := handle(t, driver, signedHeader(webhookSecret, fixedNow, body), body)
+			require.NoError(t, err)
+			tc.want.ID = "evt_c"
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("an unreadable payment intent is an error the provider retries", func(t *testing.T) {
+		t.Parallel()
+		driver := newDriver(t, stripetest.New(t))
+		body := stripetest.EventBody("evt_c", "charge.dispute.created", map[string]any{"payment_intent": "pi_missing"})
+		_, err := handle(t, driver, signedHeader(webhookSecret, fixedNow, body), body)
+		require.Error(t, err)
+	})
+}
+
 func TestMalformedEventsAreRefusedEvenWhenSigned(t *testing.T) {
 	t.Parallel()
 	driver := newDriver(t, stripetest.New(t))
@@ -201,12 +279,12 @@ func TestMalformedEventsAreRefusedEvenWhenSigned(t *testing.T) {
 	}
 }
 
-func TestPlanForPriceIsOptional(t *testing.T) {
+func TestPlanForProductIsOptional(t *testing.T) {
 	t.Parallel()
 	driver, err := stripe.New(stripe.Config{APIKey: "k", WebhookSecrets: []string{webhookSecret}, Now: func() time.Time { return fixedNow }})
 	require.NoError(t, err)
 	body := stripetest.EventBody("evt_1", "customer.subscription.updated", map[string]any{
-		"customer": "cus_1", "status": "active", "items": map[string]any{"data": []any{map[string]any{"price": map[string]any{"id": "price_growth"}}}},
+		"customer": "cus_1", "status": "active", "items": map[string]any{"data": []any{map[string]any{"price": map[string]any{"product": "concord_growth"}}}},
 	})
 	got, err := handle(t, driver, signedHeader(webhookSecret, fixedNow, body), body)
 	require.NoError(t, err)

@@ -121,6 +121,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.GetOrganizationSettingsResponse'
+  /concord.core.v1.AdminService/GrantCredit:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: GrantCredit
+      description: |-
+        GrantCredit adds a gift credit to an organization's ledger (ADR-027
+         addendum, credits and gift credits): amount in the smallest currency
+         unit, a reason that holds no personal data, a ticket, an optional expiry
+         and an idempotency key (a repeated key returns the first entry and adds
+         nothing). The staff admin role only. The grant is audited in the
+         organization's log with actor_type staff, in the same transaction.
+         Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+         (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+         PERMISSION_DENIED.
+      operationId: concord.core.v1.AdminService.GrantCredit
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GrantCreditRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GrantCreditResponse'
   /concord.core.v1.AdminService/ListDomainDisputes:
     post:
       tags:
@@ -159,6 +204,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListDomainDisputesResponse'
+  /concord.core.v1.AdminService/ListOrganizationCreditLedger:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ListOrganizationCreditLedger
+      description: |-
+        ListOrganizationCreditLedger returns an organization's balance and
+         ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+         INVALID_ARGUMENT.
+      operationId: concord.core.v1.AdminService.ListOrganizationCreditLedger
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListOrganizationCreditLedgerRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListOrganizationCreditLedgerResponse'
   /concord.core.v1.AdminService/ResolveDomainDispute:
     post:
       tags:
@@ -279,6 +363,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ResumeOrganizationResponse'
+  /concord.core.v1.AdminService/ReverseCreditEntry:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ReverseCreditEntry
+      description: |-
+        ReverseCreditEntry appends the reversal of a gift or purchase; the
+         original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+         INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+         entry is a reversal, an expiry or usage, was reversed already, or is a
+         gift that expired); PERMISSION_DENIED.
+      operationId: concord.core.v1.AdminService.ReverseCreditEntry
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ReverseCreditEntryRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ReverseCreditEntryResponse'
   /concord.core.v1.AdminService/SetDomainTrackingCertificate:
     post:
       tags:
@@ -497,9 +622,10 @@ paths:
       summary: SyncBillingPaymentMethods
       description: |-
         SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-         to the billing provider, one configuration per plan, and reports the
-         plans whose configuration differed. With dry_run nothing changes. It is
-         idempotent. Errors: NOT_FOUND when this deployment has no hosted
+         to the billing provider, one configuration per plan, and the catalog's
+         prices (plans.yaml prices_cents) as provider products and prices found
+         by lookup key, and reports what differed. With dry_run nothing changes.
+         It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
          billing; UNAVAILABLE when the provider fails.
       operationId: concord.core.v1.AdminService.SyncBillingPaymentMethods
       parameters:
@@ -595,6 +721,61 @@ components:
       title: ClearSettingOverrideResponse
       additionalProperties: false
       description: ClearSettingOverrideResponse returns the setting after the change.
+    concord.core.v1.CreditEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Entry ID ("cre_...").
+        kind:
+          type: string
+          title: kind
+          description: |-
+            "gift", "purchase", "usage", "expiry" or "reversal". New kinds may be
+             added: treat an unknown one as informational.
+        amount:
+          type:
+            - integer
+            - string
+          title: amount
+          format: int64
+          description: Signed, in the smallest unit of the currency; negative takes
+            credit.
+        balanceAfter:
+          type:
+            - integer
+            - string
+          title: balance_after
+          format: int64
+          description: The balance after this entry.
+        currency:
+          type: string
+          title: currency
+          description: Lower-case ISO 4217 currency code.
+        actorType:
+          type: string
+          title: actor_type
+          description: '"staff", "system" or "stripe". New values may be added.'
+        reason:
+          type: string
+          title: reason
+          description: Why a gift or reversal was made. It never holds personal data.
+        reverses:
+          type: string
+          title: reverses
+          description: The entry a reversal cancels ("cre_..."); empty otherwise.
+        expireTime:
+          title: expire_time
+          description: When a gift's unused amount expires; unset for none.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        createTime:
+          title: create_time
+          description: When the entry was written (UTC).
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: CreditEntry
+      additionalProperties: false
+      description: CreditEntry is one row of the ledger.
     concord.core.v1.DKIMMode:
       type: string
       title: DKIMMode
@@ -809,6 +990,59 @@ components:
       title: GetOrganizationSettingsResponse
       additionalProperties: false
       description: GetOrganizationSettingsResponse returns the settings.
+    concord.core.v1.GrantCreditRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        amount:
+          type:
+            - integer
+            - string
+          title: amount
+          format: int64
+          description: Amount in the smallest currency unit; positive.
+        reason:
+          type: string
+          title: reason
+          description: |-
+            Why; 1 to 200 characters of letters, digits, spaces and . , ; : ! ? ( )
+             / _ # + - ' only. It never holds personal data.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        expireTime:
+          title: expire_time
+          description: When the unused amount expires; unset for no expiry.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: A repeated key returns the first entry and adds nothing. Required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+      title: GrantCreditRequest
+      additionalProperties: false
+      description: GrantCreditRequest is a staff gift credit.
+    concord.core.v1.GrantCreditResponse:
+      type: object
+      properties:
+        entry:
+          title: entry
+          description: The new entry, or the first entry for a repeated key.
+          $ref: '#/components/schemas/concord.core.v1.CreditEntry'
+        created:
+          type: boolean
+          title: created
+          description: False when the idempotency key was seen before.
+      title: GrantCreditResponse
+      additionalProperties: false
+      description: GrantCreditResponse returns the entry.
     concord.core.v1.ListDomainDisputesRequest:
       type: object
       properties:
@@ -848,6 +1082,67 @@ components:
       title: ListDomainDisputesResponse
       additionalProperties: false
       description: ListDomainDisputesResponse is one page.
+    concord.core.v1.ListOrganizationCreditLedgerRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: At most this many entries (1 to 100; default 50).
+        pageToken:
+          type: string
+          title: page_token
+          description: The next_page_token of the previous page.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the log.
+      title: ListOrganizationCreditLedgerRequest
+      additionalProperties: false
+      description: ListOrganizationCreditLedgerRequest names the organization.
+    concord.core.v1.ListOrganizationCreditLedgerResponse:
+      type: object
+      properties:
+        balance:
+          type:
+            - integer
+            - string
+          title: balance
+          format: int64
+          description: The balance in the smallest currency unit.
+        currency:
+          type: string
+          title: currency
+          description: Lower-case ISO 4217 currency code.
+        nextExpiryTime:
+          title: next_expiry_time
+          description: When the soonest expiring gift expires; unset when none does.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        nextExpiryAmount:
+          type:
+            - integer
+            - string
+          title: next_expiry_amount
+          format: int64
+          description: How much of the balance expires then.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.CreditEntry'
+          title: entries
+          description: The entries, newest first.
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Continues the list; empty on the last page.
+      title: ListOrganizationCreditLedgerResponse
+      additionalProperties: false
+      description: ListOrganizationCreditLedgerResponse is the balance and one page.
     concord.core.v1.Organization:
       type: object
       properties:
@@ -970,6 +1265,50 @@ components:
       title: ResumeOrganizationResponse
       additionalProperties: false
       description: ResumeOrganizationResponse returns the organization.
+    concord.core.v1.ReverseCreditEntryRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        entryId:
+          type: string
+          title: entry_id
+          description: The entry to reverse ("cre_...").
+        reason:
+          type: string
+          title: reason
+          description: Why; the charset of GrantCreditRequest.reason.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: A repeated key returns the first reversal. Required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+      title: ReverseCreditEntryRequest
+      additionalProperties: false
+      description: ReverseCreditEntryRequest names the entry to reverse.
+    concord.core.v1.ReverseCreditEntryResponse:
+      type: object
+      properties:
+        entry:
+          title: entry
+          description: The new reversal, or the first one for a repeated key.
+          $ref: '#/components/schemas/concord.core.v1.CreditEntry'
+        created:
+          type: boolean
+          title: created
+          description: False when the idempotency key was seen before.
+      title: ReverseCreditEntryResponse
+      additionalProperties: false
+      description: ReverseCreditEntryResponse returns the reversing entry.
     concord.core.v1.SetDomainTrackingCertificateRequest:
       type: object
       properties:
@@ -1370,6 +1709,15 @@ components:
           type: boolean
           title: applied
           description: True when the differences were applied (not a dry run).
+        priceDrift:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.BillingDrift'
+          title: price_drift
+          description: |-
+            One entry per price that was missing at the provider or whose amount
+             differed (a new price takes the lookup key and the old one is archived;
+             applied unless dry_run).
       title: SyncBillingPaymentMethodsResponse
       additionalProperties: false
       description: SyncBillingPaymentMethodsResponse reports the differences found.

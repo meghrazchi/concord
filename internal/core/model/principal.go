@@ -82,6 +82,10 @@ const (
 	// 2026-12-16). It reaches no card data and no tool: opening a payment
 	// page is a decision of a person, so it is not an OAuth scope.
 	ScopeBillingWrite Scope = "billing:write"
+	// ScopeCreditsRead allows reading the credit balance and ledger of the
+	// organization (ADR-027 addendum 2026-12-16, credits and gift credits).
+	// There is no write scope: an organization never writes credits.
+	ScopeCreditsRead Scope = "credits:read"
 )
 
 var allScopes = []Scope{
@@ -91,6 +95,7 @@ var allScopes = []Scope{
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
 	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential, ScopeContactRead, ScopeContactWrite,
 	ScopeCampaignRead, ScopeCampaignWrite, ScopeSettingsRead, ScopeSettingsWrite, ScopeBillingWrite,
+	ScopeCreditsRead,
 }
 
 // AllScopes returns every known scope (a copy).

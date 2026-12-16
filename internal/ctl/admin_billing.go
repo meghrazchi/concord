@@ -17,14 +17,21 @@ import (
 
 const adminBillingUsage = `Usage: concordctl admin billing sync --staff <id> [--dry-run]
 
-Applies the catalog's billing.payment_methods to the billing provider, one
-payment method configuration per plan, and reports the plans whose
-configuration differed (ADR-027, docs/OPERATIONS.md "Syncing Stripe payment
-methods").
+Applies the catalog to the billing provider and reports what differed
+(ADR-027, docs/OPERATIONS.md "Syncing Stripe payment methods and prices"):
+
+  - billing.payment_methods: one payment method configuration per plan;
+  - prices_cents of plans.yaml: one product per plan and one price per
+    interval (and the usage price at zero), found by lookup key
+    concord_<plan>_<interval>_v<version>. A changed amount creates a new price
+    that takes the lookup key and archives the old one; existing
+    subscriptions keep the price they hold.
 
   sync --dry-run  Only report the differences: change nothing. Exit code 0
                   either way; read the output for drift.
   sync            Apply the differences. Running it again changes nothing.
+
+The provider's secret key stays in the core; this command only needs the core.
 
 Environment: CONCORD_CORE_URL, CONCORD_ADMIN_TOKEN and
 CONCORD_WORKLOAD_TOKEN_FILE as for "concordctl admin org".
@@ -87,20 +94,23 @@ func runAdminBillingSync(ctx context.Context, args []string, sio IO) int {
 	return ExitOK
 }
 
-// describeBillingSync is the report of one sync: a line per plan that
-// differed, then what was done.
+// describeBillingSync is the report of one sync: a line per difference, then what was done.
 func describeBillingSync(result *corev1.SyncBillingPaymentMethodsResponse, dryRun bool) string {
 	var out strings.Builder
 	for _, drift := range result.GetDrift() {
 		fmt.Fprintf(&out, "%s: %s (%s)\n", drift.GetPlan(), drift.GetKind(), drift.GetDetail())
 	}
+	for _, drift := range result.GetPriceDrift() {
+		fmt.Fprintf(&out, "%s: price %s (%s)\n", drift.GetPlan(), drift.GetKind(), drift.GetDetail())
+	}
+	total := len(result.GetDrift()) + len(result.GetPriceDrift())
 	switch {
-	case len(result.GetDrift()) == 0:
-		out.WriteString("payment methods match the catalog\n")
+	case total == 0:
+		out.WriteString("payment methods and prices match the catalog\n")
 	case dryRun:
-		fmt.Fprintf(&out, "%d plan(s) differ; nothing was changed (dry run)\n", len(result.GetDrift()))
+		fmt.Fprintf(&out, "%d difference(s) found; nothing was changed (dry run)\n", total)
 	default:
-		fmt.Fprintf(&out, "%d plan(s) differed and were synced\n", len(result.GetDrift()))
+		fmt.Fprintf(&out, "%d difference(s) found and synced\n", total)
 	}
 	return out.String()
 }

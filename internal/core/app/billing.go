@@ -155,7 +155,7 @@ func buildBillingProvider(cfg Config, clk clock.Clock, plans *plan.Catalog) (bil
 			return nil, nil, fmt.Errorf("app: CONCORD_BILLING_DRIVER=stripe needs a Stripe price for every plan that is sold: %w", err)
 		}
 		provider, err := billingstripe.New(billingstripe.Config{
-			APIKey: cfg.StripeAPIKey, WebhookSecrets: cfg.stripeWebhookSecrets(), PlanForPrice: plans.PlanForPrice, Now: clk.Now,
+			APIKey: cfg.StripeAPIKey, WebhookSecrets: cfg.stripeWebhookSecrets(), PlanForProduct: plans.PlanForProduct, Now: clk.Now,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("app: stripe billing driver: %w", err)
@@ -200,10 +200,14 @@ func (c *Core) addBillingAccount(cfg Config, drivers Drivers, services *rpc.Serv
 	if drivers.Identity != nil {
 		members = drivers.Identity
 	}
+	var creditLedger billingaccount.CreditLedger
+	if c.Credits != nil {
+		creditLedger = c.Credits
+	}
 	var err error
 	c.BillingAccount, err = billingaccount.New(billingaccount.Deps{
 		Provider: c.billingProvider, Store: drivers.Stores.Billing, Orgs: drivers.Stores.Organizations, Tx: drivers.Tx, Audit: rec,
-		Plans: c.Plans, PlanSetter: orgs, Settings: c.Settings, Members: members, Clock: clk, Logger: log, Meter: drivers.Meter,
+		Plans: c.Plans, PlanSetter: orgs, Settings: c.Settings, Members: members, Credits: creditLedger, Clock: clk, Logger: log, Meter: drivers.Meter,
 	}, cfg.billingAccountConfig())
 	if err != nil {
 		return fmt.Errorf("app: billing account: %w", err)

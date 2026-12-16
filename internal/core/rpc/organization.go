@@ -147,6 +147,7 @@ type AdminHandler struct {
 	tracking TrackingCertificateUseCases
 	settings StaffSettingsUseCases
 	disputes StaffDisputeUseCases
+	credits  StaffCreditUseCases
 	billing  StaffBillingUseCases
 	log      *slog.Logger
 }

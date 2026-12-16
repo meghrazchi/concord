@@ -75,7 +75,7 @@ func (s *Service) CreateCheckout(ctx context.Context, principal model.Principal,
 	if err != nil {
 		return "", fmt.Errorf("billingaccount: checkout: %w", err)
 	}
-	if !s.deps.Plans.Purchasable(target.Name) || target.Prices[interval] == "" {
+	if !s.deps.Plans.Purchasable(target.Name) || target.PricesCents[interval] == 0 {
 		return "", model.Reject(reason.PlanNotPurchasable, "the plan "+target.Name+" has no "+interval+" price, so it is not sold through checkout") //nolint:wrapcheck // a rejection is returned as is
 	}
 	org, err := s.deps.Orgs.GetOrganization(ctx, principal.OrgID)
@@ -94,8 +94,11 @@ func (s *Service) CreateCheckout(ctx context.Context, principal model.Principal,
 		return "", err
 	}
 	request := billing.CheckoutRequest{
-		CustomerRef: ref, Plan: target.Name, PriceID: target.Prices[interval], UsagePriceID: target.UsagePrice,
+		CustomerRef: ref, Plan: target.Name, PriceKey: s.deps.Plans.PriceLookupKey(target.Name, interval),
 		SuccessURL: s.cfg.ReturnURL + "?checkout=success", CancelURL: s.cfg.ReturnURL + "?checkout=cancel",
+	}
+	if target.MeteredUsage {
+		request.UsagePriceKey = s.deps.Plans.PriceLookupKey(target.Name, plan.UsagePriceKind)
 	}
 	if explicit {
 		request.PaymentMethods = methods
@@ -294,6 +297,58 @@ func (s *Service) SyncPaymentMethods(ctx context.Context, dryRun bool) (SyncResu
 	return SyncResult{Drift: drift, Applied: !dryRun}, nil
 }
 
+// desiredPrices is the catalog turned into the prices the provider should
+// hold: for each plan that is bought, a recurring price per interval and, for
+// a plan with metered usage, the usage price at zero.
+func (s *Service) desiredPrices() ([]billing.PriceSpec, error) {
+	var specs []billing.PriceSpec
+	for _, name := range s.deps.Plans.Names() {
+		bought, err := s.deps.Plans.Lookup(name)
+		if err != nil {
+			return nil, fmt.Errorf("billingaccount: %w", err)
+		}
+		base := billing.PriceSpec{
+			Plan: name, ProductID: plan.ProductID(name), ProductName: "Concord " + name, Currency: s.deps.Plans.Currency(),
+		}
+		for _, interval := range []string{plan.IntervalMonthly, plan.IntervalYearly} {
+			if bought.PricesCents[interval] == 0 {
+				continue
+			}
+			spec := base
+			spec.Interval, spec.AmountCents = interval, bought.PricesCents[interval]
+			spec.LookupKey = s.deps.Plans.PriceLookupKey(name, interval)
+			specs = append(specs, spec)
+		}
+		if bought.MeteredUsage {
+			spec := base
+			spec.Interval, spec.Metered = plan.IntervalMonthly, true
+			spec.LookupKey = s.deps.Plans.PriceLookupKey(name, plan.UsagePriceKind)
+			specs = append(specs, spec)
+		}
+	}
+	return specs, nil
+}
+
+// SyncPrices makes the provider's products and prices match the catalog's
+// prices_cents and reports what differed. With dryRun nothing changes. A
+// provider with no price support has nothing to sync. Errors:
+// ErrUnavailable when the provider fails.
+func (s *Service) SyncPrices(ctx context.Context, dryRun bool) ([]billing.Drift, error) {
+	pages, ok := s.deps.Provider.(billing.PricePages)
+	if !ok {
+		return nil, nil
+	}
+	specs, err := s.desiredPrices()
+	if err != nil {
+		return nil, err
+	}
+	drift, err := pages.SyncPrices(ctx, specs, dryRun)
+	if err != nil {
+		return drift, s.providerFailure("sync prices", err)
+	}
+	return drift, nil
+}
+
 // CheckPaymentMethods compares the provider's configuration with the
 // catalog without changing it and records the number of plans that differ,
 // so an edit in the provider's dashboard raises an alert. A driver with no
@@ -315,4 +370,94 @@ func (s *Service) CheckPaymentMethods(ctx context.Context) ([]billing.Drift, err
 	}
 	s.driftRows.Add(ctx, 1, metric.WithAttributes(attribute.String("result", label)))
 	return result.Drift, nil
+}
+
+// CreateCreditCheckout returns the URL of the provider's hosted one-time
+// payment page for buying credits. The amount (the credits, in the smallest
+// unit of the ledger's currency) must be within billing.credit_purchase_min
+// and billing.credit_purchase_max; the organization pays with its effective
+// billing.payment_methods. The credits are added only when the payment
+// succeeds (the webhook), never here. Errors: ErrUnauthenticated,
+// ErrPermissionDenied (no billing:write), ErrInvalid (amount out of
+// bounds), BILLING_NOT_ENABLED (no provider page or no ledger),
+// BILLING_BY_INVOICE, ErrUnavailable when the provider fails.
+func (s *Service) CreateCreditCheckout(ctx context.Context, principal model.Principal, amount int64) (string, error) {
+	if err := authorizeBilling(principal); err != nil {
+		return "", err
+	}
+	pages, ok := s.deps.Provider.(billing.CreditPages)
+	if !ok || s.cfg.ReturnURL == "" || s.deps.Credits == nil {
+		return "", model.Reject(reason.BillingNotEnabled, "") //nolint:wrapcheck // a rejection is returned as is
+	}
+	org, err := s.deps.Orgs.GetOrganization(ctx, principal.OrgID)
+	if err != nil {
+		return "", fmt.Errorf("billingaccount: credit checkout: %w", err)
+	}
+	if err := s.checkPurchaseAmount(ctx, org, amount); err != nil {
+		return "", err
+	}
+	methods, err := s.creditMethods(ctx, org)
+	if err != nil {
+		return "", err
+	}
+	currency, err := s.deps.Credits.LedgerCurrency(ctx, org.ID)
+	if err != nil {
+		return "", fmt.Errorf("billingaccount: credit checkout: %w", err)
+	}
+	ref, err := s.ensureCustomer(ctx, org)
+	if err != nil {
+		return "", err
+	}
+	url, err := pages.CreateCreditCheckoutURL(ctx, billing.CreditCheckoutRequest{
+		CustomerRef: ref, Amount: amount, Currency: currency, PaymentMethods: methods,
+		SuccessURL: s.cfg.ReturnURL + "?credits=success", CancelURL: s.cfg.ReturnURL + "?credits=cancel",
+	})
+	if err != nil {
+		return "", s.providerFailure("credit checkout", err)
+	}
+	if err := s.auditPrincipal(ctx, principal, ActionCreditCheckout); err != nil {
+		return "", err
+	}
+	return url, nil
+}
+
+// ActionCreditCheckout is the audit action of a credit checkout page.
+const ActionCreditCheckout = "billing.credit_checkout"
+
+// checkPurchaseAmount refuses an amount outside the catalog's bounds.
+func (s *Service) checkPurchaseAmount(ctx context.Context, org model.Organization, amount int64) error {
+	bounds := [2]string{settings.KeyCreditPurchaseMin, settings.KeyCreditPurchaseMax}
+	var limits [2]int64
+	for index, key := range bounds {
+		effective, err := s.deps.Settings.Effective(ctx, org, key)
+		if err != nil {
+			return fmt.Errorf("billingaccount: read %s: %w", key, err)
+		}
+		if limits[index], err = effective.Int64(); err != nil {
+			return fmt.Errorf("billingaccount: %s: %w", key, err)
+		}
+	}
+	if amount < limits[0] || amount > limits[1] {
+		return model.Invalid("amount", fmt.Sprintf("must be between %d and %d", limits[0], limits[1]))
+	}
+	return nil
+}
+
+// creditMethods returns the methods the organization pays credits with: its
+// effective billing.payment_methods, without the invoice, which is no page
+// payment.
+func (s *Service) creditMethods(ctx context.Context, org model.Organization) ([]string, error) {
+	effective, err := s.deps.Settings.Effective(ctx, org, settings.KeyPaymentMethods)
+	if err != nil {
+		return nil, fmt.Errorf("billingaccount: read payment methods: %w", err)
+	}
+	methods, err := effective.StringList()
+	if err != nil {
+		return nil, fmt.Errorf("billingaccount: %s: %w", settings.KeyPaymentMethods, err)
+	}
+	methods = slices.DeleteFunc(slices.Clone(methods), func(method string) bool { return method == model.PaymentMethodInvoice })
+	if len(methods) == 0 {
+		return nil, model.Reject(reason.BillingByInvoice, "") //nolint:wrapcheck // a rejection is returned as is
+	}
+	return methods, nil
 }

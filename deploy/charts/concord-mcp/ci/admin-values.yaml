@@ -1,0 +1,14 @@
+# Renders the admin role (the staff MCP server) with its secrets, roster
+# mount and Zero Trust NetworkPolicy (helm-check runs every file in ci/).
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+env:
+  CONCORD_ENV: prod
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_CORE_URL: http://concord-core:80
+  CONCORD_MCP_PUBLIC_URL: https://mcp.concord.example
+admin:
+  enabled: true
+  env:
+    CONCORD_MCP_PUBLIC_URL: https://staff-mcp.concord.example

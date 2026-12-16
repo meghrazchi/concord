@@ -10,6 +10,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/ctl"
+	"github.com/meghrazchi/concord/internal/staff/stafftest"
 	"github.com/meghrazchi/concord/internal/tools"
 )
 
@@ -17,8 +18,6 @@ import (
 // agent tool, or a written reason why not (docs/MCP_AND_TOOLS.md). The test
 // reads the generated service descriptors, the concordctl usage text and the
 // tool registry, so a new dispute RPC fails it until a person has decided.
-
-const noStaffMCP = "staff actions have no MCP server yet (ADR-026, ADR-032): staff use concordctl and the console"
 
 type disputeSurface struct {
 	// usage and action locate the concordctl command in a usage text.
@@ -31,9 +30,9 @@ type disputeSurface struct {
 
 var disputeRPCSurfaces = map[string]disputeSurface{
 	"concord.core.v1.DomainService/OpenDomainDispute":   {usage: []string{"domains", "help"}, action: "dispute", tool: "domains.dispute_open"},
-	"concord.core.v1.AdminService/ListDomainDisputes":   {usage: []string{"admin", "domains", "dispute", "help"}, action: "list", toolExemption: noStaffMCP},
-	"concord.core.v1.AdminService/GetDomainDispute":     {usage: []string{"admin", "domains", "dispute", "help"}, action: "show", toolExemption: noStaffMCP},
-	"concord.core.v1.AdminService/ResolveDomainDispute": {usage: []string{"admin", "domains", "dispute", "help"}, action: "resolve", toolExemption: noStaffMCP},
+	"concord.core.v1.AdminService/ListDomainDisputes":   {usage: []string{"admin", "domains", "dispute", "help"}, action: "list", tool: "admin.domain_disputes_list"},
+	"concord.core.v1.AdminService/GetDomainDispute":     {usage: []string{"admin", "domains", "dispute", "help"}, action: "show", tool: "admin.domain_dispute_get"},
+	"concord.core.v1.AdminService/ResolveDomainDispute": {usage: []string{"admin", "domains", "dispute", "help"}, action: "resolve", tool: "admin.domain_dispute_resolve"},
 }
 
 func disputeRPCs(t *testing.T) []string {
@@ -81,6 +80,9 @@ func TestEveryDisputeRPCHasACommandAndAToolOrAReason(t *testing.T) {
 			continue
 		}
 		_, registered := registry.Lookup(row.tool)
+		if !registered {
+			_, registered = stafftest.Registry(t).Lookup(row.tool)
+		}
 		assert.True(t, registered, "%s: tool %q is not registered", rpc, row.tool)
 	}
 }

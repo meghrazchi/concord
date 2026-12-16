@@ -28,7 +28,7 @@ import (
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
 	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write", "template:write",
-	"campaign:draft", "campaign:read", "settings:read", "settings:write",
+	"campaign:draft", "campaign:read", "settings:read", "settings:write", "credits:read",
 }
 
 // NewKey returns a new random full key of kind.
@@ -60,6 +60,7 @@ type Core struct {
 	corev1connect.UnimplementedTemplateServiceHandler
 	corev1connect.UnimplementedCampaignServiceHandler
 	corev1connect.UnimplementedSettingsServiceHandler
+	corev1connect.UnimplementedCreditServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -86,6 +87,8 @@ type Core struct {
 	Checks  map[string][]*corev1.DNSRecordCheck
 	// Suppressions maps addresses to entries.
 	Suppressions map[string]*corev1.Suppression
+	// Credits backs GetCredits (nil: an empty ledger).
+	Credits *corev1.GetCreditsResponse
 	// Usage backs GetUsage: its days are returned whatever the range, and
 	// its totals are their sum.
 	Usage []*corev1.UsageDay
@@ -222,6 +225,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewTemplateServiceHandler(c))
 	mux.Handle(corev1connect.NewCampaignServiceHandler(c))
 	mux.Handle(corev1connect.NewSettingsServiceHandler(c))
+	mux.Handle(corev1connect.NewCreditServiceHandler(c))
 	return mux
 }
 

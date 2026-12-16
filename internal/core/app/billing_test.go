@@ -80,18 +80,17 @@ func TestBillingConfigValidation(t *testing.T) {
 	}
 }
 
-func TestStripeNeedsAPriceForEveryPlanThatIsSold(t *testing.T) {
+func TestStripeStartsWithTheShippedCatalog(t *testing.T) {
 	t.Parallel()
 	cfg := stripeConfig()
 	d, err := app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close(t.Context())) })
 
-	_, err = app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
+	core, err := app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
 
-	require.Error(t, err, "the shipped catalog has no Stripe price IDs until pricing is decided")
-	assert.Contains(t, err.Error(), "stripe_prices")
-	assert.NotContains(t, err.Error(), testStripeKey)
+	require.NoError(t, err, "plans.yaml prices every plan that is sold")
+	assert.NotNil(t, core)
 }
 
 func TestBillingIsOffUnlessADriverIsSet(t *testing.T) {

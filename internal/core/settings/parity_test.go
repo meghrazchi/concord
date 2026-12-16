@@ -12,6 +12,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/core/settings"
 	"github.com/meghrazchi/concord/internal/ctl"
+	"github.com/meghrazchi/concord/internal/staff/stafftest"
 	"github.com/meghrazchi/concord/internal/tools"
 )
 
@@ -32,7 +33,7 @@ type surface struct {
 	commandExemption, toolExemption string
 }
 
-const noStaffMCP = "staff actions have no MCP server yet (ADR-026, ADR-032): staff use concordctl and the console"
+const noPlatformSettingTool = "the ADR-026 staff MCP write list has no platform setting write: platform values change through concordctl and the console"
 
 // rpcSurfaces has one row per RPC of SettingsService and per settings RPC of
 // AdminService.
@@ -42,16 +43,17 @@ var rpcSurfaces = map[string]surface{
 	"concord.core.v1.SettingsService/UpdateSetting": {command: "settings set", tool: "settings.update"},
 	"concord.core.v1.SettingsService/ResetSetting":  {command: "settings reset", tool: "settings.update"},
 
-	"concord.core.v1.AdminService/GetOrganizationSettings": {command: "admin settings show", toolExemption: noStaffMCP},
-	"concord.core.v1.AdminService/SetSettingOverride":      {command: "admin settings override", toolExemption: noStaffMCP},
-	"concord.core.v1.AdminService/ClearSettingOverride":    {command: "admin settings clear-override", toolExemption: noStaffMCP},
-	"concord.core.v1.AdminService/SetPlatformSetting":      {command: "admin settings platform-set", toolExemption: noStaffMCP},
+	"concord.core.v1.AdminService/GetOrganizationSettings": {command: "admin settings show", tool: "admin.settings_get"},
+	"concord.core.v1.AdminService/SetSettingOverride":      {command: "admin settings override", tool: "admin.settings_override"},
+	"concord.core.v1.AdminService/ClearSettingOverride":    {command: "admin settings clear-override", tool: "admin.settings_clear_override"},
+	"concord.core.v1.AdminService/SetPlatformSetting":      {command: "admin settings platform-set", toolExemption: noPlatformSettingTool},
 }
 
 // settingExemptions lists registered settings the organization does not see,
 // so no organization command or tool reaches them.
 var settingExemptions = map[string]string{
-	settings.KeyMFARequired: "recorded for every organization but enforced by no login or session check yet; shown to organizations once it is",
+	settings.KeyMFARequired:           "recorded for every organization but enforced by no login or session check yet; shown to organizations once it is",
+	settings.KeyMaxGiftCreditPerGrant: "staff only: it caps what staff may grant in one gift credit (ADR-027, credits and gift credits); an organization never writes credits",
 }
 
 func settingsRPCs(t *testing.T) []string {
@@ -112,6 +114,9 @@ func TestEverySettingsRPCHasACommandAndAToolOrAReason(t *testing.T) {
 			assert.NotEmpty(t, row.toolExemption, "%s: no tool needs a reason", rpc)
 		} else {
 			_, registered := registry.Lookup(row.tool)
+			if !registered {
+				_, registered = stafftest.Registry(t).Lookup(row.tool)
+			}
 			assert.True(t, registered, "%s: tool %q is not registered", rpc, row.tool)
 		}
 	}

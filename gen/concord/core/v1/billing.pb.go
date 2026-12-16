@@ -208,6 +208,100 @@ func (x *CreatePortalSessionResponse) GetUrl() string {
 	return ""
 }
 
+// CreateCreditCheckoutSessionRequest names the amount to buy.
+type CreateCreditCheckoutSessionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The amount in the smallest unit of the organization's ledger currency
+	// (cents for USD or EUR); one credit costs one unit. Required.
+	Amount        int64 `protobuf:"varint,1,opt,name=amount,proto3" json:"amount,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateCreditCheckoutSessionRequest) Reset() {
+	*x = CreateCreditCheckoutSessionRequest{}
+	mi := &file_concord_core_v1_billing_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateCreditCheckoutSessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateCreditCheckoutSessionRequest) ProtoMessage() {}
+
+func (x *CreateCreditCheckoutSessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_billing_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateCreditCheckoutSessionRequest.ProtoReflect.Descriptor instead.
+func (*CreateCreditCheckoutSessionRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_billing_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *CreateCreditCheckoutSessionRequest) GetAmount() int64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+// CreateCreditCheckoutSessionResponse carries the provider's page.
+type CreateCreditCheckoutSessionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The hosted checkout URL. It is single-use and expires shortly: open it
+	// at once and never store it.
+	Url           string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateCreditCheckoutSessionResponse) Reset() {
+	*x = CreateCreditCheckoutSessionResponse{}
+	mi := &file_concord_core_v1_billing_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateCreditCheckoutSessionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateCreditCheckoutSessionResponse) ProtoMessage() {}
+
+func (x *CreateCreditCheckoutSessionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_billing_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateCreditCheckoutSessionResponse.ProtoReflect.Descriptor instead.
+func (*CreateCreditCheckoutSessionResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_billing_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *CreateCreditCheckoutSessionResponse) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
 // BillingDrift is one plan whose configuration at the billing provider
 // differs from the catalog.
 type BillingDrift struct {
@@ -224,7 +318,7 @@ type BillingDrift struct {
 
 func (x *BillingDrift) Reset() {
 	*x = BillingDrift{}
-	mi := &file_concord_core_v1_billing_proto_msgTypes[4]
+	mi := &file_concord_core_v1_billing_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -236,7 +330,7 @@ func (x *BillingDrift) String() string {
 func (*BillingDrift) ProtoMessage() {}
 
 func (x *BillingDrift) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_billing_proto_msgTypes[4]
+	mi := &file_concord_core_v1_billing_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -249,7 +343,7 @@ func (x *BillingDrift) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BillingDrift.ProtoReflect.Descriptor instead.
 func (*BillingDrift) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_billing_proto_rawDescGZIP(), []int{4}
+	return file_concord_core_v1_billing_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BillingDrift) GetPlan() string {
@@ -285,14 +379,19 @@ const file_concord_core_v1_billing_proto_rawDesc = "" +
 	"\x03url\x18\x01 \x01(\tR\x03url\"\x1c\n" +
 	"\x1aCreatePortalSessionRequest\"/\n" +
 	"\x1bCreatePortalSessionResponse\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\"<\n" +
+	"\"CreateCreditCheckoutSessionRequest\x12\x16\n" +
+	"\x06amount\x18\x01 \x01(\x03R\x06amount\"7\n" +
+	"#CreateCreditCheckoutSessionResponse\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\"N\n" +
 	"\fBillingDrift\x12\x12\n" +
 	"\x04plan\x18\x01 \x01(\tR\x04plan\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail2\xfe\x01\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail2\x8b\x03\n" +
 	"\x0eBillingService\x12x\n" +
 	"\x15CreateCheckoutSession\x12-.concord.core.v1.CreateCheckoutSessionRequest\x1a..concord.core.v1.CreateCheckoutSessionResponse\"\x00\x12r\n" +
-	"\x13CreatePortalSession\x12+.concord.core.v1.CreatePortalSessionRequest\x1a,.concord.core.v1.CreatePortalSessionResponse\"\x00B\xbb\x01\n" +
+	"\x13CreatePortalSession\x12+.concord.core.v1.CreatePortalSessionRequest\x1a,.concord.core.v1.CreatePortalSessionResponse\"\x00\x12\x8a\x01\n" +
+	"\x1bCreateCreditCheckoutSession\x123.concord.core.v1.CreateCreditCheckoutSessionRequest\x1a4.concord.core.v1.CreateCreditCheckoutSessionResponse\"\x00B\xbb\x01\n" +
 	"\x13com.concord.core.v1B\fBillingProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
 var (
@@ -307,21 +406,25 @@ func file_concord_core_v1_billing_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_billing_proto_rawDescData
 }
 
-var file_concord_core_v1_billing_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_concord_core_v1_billing_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_concord_core_v1_billing_proto_goTypes = []any{
-	(*CreateCheckoutSessionRequest)(nil),  // 0: concord.core.v1.CreateCheckoutSessionRequest
-	(*CreateCheckoutSessionResponse)(nil), // 1: concord.core.v1.CreateCheckoutSessionResponse
-	(*CreatePortalSessionRequest)(nil),    // 2: concord.core.v1.CreatePortalSessionRequest
-	(*CreatePortalSessionResponse)(nil),   // 3: concord.core.v1.CreatePortalSessionResponse
-	(*BillingDrift)(nil),                  // 4: concord.core.v1.BillingDrift
+	(*CreateCheckoutSessionRequest)(nil),        // 0: concord.core.v1.CreateCheckoutSessionRequest
+	(*CreateCheckoutSessionResponse)(nil),       // 1: concord.core.v1.CreateCheckoutSessionResponse
+	(*CreatePortalSessionRequest)(nil),          // 2: concord.core.v1.CreatePortalSessionRequest
+	(*CreatePortalSessionResponse)(nil),         // 3: concord.core.v1.CreatePortalSessionResponse
+	(*CreateCreditCheckoutSessionRequest)(nil),  // 4: concord.core.v1.CreateCreditCheckoutSessionRequest
+	(*CreateCreditCheckoutSessionResponse)(nil), // 5: concord.core.v1.CreateCreditCheckoutSessionResponse
+	(*BillingDrift)(nil),                        // 6: concord.core.v1.BillingDrift
 }
 var file_concord_core_v1_billing_proto_depIdxs = []int32{
 	0, // 0: concord.core.v1.BillingService.CreateCheckoutSession:input_type -> concord.core.v1.CreateCheckoutSessionRequest
 	2, // 1: concord.core.v1.BillingService.CreatePortalSession:input_type -> concord.core.v1.CreatePortalSessionRequest
-	1, // 2: concord.core.v1.BillingService.CreateCheckoutSession:output_type -> concord.core.v1.CreateCheckoutSessionResponse
-	3, // 3: concord.core.v1.BillingService.CreatePortalSession:output_type -> concord.core.v1.CreatePortalSessionResponse
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
+	4, // 2: concord.core.v1.BillingService.CreateCreditCheckoutSession:input_type -> concord.core.v1.CreateCreditCheckoutSessionRequest
+	1, // 3: concord.core.v1.BillingService.CreateCheckoutSession:output_type -> concord.core.v1.CreateCheckoutSessionResponse
+	3, // 4: concord.core.v1.BillingService.CreatePortalSession:output_type -> concord.core.v1.CreatePortalSessionResponse
+	5, // 5: concord.core.v1.BillingService.CreateCreditCheckoutSession:output_type -> concord.core.v1.CreateCreditCheckoutSessionResponse
+	3, // [3:6] is the sub-list for method output_type
+	0, // [0:3] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -338,7 +441,7 @@ func file_concord_core_v1_billing_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_billing_proto_rawDesc), len(file_concord_core_v1_billing_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

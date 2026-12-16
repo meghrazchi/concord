@@ -3,6 +3,7 @@ syntax = "proto3";
 package concord.core.v1;
 
 import "concord/core/v1/billing.proto";
+import "concord/core/v1/credit.proto";
 import "concord/core/v1/domain.proto";
 import "concord/core/v1/organization.proto";
 import "concord/core/v1/settings.proto";
@@ -84,10 +85,31 @@ service AdminService {
   // evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
   // the domain to take has mailboxes, aliases or inbound routes.
   rpc ResolveDomainDispute(ResolveDomainDisputeRequest) returns (ResolveDomainDisputeResponse) {}
+  // GrantCredit adds a gift credit to an organization's ledger (ADR-027
+  // addendum, credits and gift credits): amount in the smallest currency
+  // unit, a reason that holds no personal data, a ticket, an optional expiry
+  // and an idempotency key (a repeated key returns the first entry and adds
+  // nothing). The staff admin role only. The grant is audited in the
+  // organization's log with actor_type staff, in the same transaction.
+  // Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+  // (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+  // PERMISSION_DENIED.
+  rpc GrantCredit(GrantCreditRequest) returns (GrantCreditResponse) {}
+  // ReverseCreditEntry appends the reversal of a gift or purchase; the
+  // original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+  // INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+  // entry is a reversal, an expiry or usage, was reversed already, or is a
+  // gift that expired); PERMISSION_DENIED.
+  rpc ReverseCreditEntry(ReverseCreditEntryRequest) returns (ReverseCreditEntryResponse) {}
+  // ListOrganizationCreditLedger returns an organization's balance and
+  // ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+  // INVALID_ARGUMENT.
+  rpc ListOrganizationCreditLedger(ListOrganizationCreditLedgerRequest) returns (ListOrganizationCreditLedgerResponse) {}
   // SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-  // to the billing provider, one configuration per plan, and reports the
-  // plans whose configuration differed. With dry_run nothing changes. It is
-  // idempotent. Errors: NOT_FOUND when this deployment has no hosted
+  // to the billing provider, one configuration per plan, and the catalog's
+  // prices (plans.yaml prices_cents) as provider products and prices found
+  // by lookup key, and reports what differed. With dry_run nothing changes.
+  // It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
   // billing; UNAVAILABLE when the provider fails.
   rpc SyncBillingPaymentMethods(SyncBillingPaymentMethodsRequest) returns (SyncBillingPaymentMethodsResponse) {}
 }
@@ -107,6 +129,10 @@ message SyncBillingPaymentMethodsResponse {
   repeated BillingDrift drift = 1;
   // True when the differences were applied (not a dry run).
   bool applied = 2;
+  // One entry per price that was missing at the provider or whose amount
+  // differed (a new price takes the lookup key and the old one is archived;
+  // applied unless dry_run).
+  repeated BillingDrift price_drift = 3;
 }
 
 // StaffDomainDispute is a dispute as platform staff see it.
@@ -388,4 +414,83 @@ message SetOrganizationPlanRequest {
 message SetOrganizationPlanResponse {
   // The organization after the change.
   Organization organization = 1;
+}
+
+// GrantCreditRequest is a staff gift credit.
+message GrantCreditRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // Amount in the smallest currency unit; positive.
+  int64 amount = 2;
+  // Why; 1 to 200 characters of letters, digits, spaces and . , ; : ! ? ( )
+  // / _ # + - ' only. It never holds personal data.
+  string reason = 3;
+  // The support ticket reference; required.
+  string ticket = 4;
+  // When the unused amount expires; unset for no expiry.
+  google.protobuf.Timestamp expire_time = 5;
+  // A repeated key returns the first entry and adds nothing. Required.
+  string idempotency_key = 6;
+  // The staff member's identifier; required.
+  string staff_id = 7;
+}
+
+// GrantCreditResponse returns the entry.
+message GrantCreditResponse {
+  // The new entry, or the first entry for a repeated key.
+  CreditEntry entry = 1;
+  // False when the idempotency key was seen before.
+  bool created = 2;
+}
+
+// ReverseCreditEntryRequest names the entry to reverse.
+message ReverseCreditEntryRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The entry to reverse ("cre_...").
+  string entry_id = 2;
+  // Why; the charset of GrantCreditRequest.reason.
+  string reason = 3;
+  // The support ticket reference; required.
+  string ticket = 4;
+  // A repeated key returns the first reversal. Required.
+  string idempotency_key = 5;
+  // The staff member's identifier; required.
+  string staff_id = 6;
+}
+
+// ReverseCreditEntryResponse returns the reversing entry.
+message ReverseCreditEntryResponse {
+  // The new reversal, or the first one for a repeated key.
+  CreditEntry entry = 1;
+  // False when the idempotency key was seen before.
+  bool created = 2;
+}
+
+// ListOrganizationCreditLedgerRequest names the organization.
+message ListOrganizationCreditLedgerRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // At most this many entries (1 to 100; default 50).
+  int32 page_size = 2;
+  // The next_page_token of the previous page.
+  string page_token = 3;
+  // The staff member's identifier, for the log.
+  string staff_id = 4;
+}
+
+// ListOrganizationCreditLedgerResponse is the balance and one page.
+message ListOrganizationCreditLedgerResponse {
+  // The balance in the smallest currency unit.
+  int64 balance = 1;
+  // Lower-case ISO 4217 currency code.
+  string currency = 2;
+  // When the soonest expiring gift expires; unset when none does.
+  google.protobuf.Timestamp next_expiry_time = 3;
+  // How much of the balance expires then.
+  int64 next_expiry_amount = 4;
+  // The entries, newest first.
+  repeated CreditEntry entries = 5;
+  // Continues the list; empty on the last page.
+  string next_page_token = 6;
 }

@@ -7,9 +7,10 @@
 #
 # It reads a unit profile written exactly like `make test` and CI write it
 # (-coverpkg=./... over the whole suite, so helpers covered by other packages'
-# tests count as they do in CI). Only overrides of changed packages apply:
-# the general package and total thresholds, and packages that reach their
-# threshold only with integration coverage, stay CI's job.
+# tests count as they do in CI). Changed packages are held to their strict
+# override, or else to the general package threshold when the package has no
+# integration tests of its own (a package with them may reach the threshold
+# only with integration coverage, which stays CI's job, as does the total).
 # Usage: scripts/check-coverage-changed.sh <unit profile> [base-ref]
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,8 +30,25 @@ while IFS=' ' read -r path threshold; do
   done
 done < <(awk '/^  - path:/ { p = $3 } /^    threshold:/ && p { print p, $2; p = "" }' "$cfg")
 
+# The general package threshold, for changed packages without a strict
+# override and without integration tests. The path is anchored so that it
+# does not also cover the package's subpackages.
+general="$(awk '/^threshold:/ { t = 1; next } t && /^  package:/ { print $2; exit }' "$cfg")"
+for p in $changed; do
+  rel="${p#"$module"/}"
+  [[ "$rel" != "$p" && -d "$root/$rel" ]] || continue
+  strict=false
+  for s in ${selected[@]+"${selected[@]}"}; do
+    path="${s% *}"
+    if [[ "$rel" == "$path" || "$rel" == "$path"/* ]]; then strict=true; break; fi
+  done
+  [[ "$strict" == false ]] || continue
+  if grep -lqs -- '^//go:build.*integration' "$root/$rel"/*_test.go; then continue; fi
+  selected+=("^$rel\$ $general")
+done
+
 if ((${#selected[@]} == 0)); then
-  echo "coverage-changed: no changed package has a strict coverage threshold"
+  echo "coverage-changed: no changed package has a coverage threshold to check here"
   exit 0
 fi
 
@@ -39,7 +57,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
   echo "profile: $profile"
   printf 'threshold:\n  file: 0\n  package: 0\n  total: 0\n'
   echo "override:"
-  for s in "${selected[@]}"; do
+  for s in ${selected[@]+"${selected[@]}"}; do
     printf '  - path: %s\n    threshold: %s\n' "${s% *}" "${s#* }"
   done
   sed -n '/^exclude:/,$p' "$cfg"

@@ -1,6 +1,6 @@
 // Package stripe is the billing driver for Stripe (ADR-027 addendum
 // 2026-12-16). It talks to Stripe's REST API over HTTPS with the standard
-// library instead of the stripe-go SDK: Concord calls eight endpoints, the
+// library instead of the stripe-go SDK: Concord calls a handful of endpoints, the
 // webhook signature check and the event mapping have to be written and
 // fuzzed here either way, every request goes through one http.Client with
 // a deadline, and a pinned API version plus a small, reviewable surface
@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/billing"
@@ -65,8 +66,13 @@ type Config struct {
 	// Several are accepted while one is being rotated; empty means the
 	// driver has no webhooks.
 	WebhookSecrets []string
-	// PlanForPrice maps a Stripe Price ID to a plan name; nil maps none.
-	PlanForPrice func(priceID string) (plan string, ok bool)
+	// PlanForProduct maps a Stripe product ID to a plan name; nil maps none.
+	// A product, not a price, names the plan: prices are replaced when an
+	// amount changes, and subscriptions keep the archived one.
+	PlanForProduct func(productID string) (plan string, ok bool)
+	// PriceCacheTTL is how long a lookup key resolves to a cached price ID;
+	// zero means DefaultPriceCacheTTL.
+	PriceCacheTTL time.Duration
 	// BaseURL is Stripe's API root; empty means DefaultBaseURL (tests point
 	// it at a fake).
 	BaseURL string
@@ -89,6 +95,9 @@ type Config struct {
 type Provider struct {
 	cfg    Config
 	client *http.Client
+
+	priceMu    sync.Mutex
+	priceCache map[string]cachedPrice
 }
 
 var (
@@ -118,6 +127,9 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.BankTransferType == "" {
 		cfg.BankTransferType = "eu_bank_transfer"
 	}
+	if cfg.PriceCacheTTL <= 0 {
+		cfg.PriceCacheTTL = DefaultPriceCacheTTL
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -125,7 +137,7 @@ func New(cfg Config) (*Provider, error) {
 	if client == nil {
 		client = &http.Client{Timeout: DefaultTimeout}
 	}
-	return &Provider{cfg: cfg, client: client}, nil
+	return &Provider{cfg: cfg, client: client, priceCache: map[string]cachedPrice{}}, nil
 }
 
 // Name implements billing.Provider.

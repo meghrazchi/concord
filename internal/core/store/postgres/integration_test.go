@@ -80,7 +80,7 @@ var tenantTables = []string{
 	"campaigns", "campaign_recipients",
 	"billing_exports", "billing_customers", "billing_payment_state",
 	"organization_settings", "setting_overrides",
-	"domain_claims", "domain_disputes",
+	"domain_claims", "domain_disputes", "credit_ledger",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -249,6 +249,14 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 		return tx.Billing.PutBillingPaymentState(ctx, org.ID, model.BillingPaymentState{
 			Status: model.PaymentStateGrace, FailedAt: org.CreatedAt, PreviousPlan: "starter",
 		})
+	}))
+	// credit_ledger: one gift.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		_, _, err := tx.Credits.AppendCreditEntry(ctx, org.ID, model.CreditEntry{
+			ID: model.NewCreditEntryID(uuid7(t)), Kind: model.CreditGift, Amount: 100, ActorType: model.CreditActorStaff, Actor: "seed",
+			Reason: "Seed gift", Ticket: "SEED-1", IdempotencyKey: "seed-" + tag, CreatedAt: org.CreatedAt,
+		})
+		return err
 	}))
 	// organization_settings and setting_overrides: one value and one staff
 	// override of the organization.

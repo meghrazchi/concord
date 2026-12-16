@@ -69,6 +69,15 @@ const (
 	// AdminServiceResolveDomainDisputeProcedure is the fully-qualified name of the AdminService's
 	// ResolveDomainDispute RPC.
 	AdminServiceResolveDomainDisputeProcedure = "/concord.core.v1.AdminService/ResolveDomainDispute"
+	// AdminServiceGrantCreditProcedure is the fully-qualified name of the AdminService's GrantCredit
+	// RPC.
+	AdminServiceGrantCreditProcedure = "/concord.core.v1.AdminService/GrantCredit"
+	// AdminServiceReverseCreditEntryProcedure is the fully-qualified name of the AdminService's
+	// ReverseCreditEntry RPC.
+	AdminServiceReverseCreditEntryProcedure = "/concord.core.v1.AdminService/ReverseCreditEntry"
+	// AdminServiceListOrganizationCreditLedgerProcedure is the fully-qualified name of the
+	// AdminService's ListOrganizationCreditLedger RPC.
+	AdminServiceListOrganizationCreditLedgerProcedure = "/concord.core.v1.AdminService/ListOrganizationCreditLedger"
 	// AdminServiceSyncBillingPaymentMethodsProcedure is the fully-qualified name of the AdminService's
 	// SyncBillingPaymentMethods RPC.
 	AdminServiceSyncBillingPaymentMethodsProcedure = "/concord.core.v1.AdminService/SyncBillingPaymentMethods"
@@ -144,10 +153,31 @@ type AdminServiceClient interface {
 	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
 	// the domain to take has mailboxes, aliases or inbound routes.
 	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
+	// GrantCredit adds a gift credit to an organization's ledger (ADR-027
+	// addendum, credits and gift credits): amount in the smallest currency
+	// unit, a reason that holds no personal data, a ticket, an optional expiry
+	// and an idempotency key (a repeated key returns the first entry and adds
+	// nothing). The staff admin role only. The grant is audited in the
+	// organization's log with actor_type staff, in the same transaction.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+	// (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+	// PERMISSION_DENIED.
+	GrantCredit(context.Context, *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error)
+	// ReverseCreditEntry appends the reversal of a gift or purchase; the
+	// original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+	// entry is a reversal, an expiry or usage, was reversed already, or is a
+	// gift that expired); PERMISSION_DENIED.
+	ReverseCreditEntry(context.Context, *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error)
+	// ListOrganizationCreditLedger returns an organization's balance and
+	// ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT.
+	ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error)
 	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-	// to the billing provider, one configuration per plan, and reports the
-	// plans whose configuration differed. With dry_run nothing changes. It is
-	// idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// to the billing provider, one configuration per plan, and the catalog's
+	// prices (plans.yaml prices_cents) as provider products and prices found
+	// by lookup key, and reports what differed. With dry_run nothing changes.
+	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
 	// billing; UNAVAILABLE when the provider fails.
 	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
@@ -235,6 +265,24 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
 			connect.WithClientOptions(opts...),
 		),
+		grantCredit: connect.NewClient[v1.GrantCreditRequest, v1.GrantCreditResponse](
+			httpClient,
+			baseURL+AdminServiceGrantCreditProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("GrantCredit")),
+			connect.WithClientOptions(opts...),
+		),
+		reverseCreditEntry: connect.NewClient[v1.ReverseCreditEntryRequest, v1.ReverseCreditEntryResponse](
+			httpClient,
+			baseURL+AdminServiceReverseCreditEntryProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ReverseCreditEntry")),
+			connect.WithClientOptions(opts...),
+		),
+		listOrganizationCreditLedger: connect.NewClient[v1.ListOrganizationCreditLedgerRequest, v1.ListOrganizationCreditLedgerResponse](
+			httpClient,
+			baseURL+AdminServiceListOrganizationCreditLedgerProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ListOrganizationCreditLedger")),
+			connect.WithClientOptions(opts...),
+		),
 		syncBillingPaymentMethods: connect.NewClient[v1.SyncBillingPaymentMethodsRequest, v1.SyncBillingPaymentMethodsResponse](
 			httpClient,
 			baseURL+AdminServiceSyncBillingPaymentMethodsProcedure,
@@ -258,6 +306,9 @@ type adminServiceClient struct {
 	listDomainDisputes           *connect.Client[v1.ListDomainDisputesRequest, v1.ListDomainDisputesResponse]
 	getDomainDispute             *connect.Client[v1.GetDomainDisputeRequest, v1.GetDomainDisputeResponse]
 	resolveDomainDispute         *connect.Client[v1.ResolveDomainDisputeRequest, v1.ResolveDomainDisputeResponse]
+	grantCredit                  *connect.Client[v1.GrantCreditRequest, v1.GrantCreditResponse]
+	reverseCreditEntry           *connect.Client[v1.ReverseCreditEntryRequest, v1.ReverseCreditEntryResponse]
+	listOrganizationCreditLedger *connect.Client[v1.ListOrganizationCreditLedgerRequest, v1.ListOrganizationCreditLedgerResponse]
 	syncBillingPaymentMethods    *connect.Client[v1.SyncBillingPaymentMethodsRequest, v1.SyncBillingPaymentMethodsResponse]
 }
 
@@ -319,6 +370,21 @@ func (c *adminServiceClient) GetDomainDispute(ctx context.Context, req *connect.
 // ResolveDomainDispute calls concord.core.v1.AdminService.ResolveDomainDispute.
 func (c *adminServiceClient) ResolveDomainDispute(ctx context.Context, req *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
 	return c.resolveDomainDispute.CallUnary(ctx, req)
+}
+
+// GrantCredit calls concord.core.v1.AdminService.GrantCredit.
+func (c *adminServiceClient) GrantCredit(ctx context.Context, req *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error) {
+	return c.grantCredit.CallUnary(ctx, req)
+}
+
+// ReverseCreditEntry calls concord.core.v1.AdminService.ReverseCreditEntry.
+func (c *adminServiceClient) ReverseCreditEntry(ctx context.Context, req *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error) {
+	return c.reverseCreditEntry.CallUnary(ctx, req)
+}
+
+// ListOrganizationCreditLedger calls concord.core.v1.AdminService.ListOrganizationCreditLedger.
+func (c *adminServiceClient) ListOrganizationCreditLedger(ctx context.Context, req *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error) {
+	return c.listOrganizationCreditLedger.CallUnary(ctx, req)
 }
 
 // SyncBillingPaymentMethods calls concord.core.v1.AdminService.SyncBillingPaymentMethods.
@@ -396,10 +462,31 @@ type AdminServiceHandler interface {
 	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
 	// the domain to take has mailboxes, aliases or inbound routes.
 	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
+	// GrantCredit adds a gift credit to an organization's ledger (ADR-027
+	// addendum, credits and gift credits): amount in the smallest currency
+	// unit, a reason that holds no personal data, a ticket, an optional expiry
+	// and an idempotency key (a repeated key returns the first entry and adds
+	// nothing). The staff admin role only. The grant is audited in the
+	// organization's log with actor_type staff, in the same transaction.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+	// (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+	// PERMISSION_DENIED.
+	GrantCredit(context.Context, *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error)
+	// ReverseCreditEntry appends the reversal of a gift or purchase; the
+	// original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+	// entry is a reversal, an expiry or usage, was reversed already, or is a
+	// gift that expired); PERMISSION_DENIED.
+	ReverseCreditEntry(context.Context, *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error)
+	// ListOrganizationCreditLedger returns an organization's balance and
+	// ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT.
+	ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error)
 	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
-	// to the billing provider, one configuration per plan, and reports the
-	// plans whose configuration differed. With dry_run nothing changes. It is
-	// idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// to the billing provider, one configuration per plan, and the catalog's
+	// prices (plans.yaml prices_cents) as provider products and prices found
+	// by lookup key, and reports what differed. With dry_run nothing changes.
+	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
 	// billing; UNAVAILABLE when the provider fails.
 	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
@@ -483,6 +570,24 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
 		connect.WithHandlerOptions(opts...),
 	)
+	adminServiceGrantCreditHandler := connect.NewUnaryHandler(
+		AdminServiceGrantCreditProcedure,
+		svc.GrantCredit,
+		connect.WithSchema(adminServiceMethods.ByName("GrantCredit")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceReverseCreditEntryHandler := connect.NewUnaryHandler(
+		AdminServiceReverseCreditEntryProcedure,
+		svc.ReverseCreditEntry,
+		connect.WithSchema(adminServiceMethods.ByName("ReverseCreditEntry")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceListOrganizationCreditLedgerHandler := connect.NewUnaryHandler(
+		AdminServiceListOrganizationCreditLedgerProcedure,
+		svc.ListOrganizationCreditLedger,
+		connect.WithSchema(adminServiceMethods.ByName("ListOrganizationCreditLedger")),
+		connect.WithHandlerOptions(opts...),
+	)
 	adminServiceSyncBillingPaymentMethodsHandler := connect.NewUnaryHandler(
 		AdminServiceSyncBillingPaymentMethodsProcedure,
 		svc.SyncBillingPaymentMethods,
@@ -515,6 +620,12 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceGetDomainDisputeHandler.ServeHTTP(w, r)
 		case AdminServiceResolveDomainDisputeProcedure:
 			adminServiceResolveDomainDisputeHandler.ServeHTTP(w, r)
+		case AdminServiceGrantCreditProcedure:
+			adminServiceGrantCreditHandler.ServeHTTP(w, r)
+		case AdminServiceReverseCreditEntryProcedure:
+			adminServiceReverseCreditEntryHandler.ServeHTTP(w, r)
+		case AdminServiceListOrganizationCreditLedgerProcedure:
+			adminServiceListOrganizationCreditLedgerHandler.ServeHTTP(w, r)
 		case AdminServiceSyncBillingPaymentMethodsProcedure:
 			adminServiceSyncBillingPaymentMethodsHandler.ServeHTTP(w, r)
 		default:
@@ -572,6 +683,18 @@ func (UnimplementedAdminServiceHandler) GetDomainDispute(context.Context, *conne
 
 func (UnimplementedAdminServiceHandler) ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ResolveDomainDispute is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) GrantCredit(context.Context, *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.GrantCredit is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ReverseCreditEntry(context.Context, *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ReverseCreditEntry is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ListOrganizationCreditLedger is not implemented"))
 }
 
 func (UnimplementedAdminServiceHandler) SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error) {

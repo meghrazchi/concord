@@ -1,0 +1,87 @@
+# Cause-based alerts for the credit ledger (ADR-027, credits and gift
+# credits): the ledger must balance, every staff entry must have its audit
+# row, and the periodic expiry and consistency passes must run. The gauges
+# are observable gauges the core sets at every pass (default every 5 minutes,
+# never more than 5), so a rule over them keeps its "for" between passes. The
+# gauges exist on every core replica; max() takes the latest healthy view of
+# the shared database, and a replica that has not passed yet reports 0.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-credits
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-credits
+      rules:
+        - alert: ConcordCreditLedgerMismatch
+          # balance_after is written under a per-organization lock from the
+          # previous row, so a mismatch means a row was written around the
+          # core (the table is append-only for every role) or a bug broke the
+          # lock. The balance an organization sees may be wrong.
+          expr: max(concord_credit_ledger_mismatched_organizations) > 0
+          for: 10m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: A credit ledger does not add up; an organization's balance may be wrong.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+        - alert: ConcordCreditStaffEntryWithoutAudit
+          # Every staff gift and reversal is written with its audit_logs row in
+          # one transaction. A staff row without one is a write that skipped
+          # the core's path: the organization cannot see who changed its
+          # credit.
+          expr: max(concord_credit_staff_entries_without_audit) > 0
+          for: 10m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: A staff credit entry has no matching audit log row.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+        - alert: ConcordCreditCheckStalled
+          # 0 means no pass has succeeded yet. The default interval is 5
+          # minutes.
+          expr: (time() - max(concord_credit_check_last_success_timestamp_seconds)) > 1800 and max(concord_credit_check_last_success_timestamp_seconds) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: No credit ledger consistency check has succeeded for 30 minutes.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+        - alert: ConcordCreditExpiryStalled
+          # Expired gifts are removed from the balance by the expiry pass; while
+          # it stalls an organization can still spend credit that has expired.
+          expr: (time() - max(concord_credit_expiry_last_success_timestamp_seconds)) > 3600 and max(concord_credit_expiry_last_success_timestamp_seconds) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: No credit expiry pass has succeeded for an hour; expired gifts stay in balances.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+        - alert: ConcordCreditPurchaseRejected
+          # A payment the ledger could not take: another currency than the
+          # ledger counts in. The customer paid and has no credit until staff
+          # correct it.
+          expr: sum(increase(concord_credit_purchases_total{outcome="currency_mismatch"}[1h])) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: A credit purchase was paid in another currency than the ledger's and was not credited.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+        - alert: ConcordCreditPassFailing
+          # Errors of either pass: the database or a replica restarting is
+          # transient; a pass that errors for an hour is not.
+          expr: sum(increase(concord_credit_checks_total{result="error"}[1h])) > 3
+          for: 30m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The credit expiry or consistency pass keeps failing.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md

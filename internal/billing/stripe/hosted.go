@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/meghrazchi/concord/internal/billing"
@@ -73,8 +74,16 @@ func wantedPreferences(methods []string) map[string]string {
 // methods differ from its plan's) they are passed as payment_method_types;
 // otherwise the plan's payment method configuration decides.
 func (p *Provider) CreateCheckoutURL(ctx context.Context, request billing.CheckoutRequest) (string, error) {
-	if request.CustomerRef == "" || request.PriceID == "" || request.SuccessURL == "" || request.CancelURL == "" {
-		return "", errors.New("stripe: a checkout needs a customer, a price and both return URLs")
+	if request.CustomerRef == "" || request.PriceKey == "" || request.SuccessURL == "" || request.CancelURL == "" {
+		return "", errors.New("stripe: a checkout needs a customer, a price key and both return URLs")
+	}
+	keys := []string{request.PriceKey}
+	if request.UsagePriceKey != "" {
+		keys = append(keys, request.UsagePriceKey)
+	}
+	priceIDs, err := p.priceIDs(ctx, keys...)
+	if err != nil {
+		return "", err
 	}
 	form := url.Values{}
 	form.Set("mode", "subscription")
@@ -82,10 +91,10 @@ func (p *Provider) CreateCheckoutURL(ctx context.Context, request billing.Checko
 	form.Set("success_url", request.SuccessURL)
 	form.Set("cancel_url", request.CancelURL)
 	form.Set("client_reference_id", request.CustomerRef)
-	form.Set("line_items[0][price]", request.PriceID)
+	form.Set("line_items[0][price]", priceIDs[request.PriceKey])
 	form.Set("line_items[0][quantity]", "1")
-	if request.UsagePriceID != "" {
-		form.Set("line_items[1][price]", request.UsagePriceID)
+	if request.UsagePriceKey != "" {
+		form.Set("line_items[1][price]", priceIDs[request.UsagePriceKey])
 	}
 	if len(request.PaymentMethods) > 0 {
 		if err := setExplicitMethods(form, request.PaymentMethods, p.cfg.BankTransferType); err != nil {
@@ -320,4 +329,36 @@ func preferenceForm(wanted, have map[string]string) url.Values {
 		form.Set(stripeType+"[display_preference][preference]", wanted[stripeType])
 	}
 	return form
+}
+
+// CreateCreditCheckoutURL implements billing.CreditPages: a Checkout Session
+// in payment mode with one inline line item. One credit is one smallest
+// currency unit, so the unit amount is the credit count. The payment
+// intent carries the credit-purchase metadata the webhook keys on, and the
+// organization's methods are passed explicitly.
+func (p *Provider) CreateCreditCheckoutURL(ctx context.Context, request billing.CreditCheckoutRequest) (string, error) {
+	if request.CustomerRef == "" || request.Amount <= 0 || request.Currency == "" || request.SuccessURL == "" || request.CancelURL == "" {
+		return "", errors.New("stripe: a credit checkout needs a customer, an amount, a currency and both return URLs")
+	}
+	form := url.Values{}
+	form.Set("mode", "payment")
+	form.Set("customer", request.CustomerRef)
+	form.Set("success_url", request.SuccessURL)
+	form.Set("cancel_url", request.CancelURL)
+	form.Set("client_reference_id", request.CustomerRef)
+	form.Set("line_items[0][quantity]", "1")
+	form.Set("line_items[0][price_data][currency]", request.Currency)
+	form.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(request.Amount, 10))
+	form.Set("line_items[0][price_data][product_data][name]", "Concord credits")
+	form.Set("payment_intent_data[metadata]["+billing.CreditPurposeKey+"]", billing.CreditPurposeValue)
+	if err := setExplicitMethods(form, request.PaymentMethods, p.cfg.BankTransferType); err != nil {
+		return "", err
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := p.call(ctx, http.MethodPost, "/v1/checkout/sessions", form, "", &out); err != nil {
+		return "", err
+	}
+	return hostedURL(out.URL)
 }

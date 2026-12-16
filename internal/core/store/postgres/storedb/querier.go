@@ -38,6 +38,8 @@ type Querier interface {
 	AppendIdentityEvent(ctx context.Context, arg AppendIdentityEventParams) error
 	CancelSchedule(ctx context.Context, arg CancelScheduleParams) (Schedule, error)
 	CertificateExists(ctx context.Context, arg CertificateExistsParams) (bool, error)
+	// Cross-tenant through the SECURITY DEFINER function (the scheduled check).
+	CheckCreditLedgers(ctx context.Context, rowLimit int64) ([]byte, error)
 	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
 	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]ClaimDomainChecksRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (concord-scheduler).
@@ -179,6 +181,11 @@ type Querier interface {
 	GetCredential(ctx context.Context, arg GetCredentialParams) (Credential, error)
 	// Cross-tenant through the SECURITY DEFINER function (authentication).
 	GetCredentialByKeyID(ctx context.Context, keyID string) (Credential, error)
+	GetCreditEntry(ctx context.Context, arg GetCreditEntryParams) (CreditLedger, error)
+	GetCreditEntryByKey(ctx context.Context, arg GetCreditEntryByKeyParams) (CreditLedger, error)
+	GetCreditLedgerCurrency(ctx context.Context, orgID uuid.UUID) (string, error)
+	GetCreditLedgerTotals(ctx context.Context, orgID uuid.UUID) (GetCreditLedgerTotalsRow, error)
+	GetCreditReversalOf(ctx context.Context, arg GetCreditReversalOfParams) (CreditLedger, error)
 	GetDNSConnection(ctx context.Context, arg GetDNSConnectionParams) (DnsProviderConnection, error)
 	GetDomain(ctx context.Context, arg GetDomainParams) (Domain, error)
 	GetDomainByName(ctx context.Context, arg GetDomainByNameParams) (Domain, error)
@@ -195,6 +202,9 @@ type Querier interface {
 	GetMailboxDataRequest(ctx context.Context, arg GetMailboxDataRequestParams) (MailboxDataRequest, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
+	// The soonest gift that has not expired or been reversed, with what is left
+	// of it.
+	GetNextCreditExpiry(ctx context.Context, arg GetNextCreditExpiryParams) (GetNextCreditExpiryRow, error)
 	GetOAuthAccessToken(ctx context.Context, arg GetOAuthAccessTokenParams) (GetOAuthAccessTokenRow, error)
 	GetOAuthClient(ctx context.Context, id uuid.UUID) (OauthClient, error)
 	GetOAuthCodeUse(ctx context.Context, codeHash []byte) (GetOAuthCodeUseRow, error)
@@ -220,6 +230,7 @@ type Querier interface {
 	// ON CONFLICT DO NOTHING is the idempotency of a fan-out batch: only rows
 	// that were really inserted are counted, split by outcome in one row.
 	InsertCampaignRecipients(ctx context.Context, arg InsertCampaignRecipientsParams) (InsertCampaignRecipientsRow, error)
+	InsertCreditEntry(ctx context.Context, arg InsertCreditEntryParams) (int64, error)
 	// One statement for every row of a report: the arrays are zipped by unnest
 	// (they have the same length). COPY is not used because it does not apply
 	// row-level security.
@@ -251,6 +262,8 @@ type Querier interface {
 	ListCertificateWork(ctx context.Context, arg ListCertificateWorkParams) ([]ListCertificateWorkRow, error)
 	ListCertificates(ctx context.Context, arg ListCertificatesParams) ([]DomainCertificate, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
+	// Newest first, keyset on the sequence number.
+	ListCreditEntries(ctx context.Context, arg ListCreditEntriesParams) ([]CreditLedger, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
 	// Cross-tenant through the SECURITY DEFINER function (the DKIM rotator).
 	ListDKIMRotationDue(ctx context.Context, arg ListDKIMRotationDueParams) ([]ListDKIMRotationDueRow, error)
@@ -270,6 +283,9 @@ type Querier interface {
 	// times are the epoch and a missing day is empty (the driver maps both to
 	// zero times).
 	ListEgressIPs(ctx context.Context, rowLimit int64) ([]ListEgressIPsRow, error)
+	// Cross-tenant through the SECURITY DEFINER function (the expiry job); a
+	// JSON array of at most row_limit {org_id, id}.
+	ListExpiredCreditGifts(ctx context.Context, arg ListExpiredCreditGiftsParams) ([]byte, error)
 	ListFeedbackReporters(ctx context.Context, arg ListFeedbackReportersParams) ([]string, error)
 	ListIdentityEvents(ctx context.Context, arg ListIdentityEventsParams) ([]IdentityEvent, error)
 	// Cross-tenant through the SECURITY DEFINER function (the inbox
@@ -319,6 +335,10 @@ type Querier interface {
 	// FOR UPDATE: a pause or cancel that updates the row waits until the batch
 	// that read the status has committed.
 	LockCampaignStatus(ctx context.Context, arg LockCampaignStatusParams) (string, error)
+	// The credit ledger (migration 00047, ADR-027). Rows are only inserted.
+	// Serializes the appends of one organization's ledger until the transaction
+	// ends, so balance_after cannot be computed from a stale balance.
+	LockCreditLedger(ctx context.Context, lockKey string) error
 	// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
 	// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
 	LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error)

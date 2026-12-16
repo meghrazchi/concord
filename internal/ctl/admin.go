@@ -28,6 +28,7 @@ const adminUsage = `Usage: concordctl admin org <suspend|resume|restore> [flags]
        concordctl admin settings <show|override|clear-override|platform-set> [flags] (concordctl admin settings help)
        concordctl admin domains dispute <list|show|resolve> [flags] (concordctl admin domains help)
        concordctl admin billing sync --staff <id> [--dry-run] (concordctl admin billing help)
+       concordctl admin credits <grant|reverse|ledger> [flags] (concordctl admin credits help)
 
 Platform staff actions on an organization (ADR-026, docs/OPERATIONS.md).
 Every action is recorded in the organization's audit log and takes effect on
@@ -78,6 +79,8 @@ func adminSubcommand(ctx context.Context, args []string, sio IO) (code int, hand
 		return runAdminSettings(ctx, args[1:], sio), true
 	case len(args) >= 1 && args[0] == "billing":
 		return runAdminBilling(ctx, args[1:], sio), true
+	case len(args) >= 1 && args[0] == "credits":
+		return runAdminCredits(ctx, args[1:], sio), true
 	case len(args) >= 1 && args[0] == "domains":
 		return runAdminDomains(ctx, args[1:], sio), true
 	case len(args) >= 2 && args[0] == "domain" && args[1] == "tracking-certificate":

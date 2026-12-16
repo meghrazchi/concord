@@ -32,6 +32,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/billing"
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/credits"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -60,6 +61,9 @@ const (
 	OutcomeNoCustomer      = "no_customer"
 	OutcomeUnknownPrice    = "unknown_price"
 	OutcomeUnchanged       = "unchanged"
+	// OutcomeCreditRejected: the payment could not be credited (another
+	// currency than the ledger's); staff correct it by hand.
+	OutcomeCreditRejected = "credit_rejected"
 )
 
 // Defaults of Config.
@@ -126,6 +130,16 @@ type SettingsReader interface {
 	ForPlan(ctx context.Context, key string, forPlan plan.Plan) (settings.Effective, error)
 }
 
+// CreditLedger is the credits service as the billing account uses it: the
+// ledger entries a payment or a refund of a credit purchase causes, and the
+// currency a purchase is priced in. Each method is idempotent on the
+// payment.
+type CreditLedger interface {
+	RecordPurchase(ctx context.Context, in credits.PurchaseInput) (string, error)
+	ReversePurchase(ctx context.Context, orgID model.OrgID, provider, paymentID string) (string, error)
+	LedgerCurrency(ctx context.Context, orgID model.OrgID) (string, error)
+}
+
 // MemberLister lists an organization's members, to find the billing contact
 // (identity store).
 type MemberLister interface {
@@ -151,6 +165,9 @@ type Deps struct {
 	// Settings resolves billing.payment_grace_days and
 	// billing.payment_methods.
 	Settings SettingsReader
+	// Credits receives credit purchases and their reversals. Nil makes the
+	// service ignore them and refuse credit checkouts.
+	Credits CreditLedger
 	// Members finds the billing contact: the oldest owner. Nil sends none.
 	Members MemberLister
 	// Clock tells the time.

@@ -9,6 +9,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/billing"
 	"github.com/meghrazchi/concord/internal/core/billingaccount"
 	"github.com/meghrazchi/concord/internal/core/model"
 )
@@ -26,6 +27,9 @@ type BillingUseCases interface {
 	// CreatePortal returns the provider's hosted customer portal URL for the
 	// principal's organization.
 	CreatePortal(ctx context.Context, p model.Principal) (string, error)
+	// CreateCreditCheckout returns the provider's hosted one-time payment
+	// URL for buying credits.
+	CreateCreditCheckout(ctx context.Context, p model.Principal, amount int64) (string, error)
 }
 
 var _ BillingUseCases = (*billingaccount.Service)(nil)
@@ -45,6 +49,9 @@ type StaffBillingUseCases interface {
 	// SyncPaymentMethods applies the catalog's payment methods to the
 	// provider and reports the drift.
 	SyncPaymentMethods(ctx context.Context, dryRun bool) (billingaccount.SyncResult, error)
+	// SyncPrices makes the provider's products and prices match the
+	// catalog's and reports the drift.
+	SyncPrices(ctx context.Context, dryRun bool) ([]billing.Drift, error)
 }
 
 var _ StaffBillingUseCases = (*billingaccount.Service)(nil)
@@ -89,6 +96,21 @@ func (h *BillingHandler) CreatePortalSession(ctx context.Context, _ *connect.Req
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	return connect.NewResponse(&corev1.CreatePortalSessionResponse{Url: url}), nil
+}
+
+// CreateCreditCheckoutSession returns the URL of the hosted page where the
+// organization buys credits (billing:write).
+func (h *BillingHandler) CreateCreditCheckoutSession(ctx context.Context, req *connect.Request[corev1.CreateCreditCheckoutSessionRequest]) (*connect.Response[corev1.CreateCreditCheckoutSessionResponse], error) {
+	const proc = corev1connect.BillingServiceCreateCreditCheckoutSessionProcedure
+	principal, err := RequirePrincipal(ctx, model.ScopeBillingWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	url, err := h.uc.CreateCreditCheckout(ctx, principal, req.Msg.GetAmount())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.CreateCreditCheckoutSessionResponse{Url: url}), nil
 }
 
 // WithBillingWebhook turns on HandleBillingWebhook; without it (the
@@ -140,10 +162,21 @@ func (h *AdminHandler) SyncBillingPaymentMethods(ctx context.Context, req *conne
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	h.log.InfoContext(ctx, "billing payment methods synced", "staff_id", req.Msg.GetStaffId(), "dry_run", req.Msg.GetDryRun(), "drift", len(result.Drift))
-	out := &corev1.SyncBillingPaymentMethodsResponse{Applied: result.Applied, Drift: make([]*corev1.BillingDrift, 0, len(result.Drift))}
-	for _, drift := range result.Drift {
-		out.Drift = append(out.Drift, &corev1.BillingDrift{Plan: drift.Plan, Kind: drift.Kind, Detail: drift.Detail})
+	priceDrift, err := h.billing.SyncPrices(ctx, req.Msg.GetDryRun())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
 	}
-	return connect.NewResponse(out), nil
+	h.log.InfoContext(ctx, "billing payment methods and prices synced", "staff_id", req.Msg.GetStaffId(), "dry_run", req.Msg.GetDryRun(),
+		"drift", len(result.Drift), "price_drift", len(priceDrift))
+	return connect.NewResponse(&corev1.SyncBillingPaymentMethodsResponse{
+		Applied: result.Applied, Drift: billingDriftMessages(result.Drift), PriceDrift: billingDriftMessages(priceDrift),
+	}), nil
+}
+
+func billingDriftMessages(drifts []billing.Drift) []*corev1.BillingDrift {
+	out := make([]*corev1.BillingDrift, 0, len(drifts))
+	for _, drift := range drifts {
+		out = append(out, &corev1.BillingDrift{Plan: drift.Plan, Kind: drift.Kind, Detail: drift.Detail})
+	}
+	return out
 }

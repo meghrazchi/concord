@@ -101,6 +101,15 @@ type Event struct {
 	// EventPaymentFailed. The failure counts from then, never before; zero
 	// means it counts from the time the core receives the event.
 	DueAt time.Time
+	// PaymentID is the provider's payment (a Stripe payment intent), for
+	// EventCreditPurchased and EventCreditPurchaseReversed: the key that
+	// makes the ledger entry idempotent.
+	PaymentID string
+	// Amount is the amount paid in the smallest unit of Currency, for
+	// EventCreditPurchased. One credit is one such unit.
+	Amount int64
+	// Currency is the lower-case ISO 4217 code of Amount.
+	Currency string
 }
 
 // Event types.
@@ -117,6 +126,13 @@ const (
 	// EventPlanEnded means the subscription ended: the customer is on the
 	// default plan again.
 	EventPlanEnded = "plan_ended"
+	// EventCreditPurchased means a credit purchase was paid: only a payment
+	// that succeeded, never one that is still pending. It carries PaymentID,
+	// Amount and Currency.
+	EventCreditPurchased = "credit_purchased"
+	// EventCreditPurchaseReversed means a credit purchase was refunded in
+	// full or disputed. It carries PaymentID.
+	EventCreditPurchaseReversed = "credit_purchase_reversed"
 	// EventIgnored is a verified event the core has nothing to do for.
 	EventIgnored = "ignored"
 )
@@ -145,11 +161,12 @@ type CheckoutRequest struct {
 	CustomerRef string
 	// Plan is the plan being bought.
 	Plan string
-	// PriceID is the provider's price of Plan for the chosen interval.
-	PriceID string
-	// UsagePriceID is the metered price added to the subscription; empty
-	// when the plan has none.
-	UsagePriceID string
+	// PriceKey is the lookup key of the price of Plan for the chosen
+	// interval; the provider resolves it to its current price.
+	PriceKey string
+	// UsagePriceKey is the lookup key of the metered price added to the
+	// subscription; empty when the plan has none.
+	UsagePriceKey string
 	// PaymentMethods are the methods this customer may pay with, set only
 	// when the organization's methods differ from its plan's (a staff
 	// override); empty uses the provider configuration of Plan.
@@ -199,6 +216,72 @@ type HostedPages interface {
 	// one per plan, and returns the differences it found. With dryRun it
 	// changes nothing.
 	SyncPaymentMethods(ctx context.Context, configs []PaymentMethodConfig, dryRun bool) ([]Drift, error)
+}
+
+// PriceSpec is one price the catalog wants at the provider: a plan's
+// recurring price for an interval, or its metered usage price at zero.
+type PriceSpec struct {
+	// Plan is the plan name; its product is ProductID.
+	Plan string
+	// ProductID is the provider product that holds the plan's prices.
+	ProductID string
+	// ProductName is the product's display name.
+	ProductName string
+	// LookupKey is how the provider finds the price.
+	LookupKey string
+	// Interval is "monthly" or "yearly".
+	Interval string
+	// Metered marks the usage price: reported usage, billed at AmountCents
+	// (zero).
+	Metered bool
+	// AmountCents is the unit amount in the smallest unit of Currency.
+	AmountCents int64
+	// Currency is the lower-case ISO 4217 code.
+	Currency string
+}
+
+// PricePages is implemented by a provider that holds prices found by lookup
+// key.
+type PricePages interface {
+	// SyncPrices makes the provider's products and prices match specs and
+	// returns what differed: "missing" for a price created, "changed" for one
+	// whose amount differs (a new price takes the lookup key and the old one
+	// is archived, so existing subscriptions keep what they pay). It is
+	// idempotent; with dryRun it changes nothing.
+	SyncPrices(ctx context.Context, specs []PriceSpec, dryRun bool) ([]Drift, error)
+}
+
+// CreditPurposeKey and CreditPurposeValue are the metadata a credit purchase
+// carries on its payment, so the webhook tells it from a subscription
+// payment.
+const (
+	CreditPurposeKey   = "concord_purpose"
+	CreditPurposeValue = "credit_purchase"
+)
+
+// CreditCheckoutRequest asks for a hosted page where the customer pays for
+// credits once.
+type CreditCheckoutRequest struct {
+	// CustomerRef is the provider's reference from SyncCustomer.
+	CustomerRef string
+	// Amount is the price in the smallest unit of Currency; one credit is
+	// one such unit. It is already within the catalog bounds.
+	Amount int64
+	// Currency is the lower-case ISO 4217 code.
+	Currency string
+	// PaymentMethods are the methods the organization may pay with (its
+	// effective billing.payment_methods).
+	PaymentMethods []string
+	// SuccessURL and CancelURL come from configuration, never the request.
+	SuccessURL, CancelURL string
+}
+
+// CreditPages is implemented by a provider that sells credits on a hosted
+// page. The credits are added only when the payment succeeds
+// (EventCreditPurchased), never when the page is opened.
+type CreditPages interface {
+	// CreateCreditCheckoutURL returns the URL of a one-time payment page.
+	CreateCreditCheckoutURL(ctx context.Context, request CreditCheckoutRequest) (string, error)
 }
 
 // SignHMAC returns the hex HMAC-SHA256 of body under secret, the scheme

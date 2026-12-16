@@ -299,6 +299,10 @@ env:
   # CONCORD_BILLING_RETURN_URL: https://console.example/billing
   # Wait between payment grace checks (default 10m, at least 1m).
   # CONCORD_BILLING_ACCOUNT_INTERVAL: 10m
+  # Wait between the credit expiry pass and the ledger consistency check
+  # (default 5m, between 1m and 5m: the credit alerts read gauges the check
+  # sets, so they need a sample at least every five minutes).
+  # CONCORD_CREDITS_INTERVAL: 5m
   # CONCORD_BILLING_FILE_PATH: /var/lib/concord/billing/usage.jsonl
   # CONCORD_BILLING_EXPORT_INTERVAL: 1h
   # CONCORD_BILLING_EXPORT_GRACE: 1h

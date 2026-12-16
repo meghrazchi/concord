@@ -464,6 +464,11 @@ type Config struct {
 	// (CONCORD_BILLING_ACCOUNT_INTERVAL); 0 uses the default (10m), otherwise
 	// at least 1m.
 	BillingAccountInterval time.Duration `env:"BILLING_ACCOUNT_INTERVAL"`
+	// CreditsInterval is the wait between the credit expiry pass and the
+	// ledger consistency check (CONCORD_CREDITS_INTERVAL); 0 uses the default
+	// (5m), otherwise between 1m and 5m so the alert gauges are sampled in
+	// time.
+	CreditsInterval time.Duration `env:"CREDITS_INTERVAL"`
 	// BillingFilePath is the JSON Lines export of the file driver
 	// (CONCORD_BILLING_FILE_PATH); one core replica must own the file.
 	BillingFilePath string `env:"BILLING_FILE_PATH"`
@@ -965,6 +970,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateConsole()...)
 	errs = append(errs, c.validateUsage()...)
 	errs = append(errs, c.validateBilling()...)
+	errs = append(errs, c.validateCredits()...)
 	errs = append(errs, c.validateBodyPurge()...)
 	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)

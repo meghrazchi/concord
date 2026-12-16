@@ -15,6 +15,7 @@ import (
 	billingmemory "github.com/meghrazchi/concord/internal/billing/memory"
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/billingaccount"
+	"github.com/meghrazchi/concord/internal/core/credits"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/organization"
@@ -48,15 +49,15 @@ plans:
     storage_bytes: 1048576
     mcp_hourly_budget: 50
     max_body_retention_days: 60
-    stripe_prices: {monthly: price_StarterM1, yearly: price_StarterY1}
-    stripe_usage_price: price_StarterU1
+    prices_cents: {monthly: 2900, yearly: 29000}
+    metered_usage: true
   growth:
     daily_sends: 5000
     mailboxes: 50
     storage_bytes: 1048576
     mcp_hourly_budget: 400
     max_body_retention_days: 90
-    stripe_prices: {monthly: price_GrowthM1}
+    prices_cents: {monthly: 14900}
     payment_methods: [card, sepa_debit, invoice]
   scale:
     daily_sends: 50000
@@ -64,7 +65,7 @@ plans:
     storage_bytes: 1048576
     mcp_hourly_budget: 900
     max_body_retention_days: 90
-    stripe_prices: {monthly: price_ScaleM1}
+    prices_cents: {monthly: 69900}
     payment_methods: [invoice]
 `
 
@@ -80,6 +81,7 @@ type fixture struct {
 	audit    *audit.Recorder
 	plans    *plan.Catalog
 	svc      *billingaccount.Service
+	credits  *credits.Service
 	orgA     model.Organization
 	orgB     model.Organization
 	ownerA   model.User
@@ -123,9 +125,14 @@ func newFixture(t *testing.T, mutate ...func(*options)) *fixture {
 	if opts.returnURL != nil {
 		url = *opts.returnURL
 	}
+	fix.credits, err = credits.New(credits.Deps{
+		Tx: store, Credits: store.Stores().Credits, Orgs: store.Stores().Organizations, Settings: catalog, Audit: recorder,
+		IDs: idgen.New(clk), Clock: clk,
+	}, credits.Config{})
+	require.NoError(t, err)
 	fix.svc, err = billingaccount.New(billingaccount.Deps{
 		Provider: provider, Store: store.Stores().Billing, Orgs: store.Stores().Organizations, Tx: store, Audit: recorder,
-		Plans: plans, PlanSetter: opts.planSetter, Settings: opts.settings, Members: ident, Clock: clk, Meter: opts.meter,
+		Plans: plans, PlanSetter: opts.planSetter, Settings: opts.settings, Members: ident, Credits: fix.credits, Clock: clk, Meter: opts.meter,
 	}, billingaccount.Config{ReturnURL: url})
 	require.NoError(t, err)
 	return fix

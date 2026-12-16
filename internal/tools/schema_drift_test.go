@@ -97,6 +97,7 @@ var toolRequests = map[string]toolRequest{
 		toolOnly: map[string]string{"confirm": reasonConfirm},
 	},
 	"suppressions.check": {message: &corev1.CheckSuppressionRequest{}},
+	"credits.get":        {message: &corev1.GetCreditsRequest{}},
 	"usage.get": {
 		message: &corev1.GetUsageRequest{},
 		renamed: map[string]string{"from": "start_date", "to": "end_date"},

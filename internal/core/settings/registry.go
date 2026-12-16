@@ -48,6 +48,26 @@ const (
 	// and staff override it for one organization (ADR-027 addendum
 	// 2026-12-16, payment methods).
 	KeyPaymentMethods = "billing.payment_methods"
+	// KeyMaxGiftCreditPerGrant caps one gift credit staff grant, in the
+	// smallest currency unit, so a typo cannot grant a large amount (ADR-027
+	// addendum 2026-12-16, credits and gift credits). Only staff read it.
+	KeyMaxGiftCreditPerGrant = "billing.max_gift_credit_per_grant"
+	// KeyCreditPurchaseMin and KeyCreditPurchaseMax bound one credit
+	// purchase, in the smallest currency unit. Credits are bought at one
+	// credit per smallest currency unit until the pricing decision (PLAN.md
+	// risk 6) sets a price per credit.
+	KeyCreditPurchaseMin = "billing.credit_purchase_min"
+	KeyCreditPurchaseMax = "billing.credit_purchase_max"
+)
+
+// Defaults and bounds of the credit settings, in the smallest currency unit
+// (cents).
+const (
+	DefaultMaxGiftCreditPerGrant = 50_000
+	MaxMaxGiftCreditPerGrant     = 100_000_000
+	DefaultCreditPurchaseMin     = 1_000
+	DefaultCreditPurchaseMax     = 100_000
+	MaxCreditPurchase            = 10_000_000
 )
 
 // Bounds of KeyPaymentGraceDays, in days.
@@ -157,6 +177,24 @@ func Default() (*Registry, error) {
 			Allowed:     model.PaymentMethods(),
 			Description: "Payment methods the organization may pay with: card, sepa_debit, us_bank_account, bank_transfer, paypal and invoice (net terms). Staff can override it for one organization; the organization cannot change it.",
 			Scope:       ScopePlan, PlanList: func(p plan.Plan) []string { return p.PaymentMethods }, StaffRoles: staff, VisibleToOrg: true,
+		},
+		Setting{
+			Key: KeyMaxGiftCreditPerGrant, Category: "billing", Type: TypeInt, Default: int64(DefaultMaxGiftCreditPerGrant),
+			Min: int64(1), Max: int64(MaxMaxGiftCreditPerGrant),
+			Description: "Largest gift credit one staff grant may add, in the smallest currency unit (cents). A larger grant is refused with CREDIT_GRANT_TOO_LARGE.",
+			Scope:       ScopePlatform, StaffRoles: staff, VisibleToOrg: false,
+		},
+		Setting{
+			Key: KeyCreditPurchaseMin, Category: "billing", Type: TypeInt, Default: int64(DefaultCreditPurchaseMin),
+			Min: int64(1), Max: int64(MaxCreditPurchase),
+			Description: "Smallest credit purchase, in the smallest currency unit (cents); one credit costs one unit until pricing is decided.",
+			Scope:       ScopePlatform, StaffRoles: staff, VisibleToOrg: true,
+		},
+		Setting{
+			Key: KeyCreditPurchaseMax, Category: "billing", Type: TypeInt, Default: int64(DefaultCreditPurchaseMax),
+			Min: int64(1), Max: int64(MaxCreditPurchase),
+			Description: "Largest credit purchase, in the smallest currency unit (cents), in one checkout.",
+			Scope:       ScopePlatform, StaffRoles: staff, VisibleToOrg: true,
 		},
 		Setting{
 			Key: KeyMFARequired, Category: "security", Type: TypeBool, Default: true,

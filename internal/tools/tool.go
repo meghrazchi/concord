@@ -89,6 +89,11 @@ type Tool struct {
 	// needs explicit confirmation by a human before it runs (send tools
 	// with many recipients). input is valid against InputSchema.
 	Confirmation func(input json.RawMessage) string
+	// ElicitationOnly makes the confirmation mandatory through the client's
+	// own prompt (MCP elicitation): a client that cannot ask the human has
+	// the call refused, and the "confirm": true argument is never accepted.
+	// Staff write tools set it (ADR-026 addendum, staff tools over MCP).
+	ElicitationOnly bool
 
 	input *jsonschema.Resolved
 }

@@ -66,8 +66,13 @@ const (
 	PlanNotPurchasable Reason = "PLAN_NOT_PURCHASABLE"
 	// BillingByInvoice: the organization is billed by invoice, not on a payment page.
 	BillingByInvoice Reason = "BILLING_BY_INVOICE"
-	Unavailable      Reason = "UNAVAILABLE"
-	Internal         Reason = "INTERNAL"
+	// CreditGrantTooLarge: a gift credit above billing.max_gift_credit_per_grant.
+	CreditGrantTooLarge Reason = "CREDIT_GRANT_TOO_LARGE"
+	// CreditEntryNotReversible: the ledger entry cannot be reversed (it is a
+	// reversal, an expiry or a usage entry, or it was reversed already).
+	CreditEntryNotReversible Reason = "CREDIT_ENTRY_NOT_REVERSIBLE"
+	Unavailable              Reason = "UNAVAILABLE"
+	Internal                 Reason = "INTERNAL"
 )
 
 // SMTPReply is an SMTP reply code with its RFC 3463 enhanced status code.
@@ -206,6 +211,14 @@ var table = []Info{
 	{
 		BillingByInvoice, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
 		"The organization is billed by invoice with net terms, so checkout is not offered; contact support to change the plan.",
+	},
+	{
+		CreditGrantTooLarge, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Grant at most billing.max_gift_credit_per_grant in one grant, or grant it in several steps with a ticket for each.",
+	},
+	{
+		CreditEntryNotReversible, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"Only a gift or a purchase that was not reversed yet can be reversed: read the ledger and reverse the original entry once.",
 	},
 	{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,

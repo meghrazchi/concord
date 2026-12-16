@@ -357,6 +357,116 @@ edge:
       - {namespace: concord-data, app: valkey, ports: [6379]}
       - {namespace: monitoring, app: otel-agent, ports: [4317]}
 
+# Admin role (concord-api --role=admin, ADR-026): the staff console's api staff console backend, a separate
+# workload with its own ServiceAccount, Service and NetworkPolicy, disabled
+# by default. It is reached only through the Zero Trust connector (no
+# Ingress of this chart exists for it): the NetworkPolicy admits that
+# connector's pods and nothing else, and the service refuses a request that
+# lacks the connector's identity assertion and ingress secret. It is the
+# only caller of the Mail Core's AdminService besides its sibling staff
+# server (CONCORD_ADMIN_TOKEN). Nothing is configured by hand: the roster and
+# the secrets come from OpenBao through ExternalSecrets, and the connector's
+# own configuration is in deploy/infra.
+admin:
+  enabled: false
+  workloadToken:
+    enabled: true
+    audience: concord-core
+    expirationSeconds: 600
+    mountPath: /var/run/secrets/concord/workload
+  replicaCount: 2
+  args: ["--role=admin"]
+  ports:
+    - name: http
+      port: 80
+      containerPort: 8080
+  env:
+    CONCORD_ENV: prod
+    CONCORD_LOG_LEVEL: info
+    CONCORD_SERVICE_NAME: concord-admin
+    CONCORD_HTTP_ADDR: ":8080"
+    CONCORD_ADMIN_ADDR: ":9090"
+    CONCORD_CORE_URL: http://concord-core:80
+    CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+    CONCORD_OTLP_PROTOCOL: grpc
+    CONCORD_OTLP_INSECURE: "false"
+    CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+    CONCORD_SHUTDOWN_TIMEOUT: 30s
+    # The staff roster: the Zero Trust subject of each staff member, their
+    # staff ID and role (docs/OPERATIONS.md, staff access).
+    CONCORD_ADMIN_ROSTER_FILE: /etc/concord/staff/roster.json
+    # The headers the Zero Trust connector sets (defaults shown; change them
+    # only together with the connector's configuration in deploy/infra).
+    # CONCORD_ADMIN_SUBJECT_HEADER: X-Concord-Staff-Subject
+    # CONCORD_ADMIN_INGRESS_HEADER: X-Concord-Ingress-Token
+    # The staff console's origin (https in prod): the only Origin an unsafe
+    # request may carry.
+    # CONCORD_ADMIN_ORIGIN: https://staff.example.com
+    # CONCORD_ADMIN_SESSION_TTL: 2h
+  # CONCORD_ADMIN_TOKEN is the core's AdminService token (OpenBao
+  # concord/shared/service-tokens key admin, staff only). CONCORD_ADMIN_INGRESS_TOKEN
+  # is the secret the Zero Trust connector injects with the identity; the
+  # connector holds the same value. Both are at least 32 bytes and differ.
+  secretEnv:
+    CONCORD_ADMIN_TOKEN:
+      secretName: concord-api-admin-token
+      key: token
+    CONCORD_ADMIN_INGRESS_TOKEN:
+      secretName: concord-api-admin-access
+      key: ingress_token
+    CONCORD_ADMIN_SESSION_KEY:
+      secretName: concord-api-admin-access
+      key: session_key
+  secretFiles:
+    - name: staff-roster
+      secretName: concord-api-admin-roster
+      mountPath: /etc/concord/staff
+  externalSecrets:
+    enabled: true
+    secretStoreRef:
+      kind: ClusterSecretStore
+      name: openbao
+    refreshInterval: 1h
+    existing: []
+    secrets:
+      concord-api-admin-token:
+        remoteKey: concord/shared/service-tokens
+        keys: {token: admin}
+      concord-api-admin-access:
+        remoteKey: concord/staff/access
+        keys: {ingress_token: ingress_token, session_key: session_key}
+      concord-api-admin-roster:
+        remoteKey: concord/staff/roster
+        keys: {roster.json: roster}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 45
+  autoscaling:
+    enabled: false
+  podDisruptionBudget:
+    maxUnavailable: 1
+  rollout:
+    enabled: false
+  serviceAccount:
+    annotations: {}
+  podAnnotations: {}
+  podLabels: {}
+  networkPolicy:
+    enabled: true
+    monitoringNamespace: monitoring
+    # Only the Zero Trust connector. Set the namespace and app label of the
+    # connector's pods (deploy/infra); no other peer is ever listed here.
+    ingressFrom:
+      - {namespace: zero-trust, app: access-connector}
+    egressTo:
+      - {app: concord-core, ports: [8080]}
+      - {namespace: monitoring, app: otel-agent, ports: [4317]}
+
 # The projected service account token this workload presents to the Mail
 # Core in the Concord-Workload-Token header, so the core can check the caller
 # against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod

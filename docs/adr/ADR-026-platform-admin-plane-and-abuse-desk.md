@@ -35,7 +35,7 @@ The isolation suite includes staff identities (no grant → denied; expired gran
 
 ## Addendum (2026-12-16): the staff console's menus, overrides and domain disputes
 
-**Design, not built yet.** The staff console does not exist; this is the decision for its layout and for three duties it takes on.
+**Backend built (2026-12-16), interface not built.** `concord-api --role=admin` serves the staff console's JSON backend over the `AdminService` RPCs that exist ([API.md §6i](../API.md#6i-staff-console-api)); the `web/` interface of the console is not built. Menus without an RPC behind them (Dashboard, Signup review, Abuse cases, IP pools and warmup, Staff and access grants, Audit, the read side of Plans and pricing and Platform defaults, an organization list and detail) are listed in the session response with `backing: none` or `partial`. This is the decision for its layout and for three duties it takes on.
 
 **Menus.** The staff console has these menus:
 
@@ -71,7 +71,7 @@ The isolation suite includes staff identities (no grant → denied; expired gran
 
 ## Addendum (2026-12-16): staff tools over MCP
 
-**Design, not built yet.** There is no staff MCP server. This addendum updates point 1: staff actions are `AdminService` RPCs callable only by the staff console's identity, and the staff MCP server is a second caller with the same identity rules. The core accepts `AdminService` calls from these two workload identities only.
+**Built (2026-12-16), with two gaps below.** `concord-mcp --role=admin` serves the staff tools ([MCP_AND_TOOLS.md](../MCP_AND_TOOLS.md#staff-tools-as-built)). It authenticates the staff member by the Zero Trust assertion and the roster, not yet by OAuth 2.1 tokens, and its per-call audit is the server's log line plus the core's own audit of each `AdminService` call, because the core has no RPC to record the tool name and transport. This addendum updates point 1: staff actions are `AdminService` RPCs callable only by the staff console's identity, and the staff MCP server is a second caller with the same identity rules. The core accepts `AdminService` calls from these two workload identities only.
 
 1. **A separate server.** Staff MCP runs as `concord-mcp --role=admin`, named like `concord-api --role=admin` and `--role=edge` (today `concord-api` has the roles `api` and `edge`, and `concord-mcp` has no role flag). It is served only on the staff console's origin, behind Zero Trust access, and never on the customer MCP endpoint. The customer MCP server has no staff tool and the staff server has no customer tool.
 2. **Authentication.** The staff member's own SSO plus passkey, through OAuth 2.1 (the flow of [MCP_AND_TOOLS.md §6](../MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)). There are no stored long-lived keys. Tokens are short-lived and bound to the staff identity and its role, and the core re-reads the role on every call.
