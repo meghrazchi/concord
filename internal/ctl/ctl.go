@@ -5,7 +5,8 @@
 // deliverability (platform deliverability checks: DNSBL, FCrDNS, DNS
 // audit, certificate expiry, seed-inbox test, report import) and mailbox
 // (import a mailbox from another IMAP server) and admin (platform staff:
-// suspend, resume and restore an organization). Planned (later work):
+// suspend, resume and restore an organization, override settings) and
+// settings (list, get, set and reset the organization's settings). Planned (later work):
 // migrate, tenant, warmup, send.
 package ctl
 
@@ -35,7 +36,8 @@ Commands:
   mcp             Serve MCP over stdio, bridged to CONCORD_MCP_URL
   deliverability  Platform deliverability checks and report import
   mailbox         Mailbox tools (import from another IMAP server)
-  admin           Platform staff actions (suspend, resume, restore an organization)
+  admin           Platform staff actions (suspend, resume, restore an organization, settings overrides)
+  settings        The organization's settings (list, get, set, reset)
   help            Show this help
 `
 
@@ -63,6 +65,8 @@ func RunIO(ctx context.Context, args []string, sio IO) int {
 		return runMailbox(ctx, args[1:], sio)
 	case "admin":
 		return runAdmin(ctx, args[1:], sio)
+	case "settings":
+		return runSettings(ctx, args[1:], sio)
 	case "help", "-h", "-help", "--help":
 		return printUsage(stdout, ExitOK)
 	default:
