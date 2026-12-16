@@ -121,8 +121,8 @@ func Default() (*Registry, error) {
 		},
 		Setting{
 			Key: KeyMFARequired, Category: "security", Type: TypeBool, Default: true,
-			Description: "Members must use a second factor (recorded for every new organization; no login or session check enforces it yet).",
-			Scope:       ScopeOrganization, StaffRoles: staff, OrgRoles: []model.Role{model.RoleOwner, model.RoleAdmin}, VisibleToOrg: true, Sensitive: true,
+			Description: "Members must use a second factor. Recorded for every new organization; not enforced yet, so organizations do not see it.",
+			Scope:       ScopePlatform, StaffRoles: staff, VisibleToOrg: false,
 		},
 	)
 }

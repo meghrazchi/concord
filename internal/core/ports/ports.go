@@ -829,6 +829,10 @@ type InboxStore interface {
 	// ErrConflict when the ID or the address is taken; ErrNotFound when the
 	// domain is not orgID's; ErrInvalid.
 	CreateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) error
+	// LockMailboxCreation serializes the mailbox creates of the organization
+	// until the transaction ends, so a CountMailboxes before CreateMailbox
+	// cannot go stale (mailboxes.max_count). Call it before counting.
+	LockMailboxCreation(ctx context.Context, orgID model.OrgID) error
 	// CountMailboxes returns the number of mailboxes of the organization,
 	// across its domains (ADR-032: mailboxes.max_count).
 	CountMailboxes(ctx context.Context, orgID model.OrgID) (int, error)

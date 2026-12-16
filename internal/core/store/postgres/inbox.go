@@ -158,6 +158,18 @@ func (v *view) CreateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 	})
 }
 
+// LockMailboxCreation implements ports.InboxStore with a per-organization
+// advisory transaction lock, the pattern of the webhook endpoint limit.
+func (v *view) LockMailboxCreation(ctx context.Context, orgID model.OrgID) error {
+	org, err := orgParam(orgID)
+	if err != nil {
+		return err
+	}
+	return v.tenantCall(ctx, "lock mailbox creation", orgID, true, func(q *storedb.Queries) error {
+		return q.LockOrgMailboxCreation(ctx, "concord.mailboxes:"+org.String())
+	})
+}
+
 // CountMailboxes implements ports.InboxStore.
 func (v *view) CountMailboxes(ctx context.Context, orgID model.OrgID) (int, error) {
 	org, err := orgParam(orgID)

@@ -303,6 +303,10 @@ type Querier interface {
 	// mailbox elsewhere).
 	LockMailboxForAppPasswords(ctx context.Context, arg LockMailboxForAppPasswordsParams) (uuid.UUID, error)
 	LockMemberRole(ctx context.Context, arg LockMemberRoleParams) (string, error)
+	// Serializes the mailbox creates of one organization until the transaction
+	// ends, so the count before an insert cannot go stale (mailboxes.max_count).
+	// A hash collision only serializes the creates of two organizations.
+	LockOrgMailboxCreation(ctx context.Context, lockKey string) error
 	// Serializes schedule creates of one organization until the transaction ends,
 	// so the count before an insert cannot go stale (the limit of
 	// ports.MaxSchedulesPerOrganization).

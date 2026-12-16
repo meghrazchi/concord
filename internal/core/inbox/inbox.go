@@ -379,6 +379,9 @@ func (s *Service) insertMailbox(ctx context.Context, tx ports.Stores, principal 
 	if err := requireEnabled(ctx, tx, principal.OrgID, domain.ID); err != nil {
 		return model.Mailbox{}, err
 	}
+	if err := tx.Inbox.LockMailboxCreation(ctx, principal.OrgID); err != nil {
+		return model.Mailbox{}, fmt.Errorf("inbox: lock mailbox creation: %w", err)
+	}
 	existing, err := tx.Inbox.CountMailboxes(ctx, principal.OrgID)
 	if err != nil {
 		return model.Mailbox{}, fmt.Errorf("inbox: count mailboxes: %w", err)

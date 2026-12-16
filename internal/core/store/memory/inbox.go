@@ -189,6 +189,12 @@ func (s *view) CreateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 	return nil
 }
 
+// LockMailboxCreation implements ports.InboxStore. Transactions are
+// serialized, so only the tenant is checked.
+func (s *view) LockMailboxCreation(ctx context.Context, orgID model.OrgID) error {
+	return s.begin(ctx, orgID)
+}
+
 // CountMailboxes implements ports.InboxStore.
 func (s *view) CountMailboxes(ctx context.Context, orgID model.OrgID) (int, error) {
 	if err := s.begin(ctx, orgID); err != nil {

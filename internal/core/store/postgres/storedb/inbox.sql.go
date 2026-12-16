@@ -590,6 +590,18 @@ func (q *Queries) ListMailboxes(ctx context.Context, arg ListMailboxesParams) ([
 	return items, nil
 }
 
+const lockOrgMailboxCreation = `-- name: LockOrgMailboxCreation :exec
+SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0))
+`
+
+// Serializes the mailbox creates of one organization until the transaction
+// ends, so the count before an insert cannot go stale (mailboxes.max_count).
+// A hash collision only serializes the creates of two organizations.
+func (q *Queries) LockOrgMailboxCreation(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, lockOrgMailboxCreation, lockKey)
+	return err
+}
+
 const mailboxExists = `-- name: MailboxExists :one
 SELECT EXISTS (SELECT 1 FROM mailboxes WHERE org_id = $1 AND id = $2)
 `
