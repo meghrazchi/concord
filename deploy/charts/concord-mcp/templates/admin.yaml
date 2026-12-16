@@ -1,0 +1,11 @@
+{{- if .Values.admin.enabled }}
+{{- /* The admin role (concord-mcp --role=admin, ADR-026 addendum): the staff
+     MCP server. The same image, its own workload, ServiceAccount, Service and
+     NetworkPolicy. It has no Ingress here: only the Zero Trust connector
+     named in admin.networkPolicy.ingressFrom reaches it. */}}
+{{- $admin := deepCopy .Values.admin }}
+{{- if not $admin.networkPolicy.enabled }}{{ fail "admin.networkPolicy.enabled must stay true: only the Zero Trust connector may reach the staff MCP server" }}{{ end }}
+{{- if not $admin.networkPolicy.ingressFrom }}{{ fail "admin.networkPolicy.ingressFrom: name the Zero Trust connector's pods" }}{{ end }}
+{{- $ctx := dict "root" . "w" $admin "name" (printf "%s-admin" .Chart.Name) "component" "admin" "rules" "[]" }}
+{{ include "concord-lib.component" $ctx }}
+{{- end }}

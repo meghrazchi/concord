@@ -9,6 +9,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/ctl"
+	"github.com/meghrazchi/concord/internal/staff/stafftest"
 	"github.com/meghrazchi/concord/internal/tools"
 )
 
@@ -20,7 +21,7 @@ import (
 const (
 	noPaymentPageTool = "opening a payment page is not an agent action: an agent that could start a checkout could commit the " +
 		"organization to a purchase, and the provider's page needs a person to enter the payment details (ADR-027, ADR-032)"
-	noStaffMCP = "staff actions have no MCP server yet (ADR-026, ADR-032): staff use concordctl and the console"
+	noSyncTool = "the ADR-026 staff MCP write list has no payment-method sync: staff run it through concordctl and the console"
 )
 
 type billingSurface struct {
@@ -36,7 +37,7 @@ var billingRPCSurfaces = map[string]billingSurface{
 	"concord.core.v1.BillingService/CreateCheckoutSession":       {usage: []string{"billing", "help"}, action: "checkout", toolExemption: noPaymentPageTool},
 	"concord.core.v1.BillingService/CreatePortalSession":         {usage: []string{"billing", "help"}, action: "portal", toolExemption: noPaymentPageTool},
 	"concord.core.v1.BillingService/CreateCreditCheckoutSession": {usage: []string{"billing", "help"}, action: "credits", toolExemption: noPaymentPageTool},
-	"concord.core.v1.AdminService/SyncBillingPaymentMethods":     {usage: []string{"admin", "billing", "help"}, action: "sync", toolExemption: noStaffMCP},
+	"concord.core.v1.AdminService/SyncBillingPaymentMethods":     {usage: []string{"admin", "billing", "help"}, action: "sync", toolExemption: noSyncTool},
 }
 
 // billingRPCs lists every RPC of BillingService and every billing RPC of
@@ -83,6 +84,9 @@ func TestEveryBillingRPCHasACommandAndAToolOrAReason(t *testing.T) {
 			continue
 		}
 		_, registered := registry.Lookup(row.tool)
+		if !registered {
+			_, registered = stafftest.Registry(t).Lookup(row.tool)
+		}
 		assert.True(t, registered, "%s: tool %q is not registered", rpc, row.tool)
 	}
 }

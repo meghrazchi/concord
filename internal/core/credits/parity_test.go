@@ -10,6 +10,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/ctl"
+	"github.com/meghrazchi/concord/internal/staff/stafftest"
 	"github.com/meghrazchi/concord/internal/tools"
 )
 
@@ -19,7 +20,6 @@ import (
 // new credit RPC fails it until a person has decided.
 
 const (
-	noStaffMCP     = "staff actions have no MCP server yet (ADR-026, ADR-032): staff use concordctl and the console"
 	noLedgerTool   = "the agent-relevant fact is the balance (credits.get); the entry history carries staff-written reasons and is read by people through concordctl and the console (ADR-027 addendum: one read tool, no tool writes credits)"
 	creditsUsage   = "credits"
 	adminCreditsOf = "admin credits"
@@ -38,9 +38,9 @@ var creditRPCSurfaces = map[string]creditSurface{
 	"concord.core.v1.CreditService/GetCredits":       {usage: []string{creditsUsage, "help"}, action: "balance", tool: "credits.get"},
 	"concord.core.v1.CreditService/ListCreditLedger": {usage: []string{creditsUsage, "help"}, action: "ledger", toolExemption: noLedgerTool},
 
-	"concord.core.v1.AdminService/GrantCredit":                  {usage: strings.Fields(adminCreditsOf + " help"), action: "grant", toolExemption: noStaffMCP},
-	"concord.core.v1.AdminService/ReverseCreditEntry":           {usage: strings.Fields(adminCreditsOf + " help"), action: "reverse", toolExemption: noStaffMCP},
-	"concord.core.v1.AdminService/ListOrganizationCreditLedger": {usage: strings.Fields(adminCreditsOf + " help"), action: "ledger", toolExemption: noStaffMCP},
+	"concord.core.v1.AdminService/GrantCredit":                  {usage: strings.Fields(adminCreditsOf + " help"), action: "grant", tool: "admin.credits_grant"},
+	"concord.core.v1.AdminService/ReverseCreditEntry":           {usage: strings.Fields(adminCreditsOf + " help"), action: "reverse", tool: "admin.credits_reverse"},
+	"concord.core.v1.AdminService/ListOrganizationCreditLedger": {usage: strings.Fields(adminCreditsOf + " help"), action: "ledger", tool: "admin.credits_ledger"},
 }
 
 // creditRPCs lists every RPC of CreditService and every credit RPC of
@@ -87,6 +87,9 @@ func TestEveryCreditRPCHasACommandAndAToolOrAReason(t *testing.T) {
 			continue
 		}
 		_, registered := registry.Lookup(row.tool)
+		if !registered {
+			_, registered = stafftest.Registry(t).Lookup(row.tool)
+		}
 		assert.True(t, registered, "%s: tool %q is not registered", rpc, row.tool)
 	}
 }
