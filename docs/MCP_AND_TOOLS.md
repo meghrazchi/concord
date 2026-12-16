@@ -119,18 +119,18 @@ The `inbox.*` tools resolve a domain name through the DNS service, which needs `
 
 Inbound routes can be listed but not created or deleted by an agent. A route posts every matching message, with its full text and attachments, to any public HTTPS URL, so an agent that could create one (for example after reading a prompt-injected email) could forward a domain's mail to an attacker. Deleting a route silently stops delivery to the application that relies on it. Both stay with people: the REST API, the SDK and the console ([API.md §4](./API.md#inbound-routes)).
 
-### Settings and credits tools (design, not built yet)
+### Settings and credits tools (credits not built yet)
 
-These tools are not in the registry yet ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6, [API.md §6f](./API.md#6f-settings-design-not-built-yet)). They are for organizations. Staff tools are a separate server ([below](#staff-tools-design-not-built-yet)).
+The three `settings.*` tools are in the registry; `credits.get` is not ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6, [API.md §6f](./API.md#6f-settings)). They are for organizations. Staff tools are a separate server ([below](#staff-tools-design-not-built-yet)).
 
 | Tool | Scope | Risk | Input (summary) | Output (summary) |
 | :--- | :--- | :--- | :--- | :--- |
 | `settings.list` | `settings:read` | read | `category?`, `limit?`, `cursor?` | the visible settings with `key`, `category`, effective `value`, `source` (`default`, `plan`, `organization` or `override`), `range` and `editable` |
 | `settings.get` | `settings:read` | read | `key` | one setting, as above |
-| `settings.update` | `settings:write` | write | `key`, `value` (`null` returns to the plan or default value), `confirm?` | the setting after the change. A setting that loosens a limit or touches security (marked in the catalog) needs the user's confirmation |
+| `settings.update` | `settings:write` | write | `key`, `value` (text: a number, `true` or `false`, or a name or duration) or `reset` (`true` returns to the plan or default value), `confirm?` | the setting after the change. Every call needs the user's confirmation, because the sensitive settings loosen a limit |
 | `credits.get` | `credits:read` | read | none | `balance`, `currency`, the soonest expiry and the latest ledger entries (amounts in the smallest currency unit) |
 
-A refusal is `SETTING_OUT_OF_RANGE` or `SETTING_NOT_EDITABLE` ([API.md §6f](./API.md#6f-settings-design-not-built-yet)). No tool on this server writes credits. A registry test will keep it so, like `TestNoToolCanSendACampaign`.
+A refusal is `SETTING_OUT_OF_RANGE` or `SETTING_NOT_EDITABLE` ([API.md §6f](./API.md#6f-settings)). No tool on this server writes credits. A registry test will keep it so, like `TestNoToolCanSendACampaign`; `TestNoStaffSettingIsATool` already keeps overrides and platform values out of the registry.
 
 ### Staff tools (design, not built yet)
 

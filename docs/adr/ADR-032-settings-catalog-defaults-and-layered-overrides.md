@@ -1,6 +1,6 @@
 # ADR-032: Settings Catalog, Automatic Defaults & Layered Overrides
 
-- **Status:** Accepted (design: not built yet)
+- **Status:** Accepted (partly built: the registry, layered resolution, the policy gates, `SettingsService` and the staff RPCs, REST, SDK, `concordctl` and the three tools; not built: the domain scope, credits, automatic provisioning, the consoles and the staff MCP server)
 - **Date:** 2026-12-16
 - **Deciders:** Concord core team
 - **Extends:** ADR-013, ADR-026, ADR-027
@@ -33,9 +33,9 @@ This ADR is the decision. Nothing in it is built yet.
    | Plan change | Limits recomputed from the new plan; overrides are kept |
    | Mailbox created | Quota and retention from the plan |
 
-5. **One access path.** Reads and writes go through Core RPCs: a `SettingsService` for organizations and override RPCs on `AdminService` for staff. The REST API, the SDK and the MCP tools sit on top of them ([API.md §6f](../API.md#6f-settings-design-not-built-yet)). Consoles never touch the database.
+5. **One access path.** Reads and writes go through Core RPCs: a `SettingsService` for organizations and override RPCs on `AdminService` for staff. The REST API, the SDK and the MCP tools sit on top of them ([API.md §6f](../API.md#6f-settings)). Consoles never touch the database.
 
-6. **Every catalog setting is reachable from every surface.** The console, the REST API, the SDK, `concordctl` and MCP all go through the same `SettingsService`; none has a path of its own. Organization commands are `concordctl settings list|get|set|reset` and `concordctl credits balance|ledger`. Staff commands live under the existing `concordctl admin` group: `concordctl admin settings override|clear-override` and `concordctl admin credits grant|reverse|ledger`. A grant or reversal needs `--reason` and `--ticket`, and the Mail Core allows it only to the staff `admin` role. Organizations get the tools `settings.list`, `settings.get`, `settings.update` and `credits.get` ([MCP_AND_TOOLS.md](../MCP_AND_TOOLS.md#settings-and-credits-tools-design-not-built-yet)). A catalog entry may mark a setting as sensitive (it loosens a limit or touches security); `settings.update` then needs the user's confirmation like the other confirmed tools. Staff writes (overrides, credit grants and reversals) are reachable from the staff console, `concordctl admin` and the staff MCP server ([ADR-026 addendum](./ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-staff-tools-over-mcp)); they are never on the customer MCP server.
+6. **Every catalog setting is reachable from every surface.** The console, the REST API, the SDK, `concordctl` and MCP all go through the same `SettingsService`; none has a path of its own. Organization commands are `concordctl settings list|get|set|reset` and `concordctl credits balance|ledger`. Staff commands live under the existing `concordctl admin` group: `concordctl admin settings override|clear-override` and `concordctl admin credits grant|reverse|ledger`. A grant or reversal needs `--reason` and `--ticket`, and the Mail Core allows it only to the staff `admin` role. Organizations get the tools `settings.list`, `settings.get`, `settings.update` and `credits.get` ([MCP_AND_TOOLS.md](../MCP_AND_TOOLS.md#settings-and-credits-tools-credits-not-built-yet)). A catalog entry may mark a setting as sensitive (it loosens a limit or touches security); `settings.update` then needs the user's confirmation like the other confirmed tools. Staff writes (overrides, credit grants and reversals) are reachable from the staff console, `concordctl admin` and the staff MCP server ([ADR-026 addendum](./ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-staff-tools-over-mcp)); they are never on the customer MCP server.
 
 ## Alternatives Considered
 
