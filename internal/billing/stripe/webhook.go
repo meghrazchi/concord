@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -142,10 +143,17 @@ type event struct {
 // eventObject is the part of the event's object the mapping reads; one
 // struct serves subscriptions, invoices and payment intents.
 type eventObject struct {
-	Customer         json.RawMessage `json:"customer"`
-	Status           string          `json:"status"`
-	CollectionMethod string          `json:"collection_method"`
-	DueDate          int64           `json:"due_date"`
+	ID               string            `json:"id"`
+	Amount           int64             `json:"amount"`
+	AmountReceived   int64             `json:"amount_received"`
+	Currency         string            `json:"currency"`
+	Refunded         bool              `json:"refunded"`
+	PaymentIntent    string            `json:"payment_intent"`
+	Metadata         map[string]string `json:"metadata"`
+	Customer         json.RawMessage   `json:"customer"`
+	Status           string            `json:"status"`
+	CollectionMethod string            `json:"collection_method"`
+	DueDate          int64             `json:"due_date"`
 	Items            struct {
 		Data []struct {
 			Price struct {
@@ -173,7 +181,7 @@ func (o eventObject) customerID() string {
 // HandleWebhook implements billing.Provider: it verifies the signature
 // and maps the event. Replay protection is the core's (it remembers event
 // IDs), because the driver holds no state.
-func (p *Provider) HandleWebhook(_ context.Context, header http.Header, body []byte) (billing.Event, error) {
+func (p *Provider) HandleWebhook(ctx context.Context, header http.Header, body []byte) (billing.Event, error) {
 	if err := p.verify(header, body); err != nil {
 		return billing.Event{}, err
 	}
@@ -188,9 +196,18 @@ func (p *Provider) HandleWebhook(_ context.Context, header http.Header, body []b
 		}
 	}
 	result := billing.Event{ID: parsed.ID, Type: billing.EventIgnored, CustomerRef: object.customerID()}
-	switch parsed.Type {
+	if err := p.mapEvent(ctx, &result, parsed.Type, object); err != nil {
+		return billing.Event{}, err
+	}
+	return result, nil
+}
+
+// mapEvent sets result's type and details from a Stripe event type and its
+// object; an event type the core does not act on stays ignored.
+func (p *Provider) mapEvent(ctx context.Context, result *billing.Event, eventType string, object eventObject) error {
+	switch eventType {
 	case "customer.subscription.created", "customer.subscription.updated":
-		p.mapSubscription(&result, object)
+		p.mapSubscription(result, object)
 	case "customer.subscription.deleted":
 		result.Type = billing.EventPlanEnded
 	case "invoice.payment_failed", "payment_intent.payment_failed":
@@ -198,12 +215,62 @@ func (p *Provider) HandleWebhook(_ context.Context, header http.Header, body []b
 		if object.CollectionMethod == "send_invoice" && object.DueDate > 0 {
 			result.DueAt = time.Unix(object.DueDate, 0).UTC()
 		}
-	case "invoice.paid", "payment_intent.succeeded":
+	case "invoice.paid":
 		result.Type = billing.EventPaymentRecovered
+	case "payment_intent.succeeded":
+		mapPaymentSucceeded(result, object)
 	case "payment_intent.processing":
 		result.Type = billing.EventPaymentPending
+		if isCreditPurchase(object) {
+			result.Type = billing.EventIgnored // credits wait for the payment to succeed
+		}
+	case "charge.refunded", "charge.dispute.created":
+		return p.mapCreditReversal(ctx, result, eventType, object)
 	}
-	return result, nil
+	return nil
+}
+
+// isCreditPurchase tells a credit purchase's payment intent from any other.
+func isCreditPurchase(object eventObject) bool {
+	return object.Metadata[billing.CreditPurposeKey] == billing.CreditPurposeValue
+}
+
+// mapPaymentSucceeded maps a succeeded payment intent: a credit purchase
+// adds credits, any other payment is a recovered subscription payment.
+func mapPaymentSucceeded(result *billing.Event, object eventObject) {
+	if !isCreditPurchase(object) {
+		result.Type = billing.EventPaymentRecovered
+		return
+	}
+	result.Type = billing.EventCreditPurchased
+	result.PaymentID = object.ID
+	result.Amount = object.AmountReceived
+	if result.Amount == 0 {
+		result.Amount = object.Amount
+	}
+	result.Currency = strings.ToLower(object.Currency)
+}
+
+// mapCreditReversal maps a refund or a dispute of a credit purchase. Neither
+// event carries the payment's metadata or, for a dispute, its customer, so
+// the driver reads the payment intent. A partial refund and a payment that
+// bought no credits change nothing: staff reverse a partial refund by hand.
+func (p *Provider) mapCreditReversal(ctx context.Context, result *billing.Event, eventType string, object eventObject) error {
+	if object.PaymentIntent == "" || (eventType == "charge.refunded" && !object.Refunded) {
+		return nil
+	}
+	paymentID := object.PaymentIntent
+	var intent eventObject
+	if err := p.call(ctx, http.MethodGet, "/v1/payment_intents/"+url.PathEscape(paymentID), nil, "", &intent); err != nil {
+		return err
+	}
+	if !isCreditPurchase(intent) {
+		return nil
+	}
+	result.Type = billing.EventCreditPurchaseReversed
+	result.PaymentID = paymentID
+	result.CustomerRef = intent.customerID()
+	return nil
 }
 
 // mapSubscription maps a subscription's status and price to a plan event.

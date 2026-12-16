@@ -70,3 +70,30 @@ func TestSyncCustomerKeepsTheBillingContactOfTheLastSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "two@example.test", p.Contact(ref))
 }
+
+func TestCreditPurchaseWebhookAndCheckout(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cret"
+	provider := memory.New().WithWebhookSecret(secret)
+	body, err := json.Marshal(memory.WebhookBody{
+		ID: "evt_1", Type: billing.EventCreditPurchased, Customer: "cus_1", PaymentID: "pi_1", Amount: 900, Currency: "usd",
+	})
+	require.NoError(t, err)
+	header := http.Header{memory.SignatureHeader: []string{billing.SignHMAC([]byte(secret), body)}}
+	event, err := provider.HandleWebhook(t.Context(), header, body)
+	require.NoError(t, err)
+	assert.Equal(t, billing.Event{
+		ID: "evt_1", Type: billing.EventCreditPurchased, CustomerRef: "cus_1", PaymentID: "pi_1", Amount: 900, Currency: "usd",
+	}, event)
+
+	request := billing.CreditCheckoutRequest{CustomerRef: "cus_1", Amount: 900, Currency: "usd", PaymentMethods: []string{"card"}}
+	url, err := provider.CreateCreditCheckoutURL(t.Context(), request)
+	require.NoError(t, err)
+	assert.Contains(t, url, "cus_1")
+	assert.Equal(t, []billing.CreditCheckoutRequest{request}, provider.CreditCheckouts())
+	_, err = provider.CreateCreditCheckoutURL(t.Context(), billing.CreditCheckoutRequest{})
+	require.Error(t, err)
+	provider.FailWith(billing.ErrTemporary)
+	_, err = provider.CreateCreditCheckoutURL(t.Context(), request)
+	require.ErrorIs(t, err, billing.ErrTemporary)
+}

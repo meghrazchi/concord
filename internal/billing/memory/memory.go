@@ -24,20 +24,22 @@ const SignatureHeader = "Stripe-Signature"
 
 // Provider keeps customers and reported usage in memory.
 type Provider struct {
-	mu        sync.Mutex
-	customers map[string]string
-	contacts  map[string]string
-	reported  map[string]billing.UsageRecord
-	order     []string
-	fail      error
-	secret    []byte
-	configs   map[string][]string
-	checkouts []billing.CheckoutRequest
+	mu              sync.Mutex
+	customers       map[string]string
+	contacts        map[string]string
+	reported        map[string]billing.UsageRecord
+	order           []string
+	fail            error
+	secret          []byte
+	configs         map[string][]string
+	checkouts       []billing.CheckoutRequest
+	creditCheckouts []billing.CreditCheckoutRequest
 }
 
 var (
 	_ billing.Provider    = (*Provider)(nil)
 	_ billing.HostedPages = (*Provider)(nil)
+	_ billing.CreditPages = (*Provider)(nil)
 )
 
 // New returns an empty provider.
@@ -67,6 +69,10 @@ type WebhookBody struct {
 	Customer string    `json:"customer"`
 	Plan     string    `json:"plan"`
 	DueAt    time.Time `json:"due_at"`
+	// PaymentID, Amount and Currency describe a credit purchase.
+	PaymentID string `json:"payment_id"`
+	Amount    int64  `json:"amount"`
+	Currency  string `json:"currency"`
 }
 
 // Name implements billing.Provider.
@@ -142,10 +148,14 @@ func (p *Provider) HandleWebhook(_ context.Context, header http.Header, body []b
 	if !slices.Contains([]string{
 		billing.EventPaymentFailed, billing.EventPaymentRecovered, billing.EventPaymentPending,
 		billing.EventPlanChanged, billing.EventPlanEnded,
+		billing.EventCreditPurchased, billing.EventCreditPurchaseReversed,
 	}, kind) {
 		kind = billing.EventIgnored
 	}
-	return billing.Event{ID: parsed.ID, Type: kind, CustomerRef: parsed.Customer, Plan: parsed.Plan, DueAt: parsed.DueAt}, nil
+	return billing.Event{
+		ID: parsed.ID, Type: kind, CustomerRef: parsed.Customer, Plan: parsed.Plan, DueAt: parsed.DueAt,
+		PaymentID: parsed.PaymentID, Amount: parsed.Amount, Currency: parsed.Currency,
+	}, nil
 }
 
 // CreateCheckoutURL implements billing.HostedPages.
@@ -160,6 +170,27 @@ func (p *Provider) CreateCheckoutURL(_ context.Context, request billing.Checkout
 	}
 	p.checkouts = append(p.checkouts, request)
 	return "https://checkout.memory.invalid/" + request.CustomerRef + "/" + request.Plan, nil
+}
+
+// CreateCreditCheckoutURL implements billing.CreditPages.
+func (p *Provider) CreateCreditCheckoutURL(_ context.Context, request billing.CreditCheckoutRequest) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return "", p.fail
+	}
+	if request.CustomerRef == "" || request.Amount <= 0 {
+		return "", errors.New("memory: a credit checkout needs a customer and an amount")
+	}
+	p.creditCheckouts = append(p.creditCheckouts, request)
+	return "https://checkout.memory.invalid/" + request.CustomerRef + "/credits", nil
+}
+
+// CreditCheckouts returns the credit checkout requests received, oldest first.
+func (p *Provider) CreditCheckouts() []billing.CreditCheckoutRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.creditCheckouts)
 }
 
 // CreatePortalURL implements billing.HostedPages.

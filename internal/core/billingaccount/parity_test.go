@@ -33,9 +33,10 @@ type billingSurface struct {
 }
 
 var billingRPCSurfaces = map[string]billingSurface{
-	"concord.core.v1.BillingService/CreateCheckoutSession":   {usage: []string{"billing", "help"}, action: "checkout", toolExemption: noPaymentPageTool},
-	"concord.core.v1.BillingService/CreatePortalSession":     {usage: []string{"billing", "help"}, action: "portal", toolExemption: noPaymentPageTool},
-	"concord.core.v1.AdminService/SyncBillingPaymentMethods": {usage: []string{"admin", "billing", "help"}, action: "sync", toolExemption: noStaffMCP},
+	"concord.core.v1.BillingService/CreateCheckoutSession":       {usage: []string{"billing", "help"}, action: "checkout", toolExemption: noPaymentPageTool},
+	"concord.core.v1.BillingService/CreatePortalSession":         {usage: []string{"billing", "help"}, action: "portal", toolExemption: noPaymentPageTool},
+	"concord.core.v1.BillingService/CreateCreditCheckoutSession": {usage: []string{"billing", "help"}, action: "credits", toolExemption: noPaymentPageTool},
+	"concord.core.v1.AdminService/SyncBillingPaymentMethods":     {usage: []string{"admin", "billing", "help"}, action: "sync", toolExemption: noStaffMCP},
 }
 
 // billingRPCs lists every RPC of BillingService and every billing RPC of
