@@ -10,6 +10,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/provision"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -109,9 +110,9 @@ func (s *Service) CreateOrganization(ctx context.Context, client Client, token, 
 	if err != nil {
 		return model.Organization{}, model.Membership{}, err
 	}
-	now := s.d.Clock.Now()
-	org := model.Organization{ID: model.NewOrgID(u), Slug: slug, Name: name, TrustTier: model.TrustProbation, Plan: s.cfg.DefaultPlan, CreatedAt: now}
-	m := model.Membership{OrgID: org.ID, UserID: cur.User.ID, Role: model.RoleOwner, CreatedAt: now}
+	org, m := provision.NewOrganization(s.d.Plans, provision.NewOrganizationInput{
+		ID: model.NewOrgID(u), Slug: slug, Name: name, Creator: cur.User.ID, Now: s.d.Clock.Now(),
+	})
 	// One transaction: an organization never exists without its owner.
 	if err := s.d.Store.CreateOrganization(ctx, org, m); err != nil {
 		return model.Organization{}, model.Membership{}, fmt.Errorf("identity: create organization: %w", err)

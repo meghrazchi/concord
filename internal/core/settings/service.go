@@ -83,6 +83,12 @@ func New(deps Deps) (*Service, error) {
 	return &Service{d: deps, reg: registry, cache: newCache(ttl), log: logger}, nil
 }
 
+// InvalidateOrg drops the organization's cached stored layers on this
+// replica (organization.Invalidator). A plan change calls it so the next
+// resolution reloads at once instead of waiting for the TTL; the plan layer
+// itself is read from the organization row and needs no invalidation.
+func (s *Service) InvalidateOrg(_ context.Context, orgID model.OrgID) { s.cache.invalidateOrg(orgID) }
+
 // Registry returns the catalog the service resolves against.
 func (s *Service) Registry() *Registry { return s.reg }
 

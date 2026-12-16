@@ -31,6 +31,15 @@ INSERT INTO mailboxes (id, org_id, domain_id, local_part, quota_bytes, owner_use
 VALUES (@id, @org_id, @domain_id, @local_part, @quota_bytes, sqlc.narg('owner_user_id'), @active, @status,
         sqlc.narg('status_reason'), @created_at, @updated_at, @retention_days);
 
+-- name: LockOrgMailboxCreation :exec
+-- Serializes the mailbox creates of one organization until the transaction
+-- ends, so the count before an insert cannot go stale (mailboxes.max_count).
+-- A hash collision only serializes the creates of two organizations.
+SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(@lock_key::text, 0));
+
+-- name: CountMailboxes :one
+SELECT count(*) FROM mailboxes WHERE org_id = @org_id;
+
 -- name: GetMailbox :one
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
        created_at, updated_at, retention_days

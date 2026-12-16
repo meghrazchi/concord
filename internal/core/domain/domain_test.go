@@ -82,6 +82,32 @@ func TestCreateIdempotent(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrIdempotencyConflict)
 }
 
+// Adding a domain applies its defaults (ADR-032 point 4): ownership token,
+// DKIM keys, the DNS plan with a DMARC p=none suggestion, tracking off. The same
+// request twice leaves exactly the state of the first.
+func TestCreateAppliesTheDomainDefaultsOnce(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	in := CreateInput{Name: "acme.test", IdempotencyKey: "dom-defaults"}
+	for range 2 {
+		domain, plan, err := fixture.svc.Create(ctx, fixture.adminA, in)
+		require.NoError(t, err)
+		assert.Equal(t, model.DomainPending, domain.Status)
+		assert.NotEmpty(t, domain.VerifyToken)
+		assert.False(t, domain.TrackingEnabled, "tracking is off until the customer turns it on")
+		assert.False(t, domain.TrackingCertificateReady)
+		assert.True(t, strings.HasPrefix(find(t, plan, model.DNSDMARC, model.DNSTypeTXT).Value, "v=DMARC1; p=none"), "the suggested DMARC policy only monitors")
+
+		keys, err := fixture.stores.Domains.ListDKIMKeys(ctx, fixture.orgA, domain.ID)
+		require.NoError(t, err)
+		assert.Len(t, keys, 2, "one RSA and one Ed25519 key, never more")
+		page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Len(t, page.Items, 1, "one audit event for the event")
+	}
+}
+
 func TestCreateRejects(t *testing.T) {
 	t.Parallel()
 	fixture := newFixture(t)

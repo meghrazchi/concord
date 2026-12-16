@@ -1,6 +1,6 @@
 # ADR-032: Settings Catalog, Automatic Defaults & Layered Overrides
 
-- **Status:** Accepted (partly built: the registry, layered resolution, the policy gates, `SettingsService` and the staff RPCs, REST, SDK, `concordctl` and the three tools; not built: the domain scope, credits, automatic provisioning, the consoles and the staff MCP server)
+- **Status:** Accepted (partly built: the registry, layered resolution, the policy gates, `SettingsService` and the staff RPCs, REST, SDK, `concordctl` and the three tools; automatic provisioning on signup, domain add, plan change and mailbox create (`internal/core/provision`; no warmup schedule per domain, no Stripe customer, `security.mfa_required` recorded but not enforced); not built: the domain scope, credits, the consoles and the staff MCP server)
 - **Date:** 2026-12-16
 - **Deciders:** Concord core team
 - **Extends:** ADR-013, ADR-026, ADR-027

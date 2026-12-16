@@ -352,16 +352,13 @@ func effectiveLimit(ctx context.Context, resolver LimitResolver, org model.Organ
 	if err != nil {
 		return settings.Effective{}, 0, unavailable("settings", err)
 	}
-	value, ok := effective.Value.(int64)
-	if !ok {
-		return settings.Effective{}, 0, unavailable("settings", fmt.Errorf("%s is not an integer limit", key))
+	value, err := effective.Int(0, math.MaxInt32)
+	if err != nil {
+		// A value outside the bounds means a broken catalog, so the send
+		// fails closed instead of wrapping.
+		return settings.Effective{}, 0, unavailable("settings", fmt.Errorf("%s: %w", key, err))
 	}
-	// The catalog's ranges keep limits far below this; a value outside it
-	// means a broken catalog, so the send fails closed instead of wrapping.
-	if value < 0 || value > math.MaxInt32 {
-		return settings.Effective{}, 0, unavailable("settings", fmt.Errorf("%s is outside the limits a gate accepts", key))
-	}
-	return effective, int(value), nil
+	return effective, value, nil
 }
 
 // DailyQuotaGate enforces the organization's daily quota: the effective

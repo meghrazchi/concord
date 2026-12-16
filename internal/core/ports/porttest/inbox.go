@@ -3,6 +3,8 @@ package porttest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,6 +55,7 @@ func RunInboxStoreSuite(t *testing.T, newDriver TxFactory) {
 		"InboundSettings":        inboxInboundSettings,
 		"ListInboundDomains":     inboxListInboundDomains,
 		"Mailboxes":              inboxMailboxes,
+		"ConcurrentMailboxLimit": inboxConcurrentMailboxLimit,
 		"MailboxUpdateAndStatus": inboxMailboxUpdateAndStatus,
 		"MailboxListAndDelete":   inboxMailboxListAndDelete,
 		"Aliases":                inboxAliases,
@@ -256,6 +259,14 @@ func inboxMailboxes(t *testing.T, newDriver TxFactory) {
 
 	// The same local part on another domain is free.
 	require.NoError(t, stores.Inbox.CreateMailbox(ctx, org.ID, newMailbox(t, d2, "ana", 5)))
+
+	// The count is of the organization, across its domains, and no other's.
+	count, err := stores.Inbox.CountMailboxes(ctx, org.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+	count, err = stores.Inbox.CountMailboxes(ctx, other.ID)
+	require.NoError(t, err)
+	assert.Zero(t, count)
 
 	checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
 		return stores.Inbox.CreateMailbox(ctx, tenant, newMailbox(t, domain, unique("u"), 6))
@@ -610,4 +621,58 @@ func inboxTenantTransaction(t *testing.T, newDriver TxFactory) {
 	assert.Equal(t, "ana", got.LocalPart)
 	_, err = stores.Inbox.GetAliasByLocalPart(ctx, orgA.ID, domain.ID, "ana")
 	require.ErrorIs(t, err, model.ErrNotFound, "the rollback removed the alias")
+}
+
+// inboxConcurrentMailboxLimit proves that LockMailboxCreation makes the
+// count-then-insert of a mailbox limit safe: with a limit of three and eight
+// concurrent creates, exactly three succeed.
+func inboxConcurrentMailboxLimit(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	stores, tx := newDriver(t)
+	ctx := t.Context()
+	org := newOrg(t, stores)
+	domain := storedDNSDomain(ctx, t, stores, org.ID, 1)
+	const limit, attempts = 3, 8
+	errLimit := errors.New("limit reached")
+
+	results := make(chan error, attempts)
+	var wg sync.WaitGroup
+	for i := range attempts {
+		mailbox := newMailbox(t, domain, fmt.Sprintf("box%d", i), 2)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- tx.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+				if err := tx.Inbox.LockMailboxCreation(ctx, org.ID); err != nil {
+					return fmt.Errorf("lock: %w", err)
+				}
+				count, err := tx.Inbox.CountMailboxes(ctx, org.ID)
+				if err != nil {
+					return fmt.Errorf("count: %w", err)
+				}
+				if count >= limit {
+					return errLimit
+				}
+				return tx.Inbox.CreateMailbox(ctx, org.ID, mailbox)
+			})
+		}()
+	}
+	wg.Wait()
+	close(results)
+	created, refused := 0, 0
+	for err := range results {
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, errLimit):
+			refused++
+		default:
+			require.NoError(t, err)
+		}
+	}
+	assert.Equal(t, limit, created)
+	assert.Equal(t, attempts-limit, refused)
+	total, err := stores.Inbox.CountMailboxes(ctx, org.ID)
+	require.NoError(t, err)
+	assert.Equal(t, limit, total)
 }
