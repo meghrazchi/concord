@@ -221,11 +221,14 @@ func decodeOrNil(setting *Setting, text string) any {
 // it had before plans existed (ADR-027 addendum), which is the
 // organization's own daily quota or the environment default.
 func (s *Service) planValue(setting *Setting, org model.Organization) (value any, planName string) {
-	if setting.PlanLimit == nil {
+	if setting.PlanLimit == nil && setting.PlanList == nil {
 		return nil, ""
 	}
 	if s.d.Plans != nil {
 		if resolved, _ := s.d.Plans.For(org); resolved.Name != "" {
+			if setting.PlanList != nil {
+				return planListValue(setting.PlanList(resolved)), resolved.Name
+			}
 			return setting.PlanLimit(resolved.Limits), resolved.Name
 		}
 	}
@@ -240,6 +243,15 @@ func (s *Service) planValue(setting *Setting, org model.Organization) (value any
 	return nil, ""
 }
 
+// planListValue is the plan layer of an enum list: nil when the plan holds
+// no list, so the platform value stays in force.
+func planListValue(list []string) any {
+	if len(list) == 0 {
+		return nil
+	}
+	return list
+}
+
 // outOfRange is the SETTING_OUT_OF_RANGE refusal; its details carry the
 // range.
 func outOfRange(setting *Setting, valueRange Range) error {
@@ -252,6 +264,9 @@ func outOfRange(setting *Setting, valueRange Range) error {
 	case TypeEnum:
 		metadata["allowed"] = fmt.Sprint(valueRange.Allowed)
 		phrase = "one of " + metadata["allowed"]
+	case TypeEnumList:
+		metadata["allowed"] = fmt.Sprint(valueRange.Allowed)
+		phrase = "a list of values from " + metadata["allowed"]
 	case TypeString:
 		metadata["max_length"] = strconv.Itoa(valueRange.MaxLen)
 		phrase = "at most " + metadata["max_length"] + " characters"

@@ -10,6 +10,7 @@ import (
 	_ "embed" // plans.yaml ships inside the binary.
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 
 	"go.yaml.in/yaml/v3"
@@ -35,19 +36,50 @@ type Limits struct {
 	MaxBodyRetentionDays int `yaml:"max_body_retention_days"`
 }
 
+// Intervals a paid plan is billed at.
+const (
+	IntervalMonthly = "monthly"
+	IntervalYearly  = "yearly"
+)
+
+// Billing holds what ties a plan to the billing provider (ADR-027
+// addendum 2026-12-16): the provider's Price IDs, so the provider stays a
+// mapping and plans.yaml stays the source of limits. The free and the
+// restricted plans have none.
+type Billing struct {
+	// Prices maps a billing interval (monthly, yearly) to a Stripe Price ID.
+	Prices map[string]string `yaml:"stripe_prices"`
+	// UsagePrice is the metered Stripe Price ID added to the subscription;
+	// empty when the plan has none.
+	UsagePrice string `yaml:"stripe_usage_price"`
+}
+
 // Plan is a named set of limits.
 type Plan struct {
 	// Name is the plan's key in plans.yaml.
 	Name string
 	// Limits are the plan's limits.
 	Limits
+	// Billing is the plan's provider Prices.
+	Billing
+	// PaymentMethods are the methods the plan offers, narrowing or widening
+	// the platform's billing.payment_methods; empty means the platform
+	// value applies.
+	PaymentMethods []string
+}
+
+// entry is one plan as plans.yaml spells it.
+type entry struct {
+	Limits         `yaml:",inline"`
+	Billing        `yaml:",inline"`
+	PaymentMethods []string `yaml:"payment_methods"`
 }
 
 type file struct {
-	Version        int               `yaml:"version"`
-	DefaultPlan    string            `yaml:"default_plan"`
-	RestrictedPlan string            `yaml:"restricted_plan"`
-	Plans          map[string]Limits `yaml:"plans"`
+	Version        int              `yaml:"version"`
+	DefaultPlan    string           `yaml:"default_plan"`
+	RestrictedPlan string           `yaml:"restricted_plan"`
+	Plans          map[string]entry `yaml:"plans"`
 }
 
 // Catalog is an immutable set of plans.
@@ -73,22 +105,131 @@ func Parse(data []byte) (*Catalog, error) {
 	}
 	catalog := &Catalog{plans: make(map[string]Plan, len(parsed.Plans)), defaultPlan: parsed.DefaultPlan, restrictedPlan: parsed.RestrictedPlan}
 	var errs []error
-	for name, limits := range parsed.Plans {
-		if err := validate(name, limits); err != nil {
+	for name, planEntry := range parsed.Plans {
+		if err := validate(name, planEntry.Limits); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		catalog.plans[name] = Plan{Name: name, Limits: limits}
+		if err := validateBilling(name, planEntry); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		catalog.plans[name] = Plan{Name: name, Limits: planEntry.Limits, Billing: planEntry.Billing, PaymentMethods: planEntry.PaymentMethods}
 	}
 	for field, name := range map[string]string{"default_plan": parsed.DefaultPlan, "restricted_plan": parsed.RestrictedPlan} {
 		if _, ok := catalog.plans[name]; !ok {
 			errs = append(errs, fmt.Errorf("plan: %s %q is not a plan", field, name))
 		}
 	}
+	errs = append(errs, catalog.validatePrices(parsed)...)
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
 	return catalog, nil
+}
+
+// priceIDPattern is the shape of a Stripe Price ID.
+var priceIDPattern = regexp.MustCompile(`^price_[A-Za-z0-9]{6,64}$`)
+
+// validateBilling checks one plan's prices and payment methods.
+func validateBilling(name string, planEntry entry) error {
+	for interval, priceID := range planEntry.Prices {
+		if interval != IntervalMonthly && interval != IntervalYearly {
+			return fmt.Errorf("plan %q: stripe_prices has the unknown interval %q (monthly, yearly)", name, interval)
+		}
+		if !priceIDPattern.MatchString(priceID) {
+			return fmt.Errorf("plan %q: stripe_prices.%s is not a Stripe Price ID", name, interval)
+		}
+	}
+	if planEntry.UsagePrice != "" && !priceIDPattern.MatchString(planEntry.UsagePrice) {
+		return fmt.Errorf("plan %q: stripe_usage_price is not a Stripe Price ID", name)
+	}
+	seen := map[string]bool{}
+	for _, method := range planEntry.PaymentMethods {
+		if !model.ValidPaymentMethod(method) {
+			return fmt.Errorf("plan %q: payment_methods has the unknown method %q", name, method)
+		}
+		if seen[method] {
+			return fmt.Errorf("plan %q: payment_methods lists %q twice", name, method)
+		}
+		seen[method] = true
+	}
+	return nil
+}
+
+// validatePrices checks what spans plans: the free and restricted plans
+// carry no prices (they are not bought), and a Price ID names one plan.
+func (c *Catalog) validatePrices(parsed file) []error {
+	var errs []error
+	owner := map[string]string{}
+	names := make([]string, 0, len(parsed.Plans))
+	for name := range parsed.Plans {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		planEntry := parsed.Plans[name]
+		ids := make([]string, 0, 3)
+		for _, interval := range []string{IntervalMonthly, IntervalYearly} {
+			if id := planEntry.Prices[interval]; id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if planEntry.UsagePrice != "" {
+			ids = append(ids, planEntry.UsagePrice)
+		}
+		if len(ids) > 0 && (name == parsed.DefaultPlan || name == parsed.RestrictedPlan) {
+			errs = append(errs, fmt.Errorf("plan %q: the default and the restricted plan are not bought, so they carry no Stripe prices", name))
+		}
+		for _, id := range ids {
+			if other, taken := owner[id]; taken && other != name {
+				errs = append(errs, fmt.Errorf("plan %q: Stripe price %s already belongs to plan %q", name, id, other))
+			}
+			owner[id] = name
+		}
+	}
+	return errs
+}
+
+// RequireStripePrices checks that billing through Stripe can work: every
+// plan that is bought (not the default and not the restricted one) has a
+// monthly Stripe Price ID. The core calls it at start when the Stripe driver
+// is on; a deployment without Stripe does not need prices.
+func (c *Catalog) RequireStripePrices() error {
+	var errs []error
+	for _, name := range c.Names() {
+		if name == c.defaultPlan || name == c.restrictedPlan {
+			continue
+		}
+		if c.plans[name].Prices[IntervalMonthly] == "" {
+			errs = append(errs, fmt.Errorf("plan %q has no stripe_prices.monthly in plans.yaml", name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// PlanForPrice returns the plan a Stripe Price ID belongs to.
+func (c *Catalog) PlanForPrice(priceID string) (string, bool) {
+	if priceID == "" {
+		return "", false
+	}
+	for name, candidate := range c.plans {
+		if candidate.UsagePrice == priceID {
+			return name, true
+		}
+		for _, id := range candidate.Prices {
+			if id == priceID {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// Purchasable reports whether the plan can be bought: it has a monthly
+// Stripe Price ID.
+func (c *Catalog) Purchasable(name string) bool {
+	return c.plans[name].Prices[IntervalMonthly] != ""
 }
 
 func validate(name string, limits Limits) error {

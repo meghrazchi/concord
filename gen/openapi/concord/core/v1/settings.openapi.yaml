@@ -402,6 +402,7 @@ components:
         - SETTING_TYPE_DURATION
         - SETTING_TYPE_ENUM
         - SETTING_TYPE_STRING
+        - SETTING_TYPE_ENUM_LIST
       description: SettingType is the type of a setting's value.
     concord.core.v1.StaffSetting:
       type: object

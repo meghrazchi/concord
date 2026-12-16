@@ -2132,7 +2132,7 @@
         "type": "object", "required": ["key", "category", "description", "type", "value", "source", "plan", "range", "editable", "sensitive"],
         "properties": {
           "key": { "type": "string" }, "category": { "type": "string" }, "description": { "type": "string" },
-          "type": { "type": "string", "enum": ["int", "bool", "duration", "enum", "string"] },
+          "type": { "type": "string", "x-extensible-enum": ["int", "bool", "duration", "enum", "string", "enum_list"] },
           "value": { "description": "The effective value." },
           "source": { "type": "string", "enum": ["default", "plan", "organization", "override"] },
           "plan": { "type": ["string", "null"], "description": "The organization's plan when it sets a value for this setting." },
