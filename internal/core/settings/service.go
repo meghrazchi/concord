@@ -217,24 +217,24 @@ func (s *Service) planValue(setting *Setting, org model.Organization) (value any
 
 // outOfRange is the SETTING_OUT_OF_RANGE refusal; its details carry the
 // range.
-func outOfRange(setting *Setting, r Range) error {
+func outOfRange(setting *Setting, valueRange Range) error {
 	metadata := map[string]string{"key": setting.Key}
-	allowed := "the allowed range"
+	phrase := "the allowed range"
 	switch setting.Type {
 	case TypeInt, TypeDuration:
-		metadata["min"], metadata["max"] = setting.Encode(r.Min), setting.Encode(r.Max)
-		allowed = "between " + metadata["min"] + " and " + metadata["max"]
+		metadata["min"], metadata["max"] = setting.Encode(valueRange.Min), setting.Encode(valueRange.Max)
+		phrase = "between " + metadata["min"] + " and " + metadata["max"]
 	case TypeEnum:
-		metadata["allowed"] = fmt.Sprint(r.Allowed)
-		allowed = "one of " + metadata["allowed"]
+		metadata["allowed"] = fmt.Sprint(valueRange.Allowed)
+		phrase = "one of " + metadata["allowed"]
 	case TypeString:
-		metadata["max_length"] = strconv.Itoa(r.MaxLen)
-		allowed = "at most " + metadata["max_length"] + " characters"
+		metadata["max_length"] = strconv.Itoa(valueRange.MaxLen)
+		phrase = "at most " + metadata["max_length"] + " characters"
 	case TypeBool:
 	}
 	return &model.RejectionError{
 		Reason:   reason.SettingOutOfRange,
-		Message:  "the value of " + setting.Key + " must be " + allowed,
+		Message:  "the value of " + setting.Key + " must be " + phrase,
 		Metadata: metadata,
 	}
 }

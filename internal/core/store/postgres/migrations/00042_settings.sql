@@ -139,7 +139,8 @@ ALTER FUNCTION concord_delete_platform_setting(text) OWNER TO concord_platform;
 REVOKE CREATE ON SCHEMA public FROM concord_platform;
 
 -- audit_logs.actor_type gains 'staff'.
--- squawk-ignore prefer-robust-stmts
+-- The replacement below is a superset of the dropped check, so no guarantee is lost.
+-- squawk-ignore prefer-robust-stmts, ban-drop-constraint
 ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS audit_logs_actor_type_check;
 -- squawk-ignore prefer-robust-stmts
 ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_actor_type_check
@@ -149,7 +150,8 @@ ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_actor_type_check
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
--- squawk-ignore prefer-robust-stmts
+-- The replacement below is a superset of the dropped check, so no guarantee is lost.
+-- squawk-ignore prefer-robust-stmts, ban-drop-constraint
 ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS audit_logs_actor_type_check;
 -- squawk-ignore prefer-robust-stmts
 ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_actor_type_check
