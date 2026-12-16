@@ -164,7 +164,7 @@ flowchart LR
 | **Supply chain** | ko, Chainguard static, cosign, Syft, SLSA provenance, Renovate | Signed, minimal, verifiable images |
 | **Observability** | OpenTelemetry, VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Sloth | Full visibility, SLOs as code |
 | **Quality** | golangci-lint v2, testcontainers-go, native fuzzing, k6, gremlins, CodeQL, govulncheck | ≥ 85% coverage (≥ 95% on policy code) |
-| **Frontend** | React 19, Vite, Tailwind, MJML | Installable PWA, responsive templates |
+| **Frontend** | React 19, Next.js (static export), Tailwind, MJML | Installable PWA, responsive templates |
 
 Every choice is justified in an [Architecture Decision Record](./docs/adr/README.md).
 
