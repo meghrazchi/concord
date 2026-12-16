@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { MessageFrame } from '@/components/message-frame'
-import { Badge, Button, Card, ErrorNote, ListView, Loading, PageHeader } from '@/components/ui'
+import { Badge, Button, Card, ListView, Loading, PageHeader } from '@/components/ui'
 import { post } from '@/lib/api'
 import type { Template, TemplatePreview } from '@/lib/types'
 import { useResource, usePagedList } from '@/lib/use-resource'
@@ -79,11 +79,7 @@ export default function TemplatesPage() {
           ]}
         />
       </Card>
-      {selected ? (
-        <Preview key={selected.id} template={selected} />
-      ) : (
-        <ErrorNote error={undefined} />
-      )}
+      {selected ? <Preview key={selected.id} template={selected} /> : null}
     </>
   )
 }

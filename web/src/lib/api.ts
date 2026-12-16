@@ -1,7 +1,10 @@
 // The one place that talks to the Go API. Same origin only: the session is an
 // HttpOnly `__Host-` cookie the browser attaches by itself, and unsafe
-// requests carry the CSRF token the API issued (docs/API.md §9). No token is
-// ever written to localStorage or sessionStorage (an ESLint rule forbids both).
+// requests carry the CSRF token the API issued (docs/API.md §9). The same
+// session calls the organization API (`/v1`, docs/API.md "The console
+// session"), which also needs the organization the member is working in. No
+// token is ever written to localStorage or sessionStorage (an ESLint rule
+// forbids both).
 
 export class ApiError extends Error {
   constructor(
@@ -32,7 +35,9 @@ export interface Page<T> {
 }
 
 const csrfHeader = 'X-CSRF-Token'
+const orgHeader = 'X-Concord-Org'
 let csrfToken = ''
+let activeOrg = ''
 let onSessionEnded: (() => void) | undefined
 
 /** Remembers the CSRF token from the session or sign-in response (memory only). */
@@ -40,7 +45,12 @@ export function setCsrfToken(token: string): void {
   csrfToken = token
 }
 
-/** Called when a console endpoint answers 401: the session is gone. */
+/** Remembers the organization `/v1` calls are for (the member's choice, memory only). */
+export function setActiveOrg(orgId: string): void {
+  activeOrg = orgId
+}
+
+/** Called when a console or `/v1` endpoint answers 401: the session is gone. */
 export function setSessionEndedHandler(handler: (() => void) | undefined): void {
   onSessionEnded = handler
 }
@@ -81,6 +91,7 @@ export async function api<T = undefined>(
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET' && csrfToken) headers[csrfHeader] = csrfToken
+  if (path.startsWith('/v1/') && activeOrg) headers[orgHeader] = activeOrg
   if (options.idempotent) headers['Idempotency-Key'] = crypto.randomUUID()
   let response: Response
   try {
@@ -99,7 +110,8 @@ export async function api<T = undefined>(
   }
   if (!response.ok) {
     const failure = await problemOf(response)
-    if (response.status === 401 && path.startsWith('/console/v1/') && !path.includes('/login')) {
+    const isApiCall = path.startsWith('/console/v1/') || path.startsWith('/v1/')
+    if (response.status === 401 && isApiCall && !path.includes('/login')) {
       onSessionEnded?.()
     }
     throw failure
@@ -114,8 +126,3 @@ export const post = <T = undefined>(path: string, body?: unknown, idempotent = t
   api<T>('POST', path, { body, idempotent })
 export const patch = <T>(path: string, body: unknown) => api<T>('PATCH', path, { body })
 export const del = (path: string) => api('DELETE', path)
-
-/** True when the console session is not accepted by a `/v1` endpoint (see docs). */
-export function isSessionNotAccepted(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401 && error.reason === 'UNAUTHENTICATED'
-}

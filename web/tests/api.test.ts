@@ -1,12 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  ApiError,
-  api,
-  isSessionNotAccepted,
-  post,
-  setCsrfToken,
-  setSessionEndedHandler,
-} from '@/lib/api'
+import { ApiError, api, post, setActiveOrg, setCsrfToken, setSessionEndedHandler } from '@/lib/api'
 
 function respond(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -101,7 +94,7 @@ describe('the API client', () => {
     await expect(api('DELETE', '/v1/x')).resolves.toBeUndefined()
   })
 
-  it('signals a lost session on console 401s but not on login or /v1 401s', async () => {
+  it('signals a lost session on console and /v1 401s but not on login', async () => {
     const ended = vi.fn()
     setSessionEndedHandler(ended)
     vi.stubGlobal(
@@ -113,15 +106,28 @@ describe('the API client', () => {
     await api('GET', '/console/v1/session').catch(() => undefined)
     expect(ended).toHaveBeenCalledTimes(1)
     await api('POST', '/console/v1/login', { body: {} }).catch(() => undefined)
-    await api('GET', '/v1/domains').catch(() => undefined)
     expect(ended).toHaveBeenCalledTimes(1)
+    await api('GET', '/v1/domains').catch(() => undefined)
+    expect(ended).toHaveBeenCalledTimes(2)
   })
 
-  it('recognises a /v1 endpoint that does not accept the console session', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respond(401, { reason: 'UNAUTHENTICATED' })))
-    const failure = await api('GET', '/v1/domains').catch((e: unknown) => e)
-    expect(isSessionNotAccepted(failure)).toBe(true)
-    expect(isSessionNotAccepted(new ApiError(403, 'UNAUTHORIZED_SCOPE', 'no'))).toBe(false)
+  it('names the organization on /v1 calls only, and sends the CSRF token on unsafe ones', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(respond(200, {})))
+    vi.stubGlobal('fetch', fetchMock)
+    setCsrfToken('csrf-1')
+    setActiveOrg('org_1')
+    await api('GET', '/v1/domains')
+    await api('POST', '/v1/domains', { body: { name: 'example.com' } })
+    await api('GET', '/console/v1/session')
+    const headersOf = (call: number) =>
+      (fetchMock.mock.calls[call] as [string, RequestInit])[1].headers as Record<string, string>
+    expect(headersOf(0)).toMatchObject({ 'X-Concord-Org': 'org_1' })
+    expect(headersOf(0)).not.toHaveProperty('X-CSRF-Token')
+    expect(headersOf(1)).toMatchObject({ 'X-Concord-Org': 'org_1', 'X-CSRF-Token': 'csrf-1' })
+    expect(headersOf(2)).not.toHaveProperty('X-Concord-Org')
+    const options = (fetchMock.mock.calls[1] as [string, RequestInit])[1]
+    expect(options.credentials).toBe('same-origin')
+    setActiveOrg('')
   })
 
   it('never touches web storage', async () => {

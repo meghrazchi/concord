@@ -40,7 +40,6 @@ let state
 function reset() {
   state = {
     sessions: new Map(),
-    v1AcceptsSession: true,
     domains: [
       {
         id: 'dom_1',
@@ -391,10 +390,17 @@ const previewHtml =
 async function v1Api(req, res, path, url) {
   const session = guard(req, res, false)
   if (session === undefined) return
-  if (!session || !state.v1AcceptsSession)
-    return problem(res, 401, 'UNAUTHENTICATED', 'Use an API key.')
-  if (req.method !== 'GET' && req.headers['x-csrf-token'] !== session.csrf)
-    return problem(res, 403, 'UNAUTHORIZED_SCOPE', 'Missing or invalid X-CSRF-Token.')
+  if (!session) return problem(res, 401, 'UNAUTHENTICATED', 'Use an API key.')
+  // What the real API checks on the console host: the Origin and the CSRF
+  // token of unsafe requests, and an organization the member belongs to.
+  if (req.method !== 'GET') {
+    if (req.headers.origin !== `http://${req.headers.host}`)
+      return problem(res, 403, 'UNAUTHORIZED_SCOPE', 'Cross-site request refused.')
+    if (req.headers['x-csrf-token'] !== session.csrf)
+      return problem(res, 403, 'UNAUTHORIZED_SCOPE', 'Missing or invalid X-CSRF-Token.')
+  }
+  if (req.headers['x-concord-org'] !== 'org_1')
+    return problem(res, 404, 'NOT_FOUND', 'No such organization.')
   const method = req.method
   const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await readBody(req) : {}
   let m
@@ -815,11 +821,6 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === '/__mock/reset' && req.method === 'POST') {
       reset()
-      res.writeHead(204)
-      return res.end()
-    }
-    if (url.pathname === '/__mock/v1-sessions' && req.method === 'POST') {
-      state.v1AcceptsSession = url.searchParams.get('accept') !== '0'
       res.writeHead(204)
       return res.end()
     }

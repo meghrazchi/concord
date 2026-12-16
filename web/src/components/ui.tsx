@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { type ComponentProps, type ReactNode, useId, useState } from 'react'
-import { ApiError, isSessionNotAccepted } from '@/lib/api'
+import { ApiError } from '@/lib/api'
 import type { PagedList, Resource } from '@/lib/use-resource'
 
 const buttonBase =
@@ -203,18 +203,9 @@ export function Notice({
   )
 }
 
-/** Explains a failed call in words; a `/v1` 401 is the known session gap, not a sign-out. */
+/** Explains a failed call in words. */
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null
-  if (isSessionNotAccepted(error)) {
-    return (
-      <Notice tone="info" title="The API does not accept console sessions here yet">
-        This page reads the organization API (<code>/v1</code>), which accepts API keys only. A
-        session-authenticated route for the console is the missing piece, so this data cannot be
-        shown yet. Nothing is wrong with your sign-in.
-      </Notice>
-    )
-  }
   const detail = error instanceof ApiError ? error.message : 'Something went wrong.'
   const id = error instanceof ApiError && error.requestId ? ` (request ${error.requestId})` : ''
   return (

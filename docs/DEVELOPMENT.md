@@ -71,7 +71,7 @@ Checks, all run by `make web-check` and CI's `web` job: `pnpm lint` (ESLint with
 
 `pnpm build` writes `out/` (what the edge serves) and `csp/` (not served, not committed): `content-security-policy.txt` is the header value for the pages, `viewer-content-security-policy.txt` the one for the message viewer, `headers.json` the same headers as data, and `nginx-headers.conf` a server snippet. The inline-script hashes belong to one build, so serve `out/` and its header together. The static server must also send `Content-Type: text/x-component` for the `.txt` files of the export (Next.js reads them as route payloads; any other type makes it reload the page).
 
-The console calls `/v1/*` with its session cookie. The API accepts API keys there today, not console sessions, so against a real `concord-api` the pages that read `/v1` show a note instead of data until a session-authenticated route exists; sign-in, sessions, passkeys, members and invitations (`/console/v1`) work.
+The console calls `/v1/*` with its session cookie. `concord-api` accepts that session on `/v1` only on the console host (`CONCORD_CONSOLE_ORIGIN`), with the CSRF token and the organization in `X-Concord-Org` ([API.md](./API.md#the-console-session)), so run the console and the API behind one host in development.
 
 ### Local stack
 

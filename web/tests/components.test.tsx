@@ -9,12 +9,6 @@ import { ApiError } from '@/lib/api'
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
 describe('ErrorNote', () => {
-  it('explains the session gap on /v1 without alarming the member', () => {
-    render(<ErrorNote error={new ApiError(401, 'UNAUTHENTICATED', 'Use an API key.')} />)
-    expect(screen.getByText(/does not accept console sessions here yet/)).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
   it('shows other failures as alerts with the request id', () => {
     render(<ErrorNote error={new ApiError(500, 'INTERNAL', 'Boom.', 'req_9')} />)
     expect(screen.getByRole('alert')).toHaveTextContent('Boom.')

@@ -129,13 +129,14 @@ test('templates: the preview renders in a sandboxed frame and runs nothing from 
   expect(await page.title()).toBe(title)
 })
 
-test('when the API does not accept console sessions the page says so instead of failing', async ({
+test('a /v1 page reads real data with the session, and a lost session signs out', async ({
   page,
 }) => {
   await signIn(page)
-  await page.request.post('/__mock/v1-sessions?accept=0')
   await page.goto('/webhooks/')
-  await expect(page.getByText('The API does not accept console sessions here yet')).toBeVisible()
-  await expect(page).toHaveURL(/\/webhooks\/$/)
-  await expectAccessible(page)
+  await expect(page.getByRole('heading', { name: 'Webhooks' })).toBeVisible()
+  await expect(page.getByText('The request failed')).toHaveCount(0)
+  await page.context().clearCookies()
+  await page.reload()
+  await expect(page).toHaveURL(/\/login\//)
 })
