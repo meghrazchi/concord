@@ -8,9 +8,11 @@
 // with its own small types, so a provider can be replaced (or the whole
 // feature turned off for a self-hosted deployment) without touching the
 // domain. Drivers live in subpackages: memory (tests and development) and
-// file (an append-only JSON Lines export that any invoicing job can read).
-// ADR-027 does not name a provider; adding one means implementing Provider
-// and passing billingtest.Run.
+// file (an append-only JSON Lines export that any invoicing job can read),
+// and stripe (ADR-027 addendum 2026-12-16). Adding a provider means
+// implementing Provider and passing billingtest.Run; a provider with hosted
+// payment pages and webhooks also implements HostedPages and passes
+// billingtest.RunWebhooks.
 package billing
 
 import (
@@ -39,15 +41,27 @@ var (
 	ErrInvalidSignature = errors.New("billing: invalid webhook signature")
 	// ErrTemporary marks a provider failure worth retrying.
 	ErrTemporary = errors.New("billing: provider temporarily unavailable")
+	// ErrNotConfigured means the provider lacks a configuration the
+	// operation needs (a plan without a payment method configuration: run
+	// `concordctl admin billing sync`).
+	ErrNotConfigured = errors.New("billing: provider is not configured for this plan")
 )
 
-// Customer is what a provider learns about an organization: an opaque ID and
-// a display name, nothing else (docs/COMPLIANCE.md section 7).
+// Customer is what a provider learns about an organization: an opaque ID, a
+// display name and the billing contact, nothing else (docs/COMPLIANCE.md
+// section 7).
 type Customer struct {
 	// OrgID is the organization's opaque ID.
 	OrgID string
 	// DisplayName is the organization's name, for the invoice.
 	DisplayName string
+	// BillingContact is the email address invoices and payment notices go
+	// to (the organization's owner). It is personal data: drivers send it to
+	// the provider and nowhere else, and nothing logs it. Empty sends none.
+	BillingContact string
+	// ExistingRef is the reference an earlier sync returned, when the caller
+	// holds one: the driver updates that customer instead of looking it up.
+	ExistingRef string
 }
 
 // UsageRecord is a quantity of one metric on one UTC day. It is a delta: a
@@ -76,8 +90,17 @@ type Event struct {
 	ID string
 	// Type is one of the Event* constants.
 	Type string
-	// CustomerRef is the customer the event is about.
+	// CustomerRef is the customer the event is about; empty when the event
+	// names none.
 	CustomerRef string
+	// Plan is the name of the plan the customer is on now, for
+	// EventPlanChanged: the provider's price mapped back to a plan. Empty
+	// means the price is not one of Concord's plans.
+	Plan string
+	// DueAt is the date an invoice with net terms is due, for
+	// EventPaymentFailed. The failure counts from then, never before; zero
+	// means it counts from the time the core receives the event.
+	DueAt time.Time
 }
 
 // Event types.
@@ -86,8 +109,16 @@ const (
 	EventPaymentFailed = "payment_failed"
 	// EventPaymentRecovered means the customer paid again.
 	EventPaymentRecovered = "payment_recovered"
+	// EventPaymentPending means a payment that confirms later (a bank debit
+	// or transfer) is on its way. It never pauses sending.
+	EventPaymentPending = "payment_pending"
 	// EventPlanChanged means the customer changed plan at the provider.
 	EventPlanChanged = "plan_changed"
+	// EventPlanEnded means the subscription ended: the customer is on the
+	// default plan again.
+	EventPlanEnded = "plan_ended"
+	// EventIgnored is a verified event the core has nothing to do for.
+	EventIgnored = "ignored"
 )
 
 // Provider is a billing provider (ADR-027 point 4).
@@ -105,6 +136,69 @@ type Provider interface {
 	// returns ErrInvalidSignature for a request that does not verify and
 	// ErrUnsupported when the driver has no webhooks.
 	HandleWebhook(ctx context.Context, header http.Header, body []byte) (Event, error)
+}
+
+// CheckoutRequest asks for a hosted page where the customer subscribes to a
+// plan or changes it.
+type CheckoutRequest struct {
+	// CustomerRef is the provider's reference from SyncCustomer.
+	CustomerRef string
+	// Plan is the plan being bought.
+	Plan string
+	// PriceID is the provider's price of Plan for the chosen interval.
+	PriceID string
+	// UsagePriceID is the metered price added to the subscription; empty
+	// when the plan has none.
+	UsagePriceID string
+	// PaymentMethods are the methods this customer may pay with, set only
+	// when the organization's methods differ from its plan's (a staff
+	// override); empty uses the provider configuration of Plan.
+	PaymentMethods []string
+	// SuccessURL and CancelURL are where the provider sends the customer
+	// back. They come from configuration, never from the request.
+	SuccessURL, CancelURL string
+}
+
+// PaymentMethodConfig is the payment methods one plan offers, from the
+// catalog.
+type PaymentMethodConfig struct {
+	// Plan is the plan name.
+	Plan string
+	// Methods are the catalog values (card, sepa_debit, ...).
+	Methods []string
+}
+
+// Drift is one difference between the catalog and the provider's payment
+// method configuration of a plan.
+type Drift struct {
+	// Plan is the plan whose configuration differs.
+	Plan string
+	// Kind is "missing" (no configuration yet) or "changed".
+	Kind string
+	// Detail names what differs, for example "paypal: want on, have off".
+	Detail string
+}
+
+// Drift kinds.
+const (
+	DriftMissing = "missing"
+	DriftChanged = "changed"
+)
+
+// HostedPages is implemented by a provider that hosts the payment pages and
+// keeps the customer's saved methods (ADR-027 point 5): Concord only
+// receives the URL.
+type HostedPages interface {
+	// CreateCheckoutURL returns the URL of a hosted checkout for the request.
+	CreateCheckoutURL(ctx context.Context, request CheckoutRequest) (string, error)
+	// CreatePortalURL returns the URL of the hosted page where the customer
+	// manages saved payment methods, invoices and the plan, and goes back to
+	// returnURL.
+	CreatePortalURL(ctx context.Context, customerRef, returnURL string) (string, error)
+	// SyncPaymentMethods makes the provider's configuration match configs,
+	// one per plan, and returns the differences it found. With dryRun it
+	// changes nothing.
+	SyncPaymentMethods(ctx context.Context, configs []PaymentMethodConfig, dryRun bool) ([]Drift, error)
 }
 
 // SignHMAC returns the hex HMAC-SHA256 of body under secret, the scheme

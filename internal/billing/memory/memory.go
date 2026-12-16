@@ -3,8 +3,13 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/billing"
 )
@@ -12,20 +17,55 @@ import (
 // Name is the driver name.
 const Name = "memory"
 
+// SignatureHeader carries the hex HMAC-SHA256 of the body of a webhook the
+// memory driver accepts (see WithWebhookSecret).
+const SignatureHeader = "X-Memory-Signature"
+
 // Provider keeps customers and reported usage in memory.
 type Provider struct {
 	mu        sync.Mutex
 	customers map[string]string
+	contacts  map[string]string
 	reported  map[string]billing.UsageRecord
 	order     []string
 	fail      error
+	secret    []byte
+	configs   map[string][]string
+	checkouts []billing.CheckoutRequest
 }
 
-var _ billing.Provider = (*Provider)(nil)
+var (
+	_ billing.Provider    = (*Provider)(nil)
+	_ billing.HostedPages = (*Provider)(nil)
+)
 
 // New returns an empty provider.
 func New() *Provider {
-	return &Provider{customers: map[string]string{}, reported: map[string]billing.UsageRecord{}}
+	return &Provider{
+		customers: map[string]string{}, contacts: map[string]string{}, reported: map[string]billing.UsageRecord{},
+		configs: map[string][]string{},
+	}
+}
+
+// WithWebhookSecret makes the provider accept webhooks signed with secret
+// (the hex HMAC-SHA256 of the body in SignatureHeader) and returns it. The
+// body is the JSON of WebhookBody. Without a secret the driver has no
+// webhooks.
+func (p *Provider) WithWebhookSecret(secret string) *Provider {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.secret = []byte(secret)
+	return p
+}
+
+// WebhookBody is the JSON body of a memory webhook; tests build it to drive
+// the core.
+type WebhookBody struct {
+	ID       string    `json:"id"`
+	Type     string    `json:"type"`
+	Customer string    `json:"customer"`
+	Plan     string    `json:"plan"`
+	DueAt    time.Time `json:"due_at"`
 }
 
 // Name implements billing.Provider.
@@ -54,6 +94,7 @@ func (p *Provider) SyncCustomer(_ context.Context, customer billing.Customer) (s
 		ref = "cus_mem_" + customer.OrgID
 		p.customers[customer.OrgID] = ref
 	}
+	p.contacts[ref] = customer.BillingContact
 	return ref, nil
 }
 
@@ -75,9 +116,111 @@ func (p *Provider) ReportUsage(_ context.Context, record billing.UsageRecord) er
 	return nil
 }
 
-// HandleWebhook implements billing.Provider; the memory driver has none.
-func (*Provider) HandleWebhook(context.Context, http.Header, []byte) (billing.Event, error) {
-	return billing.Event{}, billing.ErrUnsupported
+// HandleWebhook implements billing.Provider. It verifies SignatureHeader
+// against the secret of WithWebhookSecret and maps the body's type to an
+// event; a driver without a secret has no webhooks.
+func (p *Provider) HandleWebhook(_ context.Context, header http.Header, body []byte) (billing.Event, error) {
+	p.mu.Lock()
+	secret := p.secret
+	p.mu.Unlock()
+	if len(secret) == 0 {
+		return billing.Event{}, billing.ErrUnsupported
+	}
+	if err := billing.VerifyHMAC(secret, body, header.Get(SignatureHeader)); err != nil {
+		return billing.Event{}, err //nolint:wrapcheck // the port's own sentinel
+	}
+	var parsed WebhookBody
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.ID == "" {
+		return billing.Event{}, fmt.Errorf("memory: malformed webhook: %w", billing.ErrInvalidSignature)
+	}
+	kind := parsed.Type
+	if !slices.Contains([]string{
+		billing.EventPaymentFailed, billing.EventPaymentRecovered, billing.EventPaymentPending,
+		billing.EventPlanChanged, billing.EventPlanEnded,
+	}, kind) {
+		kind = billing.EventIgnored
+	}
+	return billing.Event{ID: parsed.ID, Type: kind, CustomerRef: parsed.Customer, Plan: parsed.Plan, DueAt: parsed.DueAt}, nil
+}
+
+// CreateCheckoutURL implements billing.HostedPages.
+func (p *Provider) CreateCheckoutURL(_ context.Context, request billing.CheckoutRequest) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return "", p.fail
+	}
+	if request.CustomerRef == "" || request.PriceID == "" {
+		return "", errors.New("memory: a checkout needs a customer and a price")
+	}
+	p.checkouts = append(p.checkouts, request)
+	return "https://checkout.memory.invalid/" + request.CustomerRef + "/" + request.Plan, nil
+}
+
+// CreatePortalURL implements billing.HostedPages.
+func (p *Provider) CreatePortalURL(_ context.Context, customerRef, _ string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return "", p.fail
+	}
+	if customerRef == "" {
+		return "", errors.New("memory: a portal needs a customer")
+	}
+	return "https://portal.memory.invalid/" + customerRef, nil
+}
+
+// SyncPaymentMethods implements billing.HostedPages.
+func (p *Provider) SyncPaymentMethods(_ context.Context, configs []billing.PaymentMethodConfig, dryRun bool) ([]billing.Drift, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return nil, p.fail
+	}
+	var drift []billing.Drift
+	for _, config := range configs {
+		have, exists := p.configs[config.Plan]
+		switch {
+		case !exists:
+			drift = append(drift, billing.Drift{Plan: config.Plan, Kind: billing.DriftMissing, Detail: "no configuration"})
+		case !slices.Equal(have, sortedCopy(config.Methods)):
+			drift = append(drift, billing.Drift{Plan: config.Plan, Kind: billing.DriftChanged, Detail: fmt.Sprintf("want %v, have %v", sortedCopy(config.Methods), have)})
+		default:
+			continue
+		}
+		if !dryRun {
+			p.configs[config.Plan] = sortedCopy(config.Methods)
+		}
+	}
+	return drift, nil
+}
+
+// ChangeConfiguration replaces a plan's stored payment methods, the way a
+// change in a provider dashboard would; tests use it to create drift.
+func (p *Provider) ChangeConfiguration(plan string, methods []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.configs[plan] = sortedCopy(methods)
+}
+
+// Checkouts returns the checkout requests received, oldest first.
+func (p *Provider) Checkouts() []billing.CheckoutRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.checkouts)
+}
+
+// Contact returns the billing contact last synced for a customer reference.
+func (p *Provider) Contact(ref string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.contacts[ref]
+}
+
+func sortedCopy(values []string) []string {
+	out := slices.Clone(values)
+	slices.Sort(out)
+	return out
 }
 
 // Reported returns the reported records in the order they arrived.
