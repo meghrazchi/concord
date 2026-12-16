@@ -42,7 +42,7 @@ The Stripe driver takes the provider's webhooks (`POST /webhooks/stripe` on the 
 | :--- | :--- |
 | Signing secret rolled in Stripe first | Put the new secret in OpenBao next to the old one (comma-separated), roll the core, then let the old one expire in Stripe |
 | Core unavailable for events | Restore the database or the replicas; Stripe's retries apply the events |
-| Unknown price | Add the Price ID to `plans.yaml` in a pull request; Stripe retries the event |
+| Unknown price | The subscription's product is not a `concord_<plan>` product of the catalog. Run `concordctl admin billing sync` and check the plan has `prices_cents` in `plans.yaml`; Stripe retries the event |
 | Grace check failing on settings or database | Restore the dependency; the next pass restricts the organizations that are due |
 | Mass failure that was not real | Restore the plans (above), then find why the events were misread |
 | Drift | `concordctl admin billing sync --staff <id>`, then confirm with `--dry-run` that nothing differs. Stop dashboard edits: the catalog is the source of truth |

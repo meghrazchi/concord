@@ -58,7 +58,7 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
 | 409 | `IDEMPOTENCY_CONFLICT`, `BILLING_BY_INVOICE` (the organization pays by invoice, so there is no Checkout; staff arrange it), `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `DOMAIN_ALREADY_VERIFIED` (the name is already a verified domain of an organization; it never says whose, and the answer is identical for every organization: open a dispute), `DISPUTE_STATE_CONFLICT` (staff only: the dispute is decided already or its evidence does not allow the decision), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `CAMPAIGN_STATE_CONFLICT` (an edit, schedule, pause, resume or cancel the campaign's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
-| 422 | `BILLING_NOT_ENABLED` (no billing provider or return URL is configured), `PLAN_NOT_PURCHASABLE` (the plan has no Stripe Price for that interval), `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SETTING_OUT_OF_RANGE` (a setting value outside the plan's allowed range), `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
+| 422 | `BILLING_NOT_ENABLED` (no billing provider or return URL is configured), `PLAN_NOT_PURCHASABLE` (the plan has no price for that interval in `plans.yaml`), `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SETTING_OUT_OF_RANGE` (a setting value outside the plan's allowed range), `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
@@ -519,7 +519,7 @@ Stripe calls `POST /webhooks/stripe` on the unsubscribe host (the edge role, no 
 
 ## 6h. Credits
 
-**Built (2026-12-16), except `usage` entries and the Stripe customer balance, which wait for prices in `plans.yaml`.** The decision is the credits addendum of [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). The organization can read its credits and can never write them.
+**Built (2026-12-16), except `usage` entries and the Stripe customer balance, which are not built yet (`plans.yaml` has prices since 2026-12-16).** The decision is the credits addendum of [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). The organization can read its credits and can never write them.
 
 | Endpoint | Scope | Notes |
 | :--- | :--- | :--- |
