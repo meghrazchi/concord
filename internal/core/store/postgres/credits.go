@@ -294,6 +294,24 @@ func (v *view) GetCreditEntry(ctx context.Context, orgID model.OrgID, id model.C
 	return toCreditEntry(&row), nil
 }
 
+// GetCreditEntryByKey implements ports.CreditStore.
+func (v *view) GetCreditEntryByKey(ctx context.Context, orgID model.OrgID, key string) (model.CreditEntry, error) {
+	org, err := orgUUID(orgID)
+	if err != nil {
+		return model.CreditEntry{}, notFound("organization")
+	}
+	var row storedb.CreditLedger
+	err = v.tenantCall(ctx, "get credit entry by key", orgID, false, func(q *storedb.Queries) error {
+		var err error
+		row, err = q.GetCreditEntryByKey(ctx, storedb.GetCreditEntryByKeyParams{OrgID: org, IdempotencyKey: key})
+		return err
+	})
+	if err != nil {
+		return model.CreditEntry{}, err
+	}
+	return toCreditEntry(&row), nil
+}
+
 // CreditBalance implements ports.CreditStore.
 func (v *view) CreditBalance(ctx context.Context, orgID model.OrgID) (model.CreditBalance, error) {
 	org, err := orgUUID(orgID)

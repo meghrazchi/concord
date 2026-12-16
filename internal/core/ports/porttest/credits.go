@@ -130,6 +130,11 @@ func creditBalanceDerived(t *testing.T, newDriver TxFactory) {
 	assert.Equal(t, model.CreditBalance{Currency: model.DefaultCreditCurrency}, empty)
 
 	gift := mustAppend(t, stores, org.ID, newGift(t, 500, 1))
+	byKey, err := stores.Credits.GetCreditEntryByKey(t.Context(), org.ID, gift.IdempotencyKey)
+	require.NoError(t, err)
+	assert.Equal(t, gift.ID, byKey.ID)
+	_, err = stores.Credits.GetCreditEntryByKey(t.Context(), org.ID, "no-such-key")
+	require.ErrorIs(t, err, model.ErrNotFound)
 	assert.Equal(t, int64(500), gift.BalanceAfter)
 	assert.Equal(t, model.DefaultCreditCurrency, gift.Currency)
 	assert.Equal(t, org.ID, gift.OrgID)

@@ -238,6 +238,20 @@ func (s *view) GetCreditEntry(ctx context.Context, orgID model.OrgID, id model.C
 	return entry, nil
 }
 
+// GetCreditEntryByKey implements ports.CreditStore.
+func (s *view) GetCreditEntryByKey(ctx context.Context, orgID model.OrgID, key string) (model.CreditEntry, error) {
+	if err := s.beginCredits(ctx, orgID); err != nil {
+		return model.CreditEntry{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry, ok := s.credits.findByKey(orgID, key)
+	if !ok {
+		return model.CreditEntry{}, notFound("credit entry")
+	}
+	return entry, nil
+}
+
 // CreditBalance implements ports.CreditStore.
 func (s *view) CreditBalance(ctx context.Context, orgID model.OrgID) (model.CreditBalance, error) {
 	if err := s.beginCredits(ctx, orgID); err != nil {

@@ -1680,6 +1680,10 @@ type CreditStore interface {
 	ExpireCreditGift(ctx context.Context, orgID model.OrgID, giftID, entryID model.CreditEntryID, now time.Time) (model.CreditEntry, bool, error)
 	// GetCreditEntry returns one entry. Errors: ErrNotFound.
 	GetCreditEntry(ctx context.Context, orgID model.OrgID, id model.CreditEntryID) (model.CreditEntry, error)
+	// GetCreditEntryByKey returns the entry written under an idempotency
+	// key (the purchase of a payment, the expiry of a gift). Errors:
+	// ErrNotFound.
+	GetCreditEntryByKey(ctx context.Context, orgID model.OrgID, key string) (model.CreditEntry, error)
 	// CreditBalance returns the balance derived from the ledger.
 	CreditBalance(ctx context.Context, orgID model.OrgID) (model.CreditBalance, error)
 	// ListCreditEntries lists the ledger newest first.

@@ -1881,11 +1881,477 @@ func (x *SetOrganizationPlanResponse) GetOrganization() *Organization {
 	return nil
 }
 
+// GrantCreditRequest is a staff gift credit.
+type GrantCreditRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Amount in the smallest currency unit; positive.
+	Amount int64 `protobuf:"varint,2,opt,name=amount,proto3" json:"amount,omitempty"`
+	// Why; 1 to 200 characters of letters, digits, spaces and . , ; : ! ? ( )
+	// / _ # + - ' only. It never holds personal data.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The support ticket reference; required.
+	Ticket string `protobuf:"bytes,4,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// When the unused amount expires; unset for no expiry.
+	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	// A repeated key returns the first entry and adds nothing. Required.
+	IdempotencyKey string `protobuf:"bytes,6,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	// The staff member's identifier; required.
+	StaffId       string `protobuf:"bytes,7,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrantCreditRequest) Reset() {
+	*x = GrantCreditRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrantCreditRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrantCreditRequest) ProtoMessage() {}
+
+func (x *GrantCreditRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrantCreditRequest.ProtoReflect.Descriptor instead.
+func (*GrantCreditRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *GrantCreditRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetAmount() int64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+func (x *GrantCreditRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *GrantCreditRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// GrantCreditResponse returns the entry.
+type GrantCreditResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new entry, or the first entry for a repeated key.
+	Entry *CreditEntry `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	// False when the idempotency key was seen before.
+	Created       bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrantCreditResponse) Reset() {
+	*x = GrantCreditResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrantCreditResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrantCreditResponse) ProtoMessage() {}
+
+func (x *GrantCreditResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrantCreditResponse.ProtoReflect.Descriptor instead.
+func (*GrantCreditResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *GrantCreditResponse) GetEntry() *CreditEntry {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+func (x *GrantCreditResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+// ReverseCreditEntryRequest names the entry to reverse.
+type ReverseCreditEntryRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// The entry to reverse ("cre_...").
+	EntryId string `protobuf:"bytes,2,opt,name=entry_id,json=entryId,proto3" json:"entry_id,omitempty"`
+	// Why; the charset of GrantCreditRequest.reason.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The support ticket reference; required.
+	Ticket string `protobuf:"bytes,4,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// A repeated key returns the first reversal. Required.
+	IdempotencyKey string `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	// The staff member's identifier; required.
+	StaffId       string `protobuf:"bytes,6,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseCreditEntryRequest) Reset() {
+	*x = ReverseCreditEntryRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseCreditEntryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseCreditEntryRequest) ProtoMessage() {}
+
+func (x *ReverseCreditEntryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseCreditEntryRequest.ProtoReflect.Descriptor instead.
+func (*ReverseCreditEntryRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ReverseCreditEntryRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetEntryId() string {
+	if x != nil {
+		return x.EntryId
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// ReverseCreditEntryResponse returns the reversing entry.
+type ReverseCreditEntryResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new reversal, or the first one for a repeated key.
+	Entry *CreditEntry `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	// False when the idempotency key was seen before.
+	Created       bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseCreditEntryResponse) Reset() {
+	*x = ReverseCreditEntryResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseCreditEntryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseCreditEntryResponse) ProtoMessage() {}
+
+func (x *ReverseCreditEntryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseCreditEntryResponse.ProtoReflect.Descriptor instead.
+func (*ReverseCreditEntryResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ReverseCreditEntryResponse) GetEntry() *CreditEntry {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+func (x *ReverseCreditEntryResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+// ListOrganizationCreditLedgerRequest names the organization.
+type ListOrganizationCreditLedgerRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// At most this many entries (1 to 100; default 50).
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page.
+	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// The staff member's identifier, for the log.
+	StaffId       string `protobuf:"bytes,4,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOrganizationCreditLedgerRequest) Reset() {
+	*x = ListOrganizationCreditLedgerRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOrganizationCreditLedgerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOrganizationCreditLedgerRequest) ProtoMessage() {}
+
+func (x *ListOrganizationCreditLedgerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOrganizationCreditLedgerRequest.ProtoReflect.Descriptor instead.
+func (*ListOrganizationCreditLedgerRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// ListOrganizationCreditLedgerResponse is the balance and one page.
+type ListOrganizationCreditLedgerResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The balance in the smallest currency unit.
+	Balance int64 `protobuf:"varint,1,opt,name=balance,proto3" json:"balance,omitempty"`
+	// Lower-case ISO 4217 currency code.
+	Currency string `protobuf:"bytes,2,opt,name=currency,proto3" json:"currency,omitempty"`
+	// When the soonest expiring gift expires; unset when none does.
+	NextExpiryTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=next_expiry_time,json=nextExpiryTime,proto3" json:"next_expiry_time,omitempty"`
+	// How much of the balance expires then.
+	NextExpiryAmount int64 `protobuf:"varint,4,opt,name=next_expiry_amount,json=nextExpiryAmount,proto3" json:"next_expiry_amount,omitempty"`
+	// The entries, newest first.
+	Entries []*CreditEntry `protobuf:"bytes,5,rep,name=entries,proto3" json:"entries,omitempty"`
+	// Continues the list; empty on the last page.
+	NextPageToken string `protobuf:"bytes,6,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOrganizationCreditLedgerResponse) Reset() {
+	*x = ListOrganizationCreditLedgerResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOrganizationCreditLedgerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOrganizationCreditLedgerResponse) ProtoMessage() {}
+
+func (x *ListOrganizationCreditLedgerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOrganizationCreditLedgerResponse.ProtoReflect.Descriptor instead.
+func (*ListOrganizationCreditLedgerResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetBalance() int64 {
+	if x != nil {
+		return x.Balance
+	}
+	return 0
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetNextExpiryTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NextExpiryTime
+	}
+	return nil
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetNextExpiryAmount() int64 {
+	if x != nil {
+		return x.NextExpiryAmount
+	}
+	return 0
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetEntries() []*CreditEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
 var File_concord_core_v1_admin_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\n" +
-	"\x1bconcord/core/v1/admin.proto\x12\x0fconcord.core.v1\x1a\x1dconcord/core/v1/billing.proto\x1a\x1cconcord/core/v1/domain.proto\x1a\"concord/core/v1/organization.proto\x1a\x1econcord/core/v1/settings.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"V\n" +
+	"\x1bconcord/core/v1/admin.proto\x12\x0fconcord.core.v1\x1a\x1dconcord/core/v1/billing.proto\x1a\x1cconcord/core/v1/credit.proto\x1a\x1cconcord/core/v1/domain.proto\x1a\"concord/core/v1/organization.proto\x1a\x1econcord/core/v1/settings.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"V\n" +
 	" SyncBillingPaymentMethodsRequest\x12\x19\n" +
 	"\bstaff_id\x18\x01 \x01(\tR\astaffId\x12\x17\n" +
 	"\adry_run\x18\x02 \x01(\bR\x06dryRun\"r\n" +
@@ -2002,7 +2468,42 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tR\trequestId\"`\n" +
 	"\x1bSetOrganizationPlanResponse\x12A\n" +
-	"\forganization\x18\x01 \x01(\v2\x1d.concord.core.v1.OrganizationR\forganization*\x92\x01\n" +
+	"\forganization\x18\x01 \x01(\v2\x1d.concord.core.v1.OrganizationR\forganization\"\xf4\x01\n" +
+	"\x12GrantCreditRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x16\n" +
+	"\x06amount\x18\x02 \x01(\x03R\x06amount\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x04 \x01(\tR\x06ticket\x12;\n" +
+	"\vexpire_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12'\n" +
+	"\x0fidempotency_key\x18\x06 \x01(\tR\x0eidempotencyKey\x12\x19\n" +
+	"\bstaff_id\x18\a \x01(\tR\astaffId\"c\n" +
+	"\x13GrantCreditResponse\x122\n" +
+	"\x05entry\x18\x01 \x01(\v2\x1c.concord.core.v1.CreditEntryR\x05entry\x12\x18\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"\xc1\x01\n" +
+	"\x19ReverseCreditEntryRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x19\n" +
+	"\bentry_id\x18\x02 \x01(\tR\aentryId\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x04 \x01(\tR\x06ticket\x12'\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x19\n" +
+	"\bstaff_id\x18\x06 \x01(\tR\astaffId\"j\n" +
+	"\x1aReverseCreditEntryResponse\x122\n" +
+	"\x05entry\x18\x01 \x01(\v2\x1c.concord.core.v1.CreditEntryR\x05entry\x12\x18\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"\x93\x01\n" +
+	"#ListOrganizationCreditLedgerRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\x12\x19\n" +
+	"\bstaff_id\x18\x04 \x01(\tR\astaffId\"\xb0\x02\n" +
+	"$ListOrganizationCreditLedgerResponse\x12\x18\n" +
+	"\abalance\x18\x01 \x01(\x03R\abalance\x12\x1a\n" +
+	"\bcurrency\x18\x02 \x01(\tR\bcurrency\x12D\n" +
+	"\x10next_expiry_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x0enextExpiryTime\x12,\n" +
+	"\x12next_expiry_amount\x18\x04 \x01(\x03R\x10nextExpiryAmount\x126\n" +
+	"\aentries\x18\x05 \x03(\v2\x1c.concord.core.v1.CreditEntryR\aentries\x12&\n" +
+	"\x0fnext_page_token\x18\x06 \x01(\tR\rnextPageToken*\x92\x01\n" +
 	"\x0fDisputeEvidence\x12 \n" +
 	"\x1cDISPUTE_EVIDENCE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19DISPUTE_EVIDENCE_VERIFIED\x10\x01\x12\x1c\n" +
@@ -2018,7 +2519,7 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\x17SUSPENSION_CODE_PAYMENT\x10\x02\x12\x19\n" +
 	"\x15SUSPENSION_CODE_LEGAL\x10\x03\x12\x1c\n" +
 	"\x18SUSPENSION_CODE_SECURITY\x10\x04\x12$\n" +
-	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\x9e\f\n" +
+	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\xfb\x0e\n" +
 	"\fAdminService\x12r\n" +
 	"\x13SuspendOrganization\x12+.concord.core.v1.SuspendOrganizationRequest\x1a,.concord.core.v1.SuspendOrganizationResponse\"\x00\x12o\n" +
 	"\x12ResumeOrganization\x12*.concord.core.v1.ResumeOrganizationRequest\x1a+.concord.core.v1.ResumeOrganizationResponse\"\x00\x12r\n" +
@@ -2031,7 +2532,10 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\x12SetPlatformSetting\x12*.concord.core.v1.SetPlatformSettingRequest\x1a+.concord.core.v1.SetPlatformSettingResponse\"\x00\x12o\n" +
 	"\x12ListDomainDisputes\x12*.concord.core.v1.ListDomainDisputesRequest\x1a+.concord.core.v1.ListDomainDisputesResponse\"\x00\x12i\n" +
 	"\x10GetDomainDispute\x12(.concord.core.v1.GetDomainDisputeRequest\x1a).concord.core.v1.GetDomainDisputeResponse\"\x00\x12u\n" +
-	"\x14ResolveDomainDispute\x12,.concord.core.v1.ResolveDomainDisputeRequest\x1a-.concord.core.v1.ResolveDomainDisputeResponse\"\x00\x12\x84\x01\n" +
+	"\x14ResolveDomainDispute\x12,.concord.core.v1.ResolveDomainDisputeRequest\x1a-.concord.core.v1.ResolveDomainDisputeResponse\"\x00\x12Z\n" +
+	"\vGrantCredit\x12#.concord.core.v1.GrantCreditRequest\x1a$.concord.core.v1.GrantCreditResponse\"\x00\x12o\n" +
+	"\x12ReverseCreditEntry\x12*.concord.core.v1.ReverseCreditEntryRequest\x1a+.concord.core.v1.ReverseCreditEntryResponse\"\x00\x12\x8d\x01\n" +
+	"\x1cListOrganizationCreditLedger\x124.concord.core.v1.ListOrganizationCreditLedgerRequest\x1a5.concord.core.v1.ListOrganizationCreditLedgerResponse\"\x00\x12\x84\x01\n" +
 	"\x19SyncBillingPaymentMethods\x121.concord.core.v1.SyncBillingPaymentMethodsRequest\x1a2.concord.core.v1.SyncBillingPaymentMethodsResponse\"\x00B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"AdminProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
@@ -2049,7 +2553,7 @@ func file_concord_core_v1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_concord_core_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_concord_core_v1_admin_proto_goTypes = []any{
 	(DisputeEvidence)(0),                         // 0: concord.core.v1.DisputeEvidence
 	(DisputeDecision)(0),                         // 1: concord.core.v1.DisputeDecision
@@ -2081,71 +2585,89 @@ var file_concord_core_v1_admin_proto_goTypes = []any{
 	(*RestoreOrganizationResponse)(nil),          // 27: concord.core.v1.RestoreOrganizationResponse
 	(*SetOrganizationPlanRequest)(nil),           // 28: concord.core.v1.SetOrganizationPlanRequest
 	(*SetOrganizationPlanResponse)(nil),          // 29: concord.core.v1.SetOrganizationPlanResponse
-	(*BillingDrift)(nil),                         // 30: concord.core.v1.BillingDrift
-	(*DomainDispute)(nil),                        // 31: concord.core.v1.DomainDispute
-	(DomainDisputeStatus)(0),                     // 32: concord.core.v1.DomainDisputeStatus
-	(DomainStatus)(0),                            // 33: concord.core.v1.DomainStatus
-	(*StaffSetting)(nil),                         // 34: concord.core.v1.StaffSetting
-	(*structpb.Value)(nil),                       // 35: google.protobuf.Value
-	(*timestamppb.Timestamp)(nil),                // 36: google.protobuf.Timestamp
-	(*Domain)(nil),                               // 37: concord.core.v1.Domain
-	(*Organization)(nil),                         // 38: concord.core.v1.Organization
+	(*GrantCreditRequest)(nil),                   // 30: concord.core.v1.GrantCreditRequest
+	(*GrantCreditResponse)(nil),                  // 31: concord.core.v1.GrantCreditResponse
+	(*ReverseCreditEntryRequest)(nil),            // 32: concord.core.v1.ReverseCreditEntryRequest
+	(*ReverseCreditEntryResponse)(nil),           // 33: concord.core.v1.ReverseCreditEntryResponse
+	(*ListOrganizationCreditLedgerRequest)(nil),  // 34: concord.core.v1.ListOrganizationCreditLedgerRequest
+	(*ListOrganizationCreditLedgerResponse)(nil), // 35: concord.core.v1.ListOrganizationCreditLedgerResponse
+	(*BillingDrift)(nil),                         // 36: concord.core.v1.BillingDrift
+	(*DomainDispute)(nil),                        // 37: concord.core.v1.DomainDispute
+	(DomainDisputeStatus)(0),                     // 38: concord.core.v1.DomainDisputeStatus
+	(DomainStatus)(0),                            // 39: concord.core.v1.DomainStatus
+	(*StaffSetting)(nil),                         // 40: concord.core.v1.StaffSetting
+	(*structpb.Value)(nil),                       // 41: google.protobuf.Value
+	(*timestamppb.Timestamp)(nil),                // 42: google.protobuf.Timestamp
+	(*Domain)(nil),                               // 43: concord.core.v1.Domain
+	(*Organization)(nil),                         // 44: concord.core.v1.Organization
+	(*CreditEntry)(nil),                          // 45: concord.core.v1.CreditEntry
 }
 var file_concord_core_v1_admin_proto_depIdxs = []int32{
-	30, // 0: concord.core.v1.SyncBillingPaymentMethodsResponse.drift:type_name -> concord.core.v1.BillingDrift
-	31, // 1: concord.core.v1.StaffDomainDispute.dispute:type_name -> concord.core.v1.DomainDispute
-	32, // 2: concord.core.v1.ListDomainDisputesRequest.status:type_name -> concord.core.v1.DomainDisputeStatus
+	36, // 0: concord.core.v1.SyncBillingPaymentMethodsResponse.drift:type_name -> concord.core.v1.BillingDrift
+	37, // 1: concord.core.v1.StaffDomainDispute.dispute:type_name -> concord.core.v1.DomainDispute
+	38, // 2: concord.core.v1.ListDomainDisputesRequest.status:type_name -> concord.core.v1.DomainDisputeStatus
 	5,  // 3: concord.core.v1.ListDomainDisputesResponse.disputes:type_name -> concord.core.v1.StaffDomainDispute
 	5,  // 4: concord.core.v1.GetDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
-	33, // 5: concord.core.v1.GetDomainDisputeResponse.domain_status:type_name -> concord.core.v1.DomainStatus
+	39, // 5: concord.core.v1.GetDomainDisputeResponse.domain_status:type_name -> concord.core.v1.DomainStatus
 	0,  // 6: concord.core.v1.GetDomainDisputeResponse.opener_evidence:type_name -> concord.core.v1.DisputeEvidence
 	0,  // 7: concord.core.v1.GetDomainDisputeResponse.owner_evidence:type_name -> concord.core.v1.DisputeEvidence
 	1,  // 8: concord.core.v1.ResolveDomainDisputeRequest.decision:type_name -> concord.core.v1.DisputeDecision
 	5,  // 9: concord.core.v1.ResolveDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
-	34, // 10: concord.core.v1.GetOrganizationSettingsResponse.settings:type_name -> concord.core.v1.StaffSetting
-	35, // 11: concord.core.v1.SetSettingOverrideRequest.value:type_name -> google.protobuf.Value
-	36, // 12: concord.core.v1.SetSettingOverrideRequest.expire_time:type_name -> google.protobuf.Timestamp
-	34, // 13: concord.core.v1.SetSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
-	34, // 14: concord.core.v1.ClearSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
-	35, // 15: concord.core.v1.SetPlatformSettingRequest.value:type_name -> google.protobuf.Value
-	35, // 16: concord.core.v1.SetPlatformSettingResponse.value:type_name -> google.protobuf.Value
-	37, // 17: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
+	40, // 10: concord.core.v1.GetOrganizationSettingsResponse.settings:type_name -> concord.core.v1.StaffSetting
+	41, // 11: concord.core.v1.SetSettingOverrideRequest.value:type_name -> google.protobuf.Value
+	42, // 12: concord.core.v1.SetSettingOverrideRequest.expire_time:type_name -> google.protobuf.Timestamp
+	40, // 13: concord.core.v1.SetSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
+	40, // 14: concord.core.v1.ClearSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
+	41, // 15: concord.core.v1.SetPlatformSettingRequest.value:type_name -> google.protobuf.Value
+	41, // 16: concord.core.v1.SetPlatformSettingResponse.value:type_name -> google.protobuf.Value
+	43, // 17: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
 	2,  // 18: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
-	38, // 19: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	38, // 20: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	38, // 21: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	38, // 22: concord.core.v1.SetOrganizationPlanResponse.organization:type_name -> concord.core.v1.Organization
-	22, // 23: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
-	24, // 24: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
-	26, // 25: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
-	28, // 26: concord.core.v1.AdminService.SetOrganizationPlan:input_type -> concord.core.v1.SetOrganizationPlanRequest
-	20, // 27: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
-	12, // 28: concord.core.v1.AdminService.GetOrganizationSettings:input_type -> concord.core.v1.GetOrganizationSettingsRequest
-	14, // 29: concord.core.v1.AdminService.SetSettingOverride:input_type -> concord.core.v1.SetSettingOverrideRequest
-	16, // 30: concord.core.v1.AdminService.ClearSettingOverride:input_type -> concord.core.v1.ClearSettingOverrideRequest
-	18, // 31: concord.core.v1.AdminService.SetPlatformSetting:input_type -> concord.core.v1.SetPlatformSettingRequest
-	6,  // 32: concord.core.v1.AdminService.ListDomainDisputes:input_type -> concord.core.v1.ListDomainDisputesRequest
-	8,  // 33: concord.core.v1.AdminService.GetDomainDispute:input_type -> concord.core.v1.GetDomainDisputeRequest
-	10, // 34: concord.core.v1.AdminService.ResolveDomainDispute:input_type -> concord.core.v1.ResolveDomainDisputeRequest
-	3,  // 35: concord.core.v1.AdminService.SyncBillingPaymentMethods:input_type -> concord.core.v1.SyncBillingPaymentMethodsRequest
-	23, // 36: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
-	25, // 37: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
-	27, // 38: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
-	29, // 39: concord.core.v1.AdminService.SetOrganizationPlan:output_type -> concord.core.v1.SetOrganizationPlanResponse
-	21, // 40: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
-	13, // 41: concord.core.v1.AdminService.GetOrganizationSettings:output_type -> concord.core.v1.GetOrganizationSettingsResponse
-	15, // 42: concord.core.v1.AdminService.SetSettingOverride:output_type -> concord.core.v1.SetSettingOverrideResponse
-	17, // 43: concord.core.v1.AdminService.ClearSettingOverride:output_type -> concord.core.v1.ClearSettingOverrideResponse
-	19, // 44: concord.core.v1.AdminService.SetPlatformSetting:output_type -> concord.core.v1.SetPlatformSettingResponse
-	7,  // 45: concord.core.v1.AdminService.ListDomainDisputes:output_type -> concord.core.v1.ListDomainDisputesResponse
-	9,  // 46: concord.core.v1.AdminService.GetDomainDispute:output_type -> concord.core.v1.GetDomainDisputeResponse
-	11, // 47: concord.core.v1.AdminService.ResolveDomainDispute:output_type -> concord.core.v1.ResolveDomainDisputeResponse
-	4,  // 48: concord.core.v1.AdminService.SyncBillingPaymentMethods:output_type -> concord.core.v1.SyncBillingPaymentMethodsResponse
-	36, // [36:49] is the sub-list for method output_type
-	23, // [23:36] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	44, // 19: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 20: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 21: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 22: concord.core.v1.SetOrganizationPlanResponse.organization:type_name -> concord.core.v1.Organization
+	42, // 23: concord.core.v1.GrantCreditRequest.expire_time:type_name -> google.protobuf.Timestamp
+	45, // 24: concord.core.v1.GrantCreditResponse.entry:type_name -> concord.core.v1.CreditEntry
+	45, // 25: concord.core.v1.ReverseCreditEntryResponse.entry:type_name -> concord.core.v1.CreditEntry
+	42, // 26: concord.core.v1.ListOrganizationCreditLedgerResponse.next_expiry_time:type_name -> google.protobuf.Timestamp
+	45, // 27: concord.core.v1.ListOrganizationCreditLedgerResponse.entries:type_name -> concord.core.v1.CreditEntry
+	22, // 28: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
+	24, // 29: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
+	26, // 30: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
+	28, // 31: concord.core.v1.AdminService.SetOrganizationPlan:input_type -> concord.core.v1.SetOrganizationPlanRequest
+	20, // 32: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
+	12, // 33: concord.core.v1.AdminService.GetOrganizationSettings:input_type -> concord.core.v1.GetOrganizationSettingsRequest
+	14, // 34: concord.core.v1.AdminService.SetSettingOverride:input_type -> concord.core.v1.SetSettingOverrideRequest
+	16, // 35: concord.core.v1.AdminService.ClearSettingOverride:input_type -> concord.core.v1.ClearSettingOverrideRequest
+	18, // 36: concord.core.v1.AdminService.SetPlatformSetting:input_type -> concord.core.v1.SetPlatformSettingRequest
+	6,  // 37: concord.core.v1.AdminService.ListDomainDisputes:input_type -> concord.core.v1.ListDomainDisputesRequest
+	8,  // 38: concord.core.v1.AdminService.GetDomainDispute:input_type -> concord.core.v1.GetDomainDisputeRequest
+	10, // 39: concord.core.v1.AdminService.ResolveDomainDispute:input_type -> concord.core.v1.ResolveDomainDisputeRequest
+	30, // 40: concord.core.v1.AdminService.GrantCredit:input_type -> concord.core.v1.GrantCreditRequest
+	32, // 41: concord.core.v1.AdminService.ReverseCreditEntry:input_type -> concord.core.v1.ReverseCreditEntryRequest
+	34, // 42: concord.core.v1.AdminService.ListOrganizationCreditLedger:input_type -> concord.core.v1.ListOrganizationCreditLedgerRequest
+	3,  // 43: concord.core.v1.AdminService.SyncBillingPaymentMethods:input_type -> concord.core.v1.SyncBillingPaymentMethodsRequest
+	23, // 44: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
+	25, // 45: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
+	27, // 46: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
+	29, // 47: concord.core.v1.AdminService.SetOrganizationPlan:output_type -> concord.core.v1.SetOrganizationPlanResponse
+	21, // 48: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
+	13, // 49: concord.core.v1.AdminService.GetOrganizationSettings:output_type -> concord.core.v1.GetOrganizationSettingsResponse
+	15, // 50: concord.core.v1.AdminService.SetSettingOverride:output_type -> concord.core.v1.SetSettingOverrideResponse
+	17, // 51: concord.core.v1.AdminService.ClearSettingOverride:output_type -> concord.core.v1.ClearSettingOverrideResponse
+	19, // 52: concord.core.v1.AdminService.SetPlatformSetting:output_type -> concord.core.v1.SetPlatformSettingResponse
+	7,  // 53: concord.core.v1.AdminService.ListDomainDisputes:output_type -> concord.core.v1.ListDomainDisputesResponse
+	9,  // 54: concord.core.v1.AdminService.GetDomainDispute:output_type -> concord.core.v1.GetDomainDisputeResponse
+	11, // 55: concord.core.v1.AdminService.ResolveDomainDispute:output_type -> concord.core.v1.ResolveDomainDisputeResponse
+	31, // 56: concord.core.v1.AdminService.GrantCredit:output_type -> concord.core.v1.GrantCreditResponse
+	33, // 57: concord.core.v1.AdminService.ReverseCreditEntry:output_type -> concord.core.v1.ReverseCreditEntryResponse
+	35, // 58: concord.core.v1.AdminService.ListOrganizationCreditLedger:output_type -> concord.core.v1.ListOrganizationCreditLedgerResponse
+	4,  // 59: concord.core.v1.AdminService.SyncBillingPaymentMethods:output_type -> concord.core.v1.SyncBillingPaymentMethodsResponse
+	44, // [44:60] is the sub-list for method output_type
+	28, // [28:44] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_admin_proto_init() }
@@ -2154,6 +2676,7 @@ func file_concord_core_v1_admin_proto_init() {
 		return
 	}
 	file_concord_core_v1_billing_proto_init()
+	file_concord_core_v1_credit_proto_init()
 	file_concord_core_v1_domain_proto_init()
 	file_concord_core_v1_organization_proto_init()
 	file_concord_core_v1_settings_proto_init()
@@ -2163,7 +2686,7 @@ func file_concord_core_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_admin_proto_rawDesc), len(file_concord_core_v1_admin_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   27,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
