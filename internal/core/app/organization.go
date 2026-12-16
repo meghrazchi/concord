@@ -68,7 +68,7 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 			return fmt.Errorf("CONCORD_ADMIN_TOKEN: %w", err)
 		}
 		services.AdminAuthenticator = auth
-		services.Admin = rpc.NewAdminHandler(svc, log).WithTrackingCertificates(c.Domains)
+		services.Admin = rpc.NewAdminHandler(svc, log).WithTrackingCertificates(c.Domains).WithSettings(c.Settings)
 	}
 	if !cfg.OrgPurge {
 		return nil
