@@ -33,6 +33,7 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       deploy: ${{ steps.filter.outputs.deploy }}
       tooling: ${{ steps.filter.outputs.tooling }}
+      docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -45,6 +46,8 @@ jobs:
             migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**', 'deploy/observability/**', 'deploy/infra/**', 'deploy/kumomta/egress-inventory.json', 'scripts/hooks/tool.sh', 'scripts/helm-lint.sh', 'scripts/check-endpoints.sh', 'scripts/check-alertmanager.sh', 'scripts/check-chart-pins.sh', 'scripts/check-sso-access.sh', 'scripts/check-image-policy-identity.sh', 'scripts/verify-images.sh', 'scripts/endpoint-allowlist.txt', 'scripts/check-env-wiring.sh', 'scripts/env-wiring-allowlist.txt']
+            # Inputs of the developer documentation site (cmd: make docs-site).
+            docs: ['proto/**', 'buf.yaml', 'internal/httpapi/openapi.json', 'internal/tools/**', 'internal/platform/reason/**', 'internal/devtools/docsite/**', 'docs/API.md', 'docs/MCP_AND_TOOLS.md', 'docs/SMTP.md', 'docs/INTEGRATIONS.md', 'VERSION', 'Makefile', '.github/workflows/ci.yml']
             # Inputs of the non-Go checks in lint (workflows, scripts, Markdown,
             # observability rules, dashboards and collector config).
             tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml', 'deploy/observability/**', 'test/load/**']
@@ -449,9 +452,59 @@ jobs:
             --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com dist/checksums.txt
 
+  # The public developer documentation, generated from the OpenAPI contract,
+  # the protobuf contracts and the tool registry (docs/DEVELOPMENT.md). Every
+  # run builds it, so a generator error or a contract it cannot render fails
+  # the pull request; only a push to main uploads it for publishing.
+  docs-site:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' || github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with: { egress-policy: audit }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Build the site
+        run: make docs-site
+      - name: Upload the site for GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with: { path: dist/docs-site }
+
+  # Publishing: main only (a merged release or hotfix), so the site always
+  # describes the released API. Not part of ci-ok: a Pages problem must not
+  # block merges. One-time repository setting: docs/CI_CD.md.
+  docs-publish:
+    needs: docs-site
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write       # deploy-pages publishes the site
+      id-token: write    # deploy-pages verifies the artifact came from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with: { egress-policy: audit }
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        with: { enablement: true }
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
   ci-ok:
     if: always()
-    needs: [gitflow, lint, proto, migrations, test, integration, mcp-conformance, coverage, fuzz-smoke, build, helm, web, release-dry-run]
+    needs: [gitflow, lint, proto, migrations, test, integration, mcp-conformance, coverage, fuzz-smoke, build, helm, web, release-dry-run, docs-site]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

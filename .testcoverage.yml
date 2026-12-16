@@ -90,6 +90,7 @@ exclude:
     - ^gen/
     - (^|/)mocks/
     - ^cmd/.*/main\.go$
+    - ^internal/devtools/docsite/cmd/.*/main\.go$
     - _string\.go$
     - ^test/
     # Runnable samples and test-only helpers are not product code.

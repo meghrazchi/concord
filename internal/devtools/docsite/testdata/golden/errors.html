@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Errors | Concord developer documentation</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to the content</a>
+<header class="site-header">
+<nav aria-label="Primary">
+<a class="brand" href="index.html">Concord developers</a>
+<a href="index.html">Home</a>
+<a href="rest/index.html">REST API</a>
+<a href="rpc/index.html">ConnectRPC</a>
+<a href="tools/index.html">Agent tools</a>
+<a href="errors.html" aria-current="page">Errors</a>
+<a href="guides/index.html">Guides</a>
+</nav>
+</header>
+<main id="content">
+<h1>Errors</h1><p>Every failure carries a stable reason code. REST answers an RFC 9457 problem document (application/problem+json) whose reason field holds the code; ConnectRPC puts it in a google.rpc.ErrorInfo detail; SMTP submission maps it to a reply code with an enhanced status code; tools return it as the reason of a tool error. Adding a reason is backwards compatible, so treat unknown reasons as their HTTP status class.</p><div class="table-scroll"><table><caption>Reason codes</caption><thead><tr><th scope="col">Reason</th><th scope="col">HTTP</th><th scope="col">SMTP</th><th scope="col">ConnectRPC code</th><th scope="col">Retry later</th><th scope="col">What to do</th></tr></thead><tbody><tr><td><span id="reason-NOT_FOUND"><code>NOT_FOUND</code></span></td><td>404 Not Found</td><td>550 5.1.3</td><td>not_found</td><td>no</td><td>Check the id.</td></tr><tr><td><span id="reason-RATE_LIMITED"><code>RATE_LIMITED</code></span></td><td>429 Too Many Requests</td><td>451 4.7.1</td><td>resource_exhausted</td><td>yes</td><td>Wait for &lt;b&gt;Retry-After&lt;/b&gt;.</td></tr></tbody></table></div>
+</main>
+<footer class="site-footer">
+<p>Concord developer documentation, version 1.2.3. Generated from the OpenAPI contract, the protobuf contracts and the tool registry.</p>
+</footer>
+</body>
+</html>

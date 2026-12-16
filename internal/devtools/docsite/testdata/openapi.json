@@ -1,0 +1,65 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Fixture API", "version": "1.2.3", "description": "First paragraph with <b>markup</b>.\n\nSecond paragraph."},
+  "servers": [{"url": "https://api.fixture.example"}],
+  "security": [{"bearer": []}],
+  "paths": {
+    "/v1/items": {
+      "get": {
+        "operationId": "listItems",
+        "summary": "List items (item:read)",
+        "parameters": [{"$ref": "#/components/parameters/Limit"}],
+        "responses": {
+          "200": {"description": "Items", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ItemList"}}}},
+          "default": {"$ref": "#/components/responses/Problem"}
+        }
+      },
+      "post": {
+        "operationId": "createItem",
+        "summary": "Create an item",
+        "description": "<script>alert(1)</script>",
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}},
+        "responses": {
+          "201": {"description": "Created", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "tags": {"type": "array", "items": {"type": "object", "properties": {"key": {"type": "string", "minLength": 1}}}}}}}}},
+          "default": {"$ref": "#/components/responses/Problem"}
+        }
+      }
+    },
+    "/v1/items/{id}": {
+      "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "delete": {
+        "operationId": "deleteItem",
+        "summary": "Delete an item",
+        "deprecated": true,
+        "security": [],
+        "responses": {"204": {"description": "Deleted"}, "default": {"$ref": "#/components/responses/Problem"}}
+      }
+    },
+    "/console/v1/session": {
+      "get": {"operationId": "getSession", "summary": "Session", "security": [{"consoleSession": []}], "responses": {"200": {"description": "ok"}}}
+    },
+    "/.well-known/thing": {
+      "get": {"summary": "No operation id", "responses": {"200": {"description": "ok"}}}
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {"type": "http", "scheme": "bearer", "description": "A key."},
+      "consoleSession": {"type": "apiKey", "in": "cookie", "name": "session", "description": "A cookie."}
+    },
+    "parameters": {
+      "Limit": {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}, "description": "Page size."},
+      "IdempotencyKey": {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "maxLength": 255}}
+    },
+    "headers": {"RequestId": {"description": "Correlation id", "schema": {"type": "string"}}},
+    "responses": {
+      "Problem": {"description": "Error (RFC 9457)", "headers": {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+    },
+    "schemas": {
+      "Item": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "maxLength": 80}, "kind": {"type": "string", "enum": ["a", "b"]}, "ratio": {"type": "number", "format": "double"}, "meta": {"type": "object", "additionalProperties": {"type": "string"}}, "either": {"oneOf": [{"type": "string"}, {"$ref": "#/components/schemas/Problem"}]}}},
+      "ItemList": {"allOf": [{"$ref": "#/components/schemas/Item"}, {"type": "object", "required": ["count"], "properties": {"count": {"type": ["integer", "null"]}}}]},
+      "Problem": {"type": "object", "properties": {"reason": {"type": "string", "x-extensible-enum": ["NOT_FOUND", "INTERNAL"]}, "fixed": {"const": "x"}}}
+    }
+  }
+}
