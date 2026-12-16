@@ -130,6 +130,10 @@ func campaignArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.campaignID}
 }
 
+func settingArgs(isolationOrg) map[string]string {
+	return map[string]string{"key": "sending.daily_quota"}
+}
+
 func mailboxArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.domainID, "mailbox_id": v.mailboxID}
 }
@@ -230,6 +234,11 @@ func restCases() []restCase {
 		restRoute("POST", "/v1/campaigns/{id}/pause", campaignArgs, denied),
 		restRoute("POST", "/v1/campaigns/{id}/resume", campaignArgs, denied),
 		restRoute("POST", "/v1/campaigns/{id}/cancel", campaignArgs, denied),
+
+		// Settings: a key names a catalog entry, never another organization's data.
+		restRoute("GET", "/v1/settings", noArgs, scoped),
+		restRoute("GET", "/v1/settings/{key}", settingArgs, scoped),
+		restRoute("PATCH", "/v1/settings/{key}", settingArgs, scoped).withBody(`{"value": 700}`),
 		restRoute("GET", "/v1/usage", noArgs, scoped),
 		restRoute("GET", "/v1/reputation", noArgs, scoped),
 

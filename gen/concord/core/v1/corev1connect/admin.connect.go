@@ -48,6 +48,18 @@ const (
 	// AdminServiceSetDomainTrackingCertificateProcedure is the fully-qualified name of the
 	// AdminService's SetDomainTrackingCertificate RPC.
 	AdminServiceSetDomainTrackingCertificateProcedure = "/concord.core.v1.AdminService/SetDomainTrackingCertificate"
+	// AdminServiceGetOrganizationSettingsProcedure is the fully-qualified name of the AdminService's
+	// GetOrganizationSettings RPC.
+	AdminServiceGetOrganizationSettingsProcedure = "/concord.core.v1.AdminService/GetOrganizationSettings"
+	// AdminServiceSetSettingOverrideProcedure is the fully-qualified name of the AdminService's
+	// SetSettingOverride RPC.
+	AdminServiceSetSettingOverrideProcedure = "/concord.core.v1.AdminService/SetSettingOverride"
+	// AdminServiceClearSettingOverrideProcedure is the fully-qualified name of the AdminService's
+	// ClearSettingOverride RPC.
+	AdminServiceClearSettingOverrideProcedure = "/concord.core.v1.AdminService/ClearSettingOverride"
+	// AdminServiceSetPlatformSettingProcedure is the fully-qualified name of the AdminService's
+	// SetPlatformSetting RPC.
+	AdminServiceSetPlatformSettingProcedure = "/concord.core.v1.AdminService/SetPlatformSetting"
 )
 
 // AdminServiceClient is a client for the concord.core.v1.AdminService service.
@@ -81,6 +93,29 @@ type AdminServiceClient interface {
 	// organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
 	// for a malformed name.
 	SetDomainTrackingCertificate(context.Context, *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error)
+	// GetOrganizationSettings returns the effective value, source and any
+	// staff override of an organization's settings (ADR-032), every setting
+	// including the ones organizations cannot see; key limits it to one. Any
+	// staff role may read. Errors: NOT_FOUND (organization or key).
+	GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error)
+	// SetSettingOverride makes a staff override of one organization's setting:
+	// it may exceed the plan's range but stays inside the setting's own range,
+	// needs a reason and a ticket, and may expire. It is audited in the
+	// organization's log with actor_type staff. The staff role must be one the
+	// catalog allows for the setting (admin). Errors: NOT_FOUND;
+	// INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+	// setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetSettingOverride(context.Context, *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error)
+	// ClearSettingOverride removes a staff override; the value falls back to
+	// the next layer. Reason and ticket are required. Clearing an override that
+	// does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+	ClearSettingOverride(context.Context, *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error)
+	// SetPlatformSetting sets the platform value of a setting, which replaces
+	// the catalog default for every organization (the plan's value still wins
+	// over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+	// SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error)
 }
 
 // NewAdminServiceClient constructs a client for the concord.core.v1.AdminService service. By
@@ -124,6 +159,30 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(adminServiceMethods.ByName("SetDomainTrackingCertificate")),
 			connect.WithClientOptions(opts...),
 		),
+		getOrganizationSettings: connect.NewClient[v1.GetOrganizationSettingsRequest, v1.GetOrganizationSettingsResponse](
+			httpClient,
+			baseURL+AdminServiceGetOrganizationSettingsProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("GetOrganizationSettings")),
+			connect.WithClientOptions(opts...),
+		),
+		setSettingOverride: connect.NewClient[v1.SetSettingOverrideRequest, v1.SetSettingOverrideResponse](
+			httpClient,
+			baseURL+AdminServiceSetSettingOverrideProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SetSettingOverride")),
+			connect.WithClientOptions(opts...),
+		),
+		clearSettingOverride: connect.NewClient[v1.ClearSettingOverrideRequest, v1.ClearSettingOverrideResponse](
+			httpClient,
+			baseURL+AdminServiceClearSettingOverrideProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ClearSettingOverride")),
+			connect.WithClientOptions(opts...),
+		),
+		setPlatformSetting: connect.NewClient[v1.SetPlatformSettingRequest, v1.SetPlatformSettingResponse](
+			httpClient,
+			baseURL+AdminServiceSetPlatformSettingProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SetPlatformSetting")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -134,6 +193,10 @@ type adminServiceClient struct {
 	restoreOrganization          *connect.Client[v1.RestoreOrganizationRequest, v1.RestoreOrganizationResponse]
 	setOrganizationPlan          *connect.Client[v1.SetOrganizationPlanRequest, v1.SetOrganizationPlanResponse]
 	setDomainTrackingCertificate *connect.Client[v1.SetDomainTrackingCertificateRequest, v1.SetDomainTrackingCertificateResponse]
+	getOrganizationSettings      *connect.Client[v1.GetOrganizationSettingsRequest, v1.GetOrganizationSettingsResponse]
+	setSettingOverride           *connect.Client[v1.SetSettingOverrideRequest, v1.SetSettingOverrideResponse]
+	clearSettingOverride         *connect.Client[v1.ClearSettingOverrideRequest, v1.ClearSettingOverrideResponse]
+	setPlatformSetting           *connect.Client[v1.SetPlatformSettingRequest, v1.SetPlatformSettingResponse]
 }
 
 // SuspendOrganization calls concord.core.v1.AdminService.SuspendOrganization.
@@ -159,6 +222,26 @@ func (c *adminServiceClient) SetOrganizationPlan(ctx context.Context, req *conne
 // SetDomainTrackingCertificate calls concord.core.v1.AdminService.SetDomainTrackingCertificate.
 func (c *adminServiceClient) SetDomainTrackingCertificate(ctx context.Context, req *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error) {
 	return c.setDomainTrackingCertificate.CallUnary(ctx, req)
+}
+
+// GetOrganizationSettings calls concord.core.v1.AdminService.GetOrganizationSettings.
+func (c *adminServiceClient) GetOrganizationSettings(ctx context.Context, req *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error) {
+	return c.getOrganizationSettings.CallUnary(ctx, req)
+}
+
+// SetSettingOverride calls concord.core.v1.AdminService.SetSettingOverride.
+func (c *adminServiceClient) SetSettingOverride(ctx context.Context, req *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error) {
+	return c.setSettingOverride.CallUnary(ctx, req)
+}
+
+// ClearSettingOverride calls concord.core.v1.AdminService.ClearSettingOverride.
+func (c *adminServiceClient) ClearSettingOverride(ctx context.Context, req *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error) {
+	return c.clearSettingOverride.CallUnary(ctx, req)
+}
+
+// SetPlatformSetting calls concord.core.v1.AdminService.SetPlatformSetting.
+func (c *adminServiceClient) SetPlatformSetting(ctx context.Context, req *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error) {
+	return c.setPlatformSetting.CallUnary(ctx, req)
 }
 
 // AdminServiceHandler is an implementation of the concord.core.v1.AdminService service.
@@ -192,6 +275,29 @@ type AdminServiceHandler interface {
 	// organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
 	// for a malformed name.
 	SetDomainTrackingCertificate(context.Context, *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error)
+	// GetOrganizationSettings returns the effective value, source and any
+	// staff override of an organization's settings (ADR-032), every setting
+	// including the ones organizations cannot see; key limits it to one. Any
+	// staff role may read. Errors: NOT_FOUND (organization or key).
+	GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error)
+	// SetSettingOverride makes a staff override of one organization's setting:
+	// it may exceed the plan's range but stays inside the setting's own range,
+	// needs a reason and a ticket, and may expire. It is audited in the
+	// organization's log with actor_type staff. The staff role must be one the
+	// catalog allows for the setting (admin). Errors: NOT_FOUND;
+	// INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+	// setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetSettingOverride(context.Context, *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error)
+	// ClearSettingOverride removes a staff override; the value falls back to
+	// the next layer. Reason and ticket are required. Clearing an override that
+	// does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+	ClearSettingOverride(context.Context, *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error)
+	// SetPlatformSetting sets the platform value of a setting, which replaces
+	// the catalog default for every organization (the plan's value still wins
+	// over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+	// SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error)
 }
 
 // NewAdminServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -231,6 +337,30 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(adminServiceMethods.ByName("SetDomainTrackingCertificate")),
 		connect.WithHandlerOptions(opts...),
 	)
+	adminServiceGetOrganizationSettingsHandler := connect.NewUnaryHandler(
+		AdminServiceGetOrganizationSettingsProcedure,
+		svc.GetOrganizationSettings,
+		connect.WithSchema(adminServiceMethods.ByName("GetOrganizationSettings")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceSetSettingOverrideHandler := connect.NewUnaryHandler(
+		AdminServiceSetSettingOverrideProcedure,
+		svc.SetSettingOverride,
+		connect.WithSchema(adminServiceMethods.ByName("SetSettingOverride")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceClearSettingOverrideHandler := connect.NewUnaryHandler(
+		AdminServiceClearSettingOverrideProcedure,
+		svc.ClearSettingOverride,
+		connect.WithSchema(adminServiceMethods.ByName("ClearSettingOverride")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceSetPlatformSettingHandler := connect.NewUnaryHandler(
+		AdminServiceSetPlatformSettingProcedure,
+		svc.SetPlatformSetting,
+		connect.WithSchema(adminServiceMethods.ByName("SetPlatformSetting")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.AdminService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AdminServiceSuspendOrganizationProcedure:
@@ -243,6 +373,14 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceSetOrganizationPlanHandler.ServeHTTP(w, r)
 		case AdminServiceSetDomainTrackingCertificateProcedure:
 			adminServiceSetDomainTrackingCertificateHandler.ServeHTTP(w, r)
+		case AdminServiceGetOrganizationSettingsProcedure:
+			adminServiceGetOrganizationSettingsHandler.ServeHTTP(w, r)
+		case AdminServiceSetSettingOverrideProcedure:
+			adminServiceSetSettingOverrideHandler.ServeHTTP(w, r)
+		case AdminServiceClearSettingOverrideProcedure:
+			adminServiceClearSettingOverrideHandler.ServeHTTP(w, r)
+		case AdminServiceSetPlatformSettingProcedure:
+			adminServiceSetPlatformSettingHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -270,4 +408,20 @@ func (UnimplementedAdminServiceHandler) SetOrganizationPlan(context.Context, *co
 
 func (UnimplementedAdminServiceHandler) SetDomainTrackingCertificate(context.Context, *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetDomainTrackingCertificate is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.GetOrganizationSettings is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) SetSettingOverride(context.Context, *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetSettingOverride is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ClearSettingOverride(context.Context, *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ClearSettingOverride is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetPlatformSetting is not implemented"))
 }

@@ -42,7 +42,6 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/meghrazchi/concord/internal/core/model"
-	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -147,10 +146,11 @@ type Deps struct {
 	// ContentScorer is the optional external spam scorer (Rspamd); nil
 	// runs the built-in content lint only.
 	ContentScorer ports.ContentScorer
-	// Plans resolves the plan limits of organizations (ADR-027); optional:
-	// nil enforces every organization's own DailySendQuota and
-	// Config.MCPHourlyBudget.
-	Plans *plan.Catalog
+	// Settings resolves the per-tenant limits the quota and MCP budget
+	// gates enforce through the settings catalog (ADR-032: default, plan,
+	// organization, staff override); optional: nil enforces every
+	// organization's own DailySendQuota and Config.MCPHourlyBudget.
+	Settings LimitResolver
 	// Meter records gate outcomes; optional (nil records nothing).
 	Meter metric.Meter
 }
@@ -336,11 +336,11 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 		ContentLintGate{c: cont},
 		ScanGate{Scanner: deps.Scanner},
 		SpamScoreGate{c: cont},
-		MCPBudgetGate{Limiter: deps.Limiter, Budget: cfg.MCPHourlyBudget, Plans: deps.Plans},
+		MCPBudgetGate{Limiter: deps.Limiter, Budget: cfg.MCPHourlyBudget, Settings: deps.Settings},
 		BreakerProbeGate{Limiter: deps.Limiter, HourlyLimit: cfg.HalfOpenHourlyLimit},
 		ProbationGate{Limiter: deps.Limiter, DailyCap: cfg.ProbationDailyCap},
 		HourlyRateGate{Limiter: deps.Limiter, HourlyLimit: cfg.OrgHourlyLimit},
-		DailyQuotaGate{Limiter: deps.Limiter, Plans: deps.Plans},
+		DailyQuotaGate{Limiter: deps.Limiter, Settings: deps.Settings},
 		AnomalyGate{Reputation: deps.Reputation},
 		WarmupGate{Warmup: deps.Warmup, Limiter: deps.Limiter},
 	}}, nil

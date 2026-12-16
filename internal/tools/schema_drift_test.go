@@ -140,6 +140,17 @@ var toolRequests = map[string]toolRequest{
 	},
 	"campaigns.get":  {message: &corev1.GetCampaignRequest{}, renamed: map[string]string{"campaign_id": "id"}},
 	"campaigns.list": {message: &corev1.ListCampaignsRequest{}, renamed: listArguments},
+	"settings.list":  {message: &corev1.ListSettingsRequest{}, renamed: listArguments},
+	"settings.get":   {message: &corev1.GetSettingRequest{}},
+	"settings.update": {
+		message: &corev1.UpdateSettingRequest{},
+		toolOnly: map[string]string{
+			"confirm": reasonConfirm,
+			"reset":   "true calls ResetSetting instead of UpdateSetting, so one tool covers both RPCs",
+			"value":   "text that the handler turns into the JSON value of proto value (a message, not a string, in proto)",
+		},
+		handlerSet: map[string]string{"request_id": "set by the handler from the call's request ID", "value": "set by the handler from the value text"},
+	},
 }
 
 // schemaNode is the part of a JSON Schema the drift check reads.

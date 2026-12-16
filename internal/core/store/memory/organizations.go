@@ -328,6 +328,7 @@ func (s *view) removeOrganizationRows(id model.OrgID) {
 	deleteWhere(s.whDeliveries, func(_ model.WebhookDeliveryID, d model.WebhookDelivery) bool { return d.OrgID == id })
 	s.templates.removeOrganization(id)
 	s.billing.removeOrganization(id)
+	s.settings.removeOrganization(id)
 	deleteWhere(s.usage, func(key usageKey, _ model.UsageCounters) bool { return key.org == id })
 	deleteWhere(s.feedback, func(_ model.UUID, e *feedbackEntry) bool { return e.org == id })
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.org == id })

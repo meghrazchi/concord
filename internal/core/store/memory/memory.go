@@ -102,6 +102,8 @@ type state struct {
 	templates templateTables
 	// billing holds the billing export ledger and customers (billing.go).
 	billing billingTables
+	// settings holds the settings catalog's values (settings.go).
+	settings settingTables
 }
 
 type supKey struct {
@@ -152,6 +154,7 @@ func newState() *state {
 		contactTables:   newContactTables(),
 		templates:       newTemplateTables(),
 		billing:         newBillingTables(),
+		settings:        newSettingTables(),
 	}
 }
 
@@ -235,7 +238,7 @@ func (s *view) stores() ports.Stores {
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
 		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, Campaigns: s, OrganizationPurge: s,
-		Billing: s,
+		Billing: s, Settings: s,
 	}
 }
 

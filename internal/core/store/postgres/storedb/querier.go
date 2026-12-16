@@ -134,8 +134,11 @@ type Querier interface {
 	DeleteInboundRoute(ctx context.Context, arg DeleteInboundRouteParams) (int64, error)
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) (string, error)
 	DeleteMailboxShare(ctx context.Context, arg DeleteMailboxShareParams) (int64, error)
+	DeleteOrganizationSetting(ctx context.Context, arg DeleteOrganizationSettingParams) (int64, error)
 	DeletePasskey(ctx context.Context, arg DeletePasskeyParams) (int64, error)
+	DeletePlatformSetting(ctx context.Context, key string) (bool, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
+	DeleteSettingOverride(ctx context.Context, arg DeleteSettingOverrideParams) (int64, error)
 	DeleteTemplate(ctx context.Context, arg DeleteTemplateParams) (int64, error)
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
@@ -257,7 +260,11 @@ type Querier interface {
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
 	ListOAuthGrants(ctx context.Context, arg ListOAuthGrantsParams) ([]ListOAuthGrantsRow, error)
 	ListOrganizationBodies(ctx context.Context, arg ListOrganizationBodiesParams) ([]ListOrganizationBodiesRow, error)
+	ListOrganizationSettings(ctx context.Context, arg ListOrganizationSettingsParams) ([]OrganizationSetting, error)
 	ListPasskeys(ctx context.Context, arg ListPasskeysParams) ([]WebauthnCredential, error)
+	// The platform values through the SECURITY DEFINER function
+	// (concord_app holds no grant on platform_settings).
+	ListPlatformSettings(ctx context.Context, rowLimit int64) ([]ListPlatformSettingsRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the body purge job).
 	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the purge job).
@@ -268,6 +275,7 @@ type Querier interface {
 	ListScheduleSlots(ctx context.Context, arg ListScheduleSlotsParams) ([]ScheduleSlot, error)
 	ListSchedules(ctx context.Context, arg ListSchedulesParams) ([]Schedule, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
+	ListSettingOverrides(ctx context.Context, arg ListSettingOverridesParams) ([]SettingOverride, error)
 	ListSharesGrantedTo(ctx context.Context, arg ListSharesGrantedToParams) ([]MailboxShare, error)
 	ListSharesOfMailboxes(ctx context.Context, arg ListSharesOfMailboxesParams) ([]MailboxShare, error)
 	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
@@ -352,7 +360,10 @@ type Querier interface {
 	// domain (a foreign-key check bypasses row-level security); zero rows means
 	// one of them is not found. A second grant of the pair changes its rights.
 	PutMailboxShare(ctx context.Context, arg PutMailboxShareParams) (int64, error)
+	PutOrganizationSetting(ctx context.Context, arg PutOrganizationSettingParams) error
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
+	PutPlatformSetting(ctx context.Context, arg PutPlatformSettingParams) error
+	PutSettingOverride(ctx context.Context, arg PutSettingOverrideParams) error
 	// One row per revision: a second writer of the same revision inserts nothing.
 	RecordBillingExport(ctx context.Context, arg RecordBillingExportParams) (int64, error)
 	RecordPasskeyUse(ctx context.Context, arg RecordPasskeyUseParams) (int64, error)

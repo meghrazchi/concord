@@ -57,6 +57,10 @@ var allowList = map[string][]Workload{
 	corev1connect.AdminServiceRestoreOrganizationProcedure:          {Operator},
 	corev1connect.AdminServiceSetOrganizationPlanProcedure:          {Operator},
 	corev1connect.AdminServiceSetDomainTrackingCertificateProcedure: {Operator},
+	corev1connect.AdminServiceGetOrganizationSettingsProcedure:      {Operator},
+	corev1connect.AdminServiceSetSettingOverrideProcedure:           {Operator},
+	corev1connect.AdminServiceClearSettingOverrideProcedure:         {Operator},
+	corev1connect.AdminServiceSetPlatformSettingProcedure:           {Operator},
 
 	// AuditService
 	corev1connect.AuditServiceRecordEventProcedure: {API, MCP},
@@ -253,6 +257,14 @@ var allowList = map[string][]Workload{
 	corev1connect.CampaignServicePauseCampaignProcedure:    {API},
 	corev1connect.CampaignServiceResumeCampaignProcedure:   {API},
 	corev1connect.CampaignServiceCancelCampaignProcedure:   {API},
+
+	// SettingsService. Agents may read and change the organization's own
+	// values (settings.update asks the user to confirm a sensitive one);
+	// staff overrides are AdminService, never reachable from an adapter.
+	corev1connect.SettingsServiceListSettingsProcedure:  {API, MCP},
+	corev1connect.SettingsServiceGetSettingProcedure:    {API, MCP},
+	corev1connect.SettingsServiceUpdateSettingProcedure: {API, MCP},
+	corev1connect.SettingsServiceResetSettingProcedure:  {API, MCP},
 
 	// SchedulerService: concord-scheduler only. It leases due schedules under a
 	// fencing epoch and runs them; nothing else may name an epoch.

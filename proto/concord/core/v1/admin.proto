@@ -4,6 +4,9 @@ package concord.core.v1;
 
 import "concord/core/v1/domain.proto";
 import "concord/core/v1/organization.proto";
+import "concord/core/v1/settings.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 // AdminService is the platform staff surface (ADR-026). Only the admin
 // service principal (the service token CONCORD_ADMIN_TOKEN) may call it:
@@ -41,6 +44,115 @@ service AdminService {
   // organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
   // for a malformed name.
   rpc SetDomainTrackingCertificate(SetDomainTrackingCertificateRequest) returns (SetDomainTrackingCertificateResponse) {}
+  // GetOrganizationSettings returns the effective value, source and any
+  // staff override of an organization's settings (ADR-032), every setting
+  // including the ones organizations cannot see; key limits it to one. Any
+  // staff role may read. Errors: NOT_FOUND (organization or key).
+  rpc GetOrganizationSettings(GetOrganizationSettingsRequest) returns (GetOrganizationSettingsResponse) {}
+  // SetSettingOverride makes a staff override of one organization's setting:
+  // it may exceed the plan's range but stays inside the setting's own range,
+  // needs a reason and a ticket, and may expire. It is audited in the
+  // organization's log with actor_type staff. The staff role must be one the
+  // catalog allows for the setting (admin). Errors: NOT_FOUND;
+  // INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+  // setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+  rpc SetSettingOverride(SetSettingOverrideRequest) returns (SetSettingOverrideResponse) {}
+  // ClearSettingOverride removes a staff override; the value falls back to
+  // the next layer. Reason and ticket are required. Clearing an override that
+  // does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+  // INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+  rpc ClearSettingOverride(ClearSettingOverrideRequest) returns (ClearSettingOverrideResponse) {}
+  // SetPlatformSetting sets the platform value of a setting, which replaces
+  // the catalog default for every organization (the plan's value still wins
+  // over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+  // SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+  rpc SetPlatformSetting(SetPlatformSettingRequest) returns (SetPlatformSettingResponse) {}
+}
+
+// GetOrganizationSettingsRequest names the organization.
+message GetOrganizationSettingsRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The staff member's identifier, for the audit trail.
+  string staff_id = 2;
+  // One setting's key; empty returns every setting.
+  string key = 3;
+}
+
+// GetOrganizationSettingsResponse returns the settings.
+message GetOrganizationSettingsResponse {
+  // The settings, ordered by key.
+  repeated StaffSetting settings = 1;
+}
+
+// SetSettingOverrideRequest is a staff override.
+message SetSettingOverrideRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The dotted key.
+  string key = 2;
+  // The overriding value.
+  google.protobuf.Value value = 3;
+  // Why; required.
+  string reason = 4;
+  // The support ticket reference; required.
+  string ticket = 5;
+  // When the override stops applying (within a year); unset for none.
+  google.protobuf.Timestamp expire_time = 6;
+  // The staff member's identifier; required.
+  string staff_id = 7;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 8;
+}
+
+// SetSettingOverrideResponse returns the setting after the change.
+message SetSettingOverrideResponse {
+  // The setting.
+  StaffSetting setting = 1;
+}
+
+// ClearSettingOverrideRequest names the override to remove.
+message ClearSettingOverrideRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The dotted key.
+  string key = 2;
+  // Why; required.
+  string reason = 3;
+  // The support ticket reference; required.
+  string ticket = 4;
+  // The staff member's identifier; required.
+  string staff_id = 5;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 6;
+}
+
+// ClearSettingOverrideResponse returns the setting after the change.
+message ClearSettingOverrideResponse {
+  // The setting.
+  StaffSetting setting = 1;
+}
+
+// SetPlatformSettingRequest sets a platform value.
+message SetPlatformSettingRequest {
+  // The dotted key.
+  string key = 1;
+  // The value; null removes the platform value.
+  google.protobuf.Value value = 2;
+  // The staff member's identifier; required.
+  string staff_id = 3;
+  // Adapter request ID for the logs (optional).
+  string request_id = 4;
+}
+
+// SetPlatformSettingResponse returns the platform value now in force.
+message SetPlatformSettingResponse {
+  // The dotted key.
+  string key = 1;
+  // The platform value, or the catalog default when none is set.
+  google.protobuf.Value value = 2;
+  // Whether staff set a platform value.
+  bool platform_value_set = 3;
 }
 
 // SetDomainTrackingCertificateRequest names the domain and the state.

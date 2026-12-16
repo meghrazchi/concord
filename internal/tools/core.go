@@ -43,6 +43,8 @@ type Core struct {
 	Templates corev1connect.TemplateServiceClient
 	// Campaigns creates campaign drafts and reads campaigns.
 	Campaigns corev1connect.CampaignServiceClient
+	// Settings reads and changes the organization's settings.
+	Settings corev1connect.SettingsServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -68,6 +70,7 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Contacts:     corev1connect.NewContactServiceClient(httpClient, baseURL, opts...),
 		Templates:    corev1connect.NewTemplateServiceClient(httpClient, baseURL, opts...),
 		Campaigns:    corev1connect.NewCampaignServiceClient(httpClient, baseURL, opts...),
+		Settings:     corev1connect.NewSettingsServiceClient(httpClient, baseURL, opts...),
 	}
 }
 

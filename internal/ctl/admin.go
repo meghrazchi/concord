@@ -25,6 +25,7 @@ const minAdminTokenBytes = 32
 const adminUsage = `Usage: concordctl admin org <suspend|resume|restore> [flags] <org_id>
        concordctl admin org plan --plan <name> <org_id>
        concordctl admin domain tracking-certificate --ready=<true|false> <domain>
+       concordctl admin settings <show|override|clear-override|platform-set> [flags] (concordctl admin settings help)
 
 Platform staff actions on an organization (ADR-026, docs/OPERATIONS.md).
 Every action is recorded in the organization's audit log and takes effect on
@@ -68,6 +69,9 @@ var suspensionCodes = map[string]corev1.SuspensionCode{
 }
 
 func runAdmin(ctx context.Context, args []string, sio IO) int {
+	if len(args) >= 1 && args[0] == "settings" {
+		return runAdminSettings(ctx, args[1:], sio)
+	}
 	if len(args) >= 2 && args[0] == "domain" && args[1] == "tracking-certificate" {
 		return runAdminTrackingCertificate(ctx, args[2:], sio)
 	}

@@ -69,6 +69,13 @@ const (
 	// canceling them. ScopeCampaignDraft, the scope of the agent tool, is
 	// enough to create and edit drafts only.
 	ScopeCampaignWrite Scope = "campaign:write"
+	// ScopeSettingsRead allows reading the settings catalog's effective
+	// values the organization may see (ADR-032).
+	ScopeSettingsRead Scope = "settings:read"
+	// ScopeSettingsWrite allows changing the organization's own values of
+	// the settings the catalog lets organizations change. A staff override
+	// is not reachable with it.
+	ScopeSettingsWrite Scope = "settings:write"
 )
 
 var allScopes = []Scope{
@@ -77,7 +84,7 @@ var allScopes = []Scope{
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
 	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential, ScopeContactRead, ScopeContactWrite,
-	ScopeCampaignRead, ScopeCampaignWrite,
+	ScopeCampaignRead, ScopeCampaignWrite, ScopeSettingsRead, ScopeSettingsWrite,
 }
 
 // AllScopes returns every known scope (a copy).

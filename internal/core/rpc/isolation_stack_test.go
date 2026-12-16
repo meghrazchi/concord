@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
@@ -34,6 +36,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
 	"github.com/meghrazchi/concord/internal/core/schedule"
+	"github.com/meghrazchi/concord/internal/core/settings"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/search"
@@ -58,6 +61,7 @@ type isolationStack struct {
 	schedules    corev1connect.ScheduleServiceClient
 	contacts     corev1connect.ContactServiceClient
 	campaigns    corev1connect.CampaignServiceClient
+	settings     corev1connect.SettingsServiceClient
 
 	orgs [2]isolationOrg // A and B
 }
@@ -91,6 +95,7 @@ type isolationOrg struct {
 	scheduleCopy string // subject of the schedule's payload
 	campaignID   string
 	campaignName string
+	settingValue string // the organization's own daily quota, a number no other organization shares
 	promoSlug    string // marketing template of the campaign
 	appPassword  string
 	dataRequest  string
@@ -148,6 +153,10 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	})
 	require.NoError(t, err)
 	scheduleService.SetCampaignRunner(campaignService)
+	settingsService, err := settings.New(settings.Deps{
+		Settings: stores.Settings, Orgs: stores.Organizations, Tx: ident.store, Audit: audit.NewRecorder(ids, clk), Clock: clk,
+	})
+	require.NoError(t, err)
 
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
@@ -155,6 +164,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		Schedules:     rpc.NewScheduleHandler(scheduleService, scheduleService, log),
 		Contacts:      rpc.NewContactHandler(contactService, log),
 		Campaigns:     rpc.NewCampaignHandler(campaignService, log),
+		Settings:      rpc.NewSettingsHandler(settingsService, log),
 		Messages:      rpc.NewMessageHandler(messages, log),
 		Inbox:         rpc.NewInboxHandler(inboxService, log),
 		Feedback:      rpc.NewFeedbackHandler(feedbackService, log),
@@ -173,6 +183,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		schedules:    corev1connect.NewScheduleServiceClient(server.Client(), server.URL),
 		contacts:     corev1connect.NewContactServiceClient(server.Client(), server.URL),
 		campaigns:    corev1connect.NewCampaignServiceClient(server.Client(), server.URL),
+		settings:     corev1connect.NewSettingsServiceClient(server.Client(), server.URL),
 	}
 	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
 	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
@@ -187,7 +198,7 @@ func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handle
 	require.NoError(t, err)
 	front := http.NewServeMux()
 	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService"} {
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService", "SettingsService"} {
 		front.Handle("/concord.core.v1."+service+"/", own)
 	}
 	return front
@@ -238,13 +249,14 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 	s.seedSchedule(&org)
 	s.seedContacts(&org)
 	s.seedCampaign(&org)
+	s.seedSetting(&org)
 	org.markers = []string{
 		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.templateID, org.templateSlug, "Template body of " + tag, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
 		org.mailSubject, org.mailSender, org.indexedMail, org.scheduleID, org.scheduleCopy,
 		"ana@" + domain, "bob@" + domain, "Receipt " + tag,
 		org.contactID, org.contactEmail, org.audienceID, org.importID,
-		org.campaignID, org.campaignName, org.promoSlug,
+		org.campaignID, org.campaignName, org.promoSlug, ":" + org.settingValue, ": " + org.settingValue,
 	}
 	return org
 }
@@ -398,3 +410,17 @@ func (s *isolationStack) seedSchedule(org *isolationOrg) {
 	require.NoError(s.t, err)
 	org.scheduleID = created.Msg.GetSchedule().GetId()
 }
+
+// seedSetting gives org its own daily quota, a value the other organization
+// does not have, so a leak of it shows in a response.
+func (s *isolationStack) seedSetting(org *isolationOrg) {
+	s.t.Helper()
+	org.settingValue = strconv.Itoa(int(org.quota()))
+	_, err := s.settings.UpdateSetting(s.t.Context(), identAuthed(org.key, &corev1.UpdateSettingRequest{
+		Key: "sending.daily_quota", Value: structpb.NewNumberValue(org.quota()),
+	}))
+	require.NoError(s.t, err)
+}
+
+// quota is the daily quota seeded for the organization.
+func (org isolationOrg) quota() float64 { return float64(600 + int(org.label[0])) }

@@ -140,6 +140,16 @@ func (r *Recorder) RecordService(ctx context.Context, store ports.AuditStore, or
 	return r.append(ctx, store, orgID, model.ActorSystem, service, e)
 }
 
+// RecordStaff appends e for orgID with a platform staff member as the actor
+// (a staff override of a setting): the organization sees it in its audit log
+// with the staff actor type (ADR-032 point 2).
+func (r *Recorder) RecordStaff(ctx context.Context, store ports.AuditStore, orgID model.OrgID, staffID string, e Entry) (model.AuditEvent, error) {
+	if orgID == "" || staffID == "" {
+		return model.AuditEvent{}, model.ErrUnauthenticated
+	}
+	return r.append(ctx, store, orgID, model.ActorStaff, staffID, e)
+}
+
 func (r *Recorder) append(ctx context.Context, store ports.AuditStore, orgID model.OrgID, actor model.ActorType, actorID string, entry Entry) (model.AuditEvent, error) {
 	if err := entry.Validate(); err != nil {
 		return model.AuditEvent{}, err

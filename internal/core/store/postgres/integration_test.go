@@ -79,6 +79,7 @@ var tenantTables = []string{
 	"contacts", "audiences", "audience_members", "contact_import_jobs", "schedules", "schedule_slots",
 	"campaigns", "campaign_recipients",
 	"billing_exports", "billing_customers",
+	"organization_settings", "setting_overrides",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -94,7 +95,7 @@ var identityTenantTables = []string{"oauth_grants", "oauth_codes", "oauth_tokens
 var platformTables = []string{
 	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users", "oauth_clients",
 	"webauthn_credentials", "webauthn_challenges",
-	"egress_ips", "ip_warmup_daily", "purged_organizations",
+	"egress_ips", "ip_warmup_daily", "purged_organizations", "platform_settings",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -242,6 +243,18 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 			return err
 		}
 		return tx.Billing.SetBillingCustomer(ctx, org.ID, "cus_"+tag, "memory", org.CreatedAt)
+	}))
+	// organization_settings and setting_overrides: one value and one staff
+	// override of the organization.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		if err := tx.Settings.PutOrganizationSetting(ctx, org.ID, model.OrgSetting{
+			Key: "sending.daily_quota", Value: "500", UpdatedBy: "seed", UpdatedAt: org.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		return tx.Settings.PutSettingOverride(ctx, org.ID, model.SettingOverride{
+			Key: "sending.daily_quota", Value: "900", Reason: "seed", Ticket: "SEED-1", CreatedBy: "seed", CreatedAt: org.CreatedAt,
+		})
 	}))
 	return org.ID, msg, cred
 }

@@ -54,11 +54,11 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | HTTP | `reason` (examples) | Retry? |
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
-| 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
+| 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE`, `SETTING_NOT_EDITABLE` (the catalog does not let organizations change the setting, or a staff override is in force) | No |
 | 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
 | 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `CAMPAIGN_STATE_CONFLICT` (an edit, schedule, pause, resume or cancel the campaign's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
-| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
+| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SETTING_OUT_OF_RANGE` (a setting value outside the plan's allowed range), `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
@@ -469,26 +469,27 @@ A campaign sends one marketing message, rendered from a published marketing temp
 
 The same operations are `CampaignService` in the Mail Core, `Client.CreateCampaign`, `UpdateCampaign`, `ScheduleCampaign` and the rest in `pkg/concord`, and the tools `campaigns.create_draft`, `campaigns.get` and `campaigns.list` ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md)); no tool schedules a campaign. Operations: [runbooks/campaigns.md](./runbooks/campaigns.md).
 
-## 6f. Settings (design, not built yet)
+## 6f. Settings
 
-**Design only: no settings endpoint, RPC, SDK method or tool exists yet.** The decision is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md). Plan limits are read today through `UsageService.GetPlanLimits` ([§6](#6-usage)); they move into the catalog over time.
+The decision is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md). The catalog is built (registry, layered resolution, REST, SDK, `concordctl`, tools). Registered today: `sending.daily_quota` and `sending.mcp_hourly_budget`, which the policy gates read (the plan limit and the organization's own choice, capped by the plan), and the plan-scope entries `mailboxes.max_count`, `mailboxes.storage_bytes` and `retention.max_body_days`, which are shown but no gate enforces yet. Not built: the domain scope, automatic provisioning and the console. Plan limits are also read through `UsageService.GetPlanLimits` ([§6](#6-usage)).
 
-A setting has a dotted `key` (for example `sending.rate_limit_per_minute`), a `category`, a `type`, an allowed `range`, and an effective `value` with its `source`: `default`, `plan`, `organization` or `override`. `source` is an extensible enum ([§2](#2-conventions)).
+A setting has a dotted `key` (for example `sending.daily_quota`), a `category`, a `type`, an allowed `range`, and an effective `value` with its `source`: `default`, `plan`, `organization` or `override`. `source` is an extensible enum ([§2](#2-conventions)).
 
 | Endpoint | Scope | Notes |
 | :--- | :--- | :--- |
 | `GET /v1/settings` | `settings:read` | The effective values the organization may see, grouped by category, each with `source`, `range` and `editable` (whether the caller may change it). `?category=` filters |
 | `GET /v1/settings/{key}` | `settings:read` | One setting. An unknown key, or one the organization may not see, is `404 NOT_FOUND` |
-| `PATCH /v1/settings/{key}` | `settings:write` | Sets the organization's own value: `{"value": 120}`. Needs the organization `admin` or `owner` role, and the value must be within the plan's range. `{"value": null}` returns to the plan's or the default value |
+| `PATCH /v1/settings/{key}` | `settings:write` | Sets the organization's own value: `{"value": 120}`. Needs the `settings:write` scope (the organization `owner` and `admin` roles hold it; `developer` reads), and the value must be within the plan's range. `{"value": null}` returns to the plan's or the default value |
 
 Problem reasons: `SETTING_OUT_OF_RANGE` (422, the value is outside the plan's allowed range; the problem details carry the range), `SETTING_NOT_EDITABLE` (403, the catalog does not let organizations change this key, or a staff override is in force; the details carry the source) and `INVALID_ARGUMENT` (400, wrong type). A change is audited.
 
 **Staff overrides** are not on the REST API. They are `AdminService` RPCs, called only by the staff console ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)):
 
-- `SetSettingOverride(organization_id, key, value, reason, ticket, expires_at)`: `reason` and `ticket` are required, `expires_at` is optional. An override may exceed the plan's range but never removes a hard rule. It is audited with `actor_type = staff` and the organization sees it in its audit log.
-- `ClearSettingOverride(organization_id, key, reason, ticket)`: removes it; the value falls back to the next layer.
+- `SetSettingOverride(org_id, key, value, reason, ticket, expire_time, staff_id)`: `reason` and `ticket` are required, `expire_time` is optional (at most a year ahead; an expired override is ignored). An override may exceed the plan's range but never removes a hard rule. It is audited with `actor_type = staff` and the organization sees it in its audit log.
+- `ClearSettingOverride(org_id, key, reason, ticket, staff_id)`: removes it; the value falls back to the next layer.
+- `GetOrganizationSettings(org_id, key?, staff_id)` shows every layer of an organization's settings, and `SetPlatformSetting(key, value, staff_id)` sets or removes the platform value that replaces the built-in default. While an override is in force, `PATCH /v1/settings/{key}` is `SETTING_NOT_EDITABLE`.
 
-The same operations will be `SettingsService` in the Mail Core, SDK methods in `pkg/concord` (`GetSettings`, `GetSetting`, `UpdateSetting`) and three tools ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#settings-and-credits-tools-design-not-built-yet)): `settings.list` and `settings.get` (risk `read`, scope `settings:read`) and `settings.update` (risk `write`, scope `settings:write`; it sends no mail, and a sensitive setting needs the user's confirmation). **Command line.** `concordctl settings list|get|set|reset` is the organization's command line for the same operations (`set` is `PATCH`, `reset` is `{"value": null}`); it takes the API key and URL like the other `concordctl` commands. Staff use the `concordctl admin` group, which calls `AdminService` as the operator workload: `concordctl admin settings override <org_id> <key> <value> --reason … --ticket … [--expires …]` and `concordctl admin settings clear-override <org_id> <key> --reason … --ticket …`. The parity rule is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6.
+The same operations are `SettingsService` in the Mail Core (`ListSettings`, `GetSetting`, `UpdateSetting`, `ResetSetting`), SDK methods in `pkg/concord` (`ListSettings`, `Settings`, `GetSetting`, `UpdateSetting`, `ResetSetting`) and three tools ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#settings-and-credits-tools-credits-not-built-yet)): `settings.list` and `settings.get` (risk `read`, scope `settings:read`) and `settings.update` (risk `write`, scope `settings:write`; it sends no mail and every call needs the user's confirmation). **Command line.** `concordctl settings list|get|set|reset` is the organization's command line for the same operations (`set` is `PATCH`, `reset` is `{"value": null}`); it reads `CONCORD_API_KEY` and `CONCORD_API_URL`. Staff use the `concordctl admin` group, which calls `AdminService` as the operator workload: `concordctl admin settings show|override|clear-override|platform-set` (`override` takes `--staff`, `--reason`, `--ticket` and `--expires`). A test, `TestEverySettingsRPCHasACommandAndAToolOrAReason`, fails when a setting or a settings RPC has no command or tool and no written exemption ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6). The staff RPCs have no tool: there is no staff MCP server yet.
 
 Plan and usage information stays on the usage endpoints ([§6](#6-usage)); this section does not repeat it.
 

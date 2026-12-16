@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "key"
+  ],
+  "properties": {
+    "key": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "The dotted setting key, for example sending.daily_quota."
+    },
+    "value": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "The new value as text: a number such as 500, true or false, or text such as 1h or a name. It must be of the setting's type and inside its range (see settings.get). Give this or reset, not both."
+    },
+    "reset": {
+      "type": "boolean",
+      "description": "true removes the organization's value, so the plan's value or the default applies again. Give this or value, not both."
+    },
+    "confirm": {
+      "type": "boolean",
+      "description": "Set true only after the user explicitly confirmed the change."
+    }
+  }
+}

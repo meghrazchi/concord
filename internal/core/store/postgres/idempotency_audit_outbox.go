@@ -162,7 +162,7 @@ func (v *view) Release(ctx context.Context, orgID model.OrgID, reservation model
 
 func validActor(a model.ActorType) bool {
 	switch a {
-	case model.ActorCredential, model.ActorMCPToken, model.ActorUser, model.ActorSystem:
+	case model.ActorCredential, model.ActorMCPToken, model.ActorUser, model.ActorSystem, model.ActorStaff:
 		return true
 	default:
 		return false

@@ -34,7 +34,8 @@
 // templates.validate, contacts.upsert, contacts.get, contacts.list,
 // audiences.list, schedules.create, schedules.list, schedules.cancel,
 // campaigns.create_draft, campaigns.get and campaigns.list (no tool schedules
-// or sends a campaign).
+// or sends a campaign), settings.list, settings.get and settings.update
+// (the organization's own settings; staff overrides are not tools).
 // The rest of the documented catalog (emails.get_thread, emails.create_draft)
 // is planned and not registered
 // until the Mail Core exposes the RPCs behind them (Planned).

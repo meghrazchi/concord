@@ -71,6 +71,7 @@ func RunAll(t *testing.T, newDriver TxFactory) {
 	t.Run("CampaignStore", func(t *testing.T) { RunCampaignStoreSuite(t, newStores) })
 	t.Run("ContactStore", func(t *testing.T) { RunContactStoreSuite(t, newStores) })
 	t.Run("TemplateStore", func(t *testing.T) { RunTemplateStoreSuite(t, newStores) })
+	t.Run("SettingsStore", func(t *testing.T) { RunSettingsStoreSuite(t, newStores) })
 	t.Run("BillingStore", func(t *testing.T) { RunBillingStoreSuite(t, newDriver) })
 	t.Run("Lifecycle", func(t *testing.T) { RunLifecycleSuite(t, newDriver) })
 	t.Run("Transactor", func(t *testing.T) { RunTransactorSuite(t, newDriver) })

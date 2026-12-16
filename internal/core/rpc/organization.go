@@ -145,6 +145,7 @@ const AdminService = "concord-admin"
 type AdminHandler struct {
 	uc       OrganizationUseCases
 	tracking TrackingCertificateUseCases
+	settings StaffSettingsUseCases
 	log      *slog.Logger
 }
 
@@ -168,6 +169,14 @@ func NewAdminHandler(uc OrganizationUseCases, log *slog.Logger) *AdminHandler {
 // the call answers NOT_FOUND. It returns h.
 func (h *AdminHandler) WithTrackingCertificates(uc TrackingCertificateUseCases) *AdminHandler {
 	h.tracking = uc
+	return h
+}
+
+// WithSettings turns on the settings RPCs (GetOrganizationSettings,
+// SetSettingOverride, ClearSettingOverride and SetPlatformSetting); without
+// it they answer NOT_FOUND. It returns h.
+func (h *AdminHandler) WithSettings(uc StaffSettingsUseCases) *AdminHandler {
+	h.settings = uc
 	return h
 }
 

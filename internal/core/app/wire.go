@@ -38,6 +38,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/reputation"
 	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/rpc"
+	"github.com/meghrazchi/concord/internal/core/settings"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/template"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
@@ -79,9 +80,13 @@ type Core struct {
 	// Usage reads the usage record (GetUsage, and the day and
 	// month-to-date totals for the quota gate).
 	Usage *metering.Service
-	// Plans is the catalog of plans (internal/core/plan) the quota gate,
-	// GetPlanLimits and SetOrganizationPlan read.
+	// Plans is the catalog of plans (internal/core/plan) the settings
+	// catalog, GetPlanLimits and SetOrganizationPlan read.
 	Plans *plan.Catalog
+	// Settings is the settings catalog (ADR-032): the quota and MCP budget
+	// gates read their limits through it, and SettingsService and the
+	// settings RPCs of AdminService serve it.
+	Settings *settings.Service
 	// BillingExporter reports closed usage days to the billing provider; nil
 	// when CONCORD_BILLING_DRIVER is empty. Start runs it.
 	BillingExporter *billingexport.Exporter
@@ -163,7 +168,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		return nil, err
 	}
 	core := &Core{Credentials: creds, Domains: doms}
-	pol, err := core.buildPolicy(cfg, drivers, reputationEvents(fanout), ids, clk, log)
+	pol, err := core.buildPolicy(cfg, drivers, reputationEvents(fanout), ids, clk, rec, log)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +211,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Usage:         rpc.NewUsageHandler(core.Usage, log),
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 		Templates:     rpc.NewTemplateHandler(templates, log),
+		Settings:      rpc.NewSettingsHandler(core.Settings, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{
@@ -285,12 +291,15 @@ type policyParts struct {
 // that enforces them. Marketing mail without List-Unsubscribe passes only
 // when the platform adds the headers.
 func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationEvents, ids ports.IDGenerator,
-	clk clock.Clock, log *slog.Logger,
+	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) (policyParts, error) {
 	var parts policyParts
 	var err error
 	if c.Plans, err = plan.Default(); err != nil {
 		return parts, fmt.Errorf("app: plans: %w", err)
+	}
+	if c.Settings, err = buildSettings(cfg, drivers, c.Plans, clk, rec, log); err != nil {
+		return parts, err
 	}
 	if parts.unsubHeaders, parts.unsubCodec, err = cfg.unsubscribeHeaders(); err != nil {
 		return parts, err
@@ -305,7 +314,7 @@ func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationE
 	parts.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
 		Limiter: parts.limiter, Scanner: drivers.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: drivers.Meter,
-		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox, Plans: c.Plans,
+		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox, Settings: c.Settings,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 		PlatformUnsubscribe: parts.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,

@@ -128,7 +128,7 @@ func TestConformanceListAndCall(t *testing.T) {
 		"domains.apply_dns", "domains.get", "domains.get_dns_plan", "domains.rotate_dkim", "domains.update_settings", "domains.verify_dns",
 		"emails.search",
 		"inbox.create_alias", "inbox.create_mailbox", "inbox.list_aliases", "inbox.list_inbound_routes", "inbox.list_mailboxes",
-		"messages.get_status", "messages.lint", "schedules.cancel", "schedules.create", "schedules.list", "send.transactional", "suppressions.check", "templates.validate", "usage.get",
+		"messages.get_status", "messages.lint", "schedules.cancel", "schedules.create", "schedules.list", "send.transactional", "settings.get", "settings.list", "settings.update", "suppressions.check", "templates.validate", "usage.get",
 	}, toolNames(t, all))
 
 	dnsOnly := connectClient(t, testEnv, testEnv.fake.AddKey(t, authn.KindLive, "dns:read"), nil)
@@ -400,7 +400,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		assert.Equal(t, "https://mcp.concord.example/mcp", m["resource"])
 		assert.Equal(t, []any{"header"}, m["bearer_methods_supported"])
 		assert.Equal(t, []any{
-			"analytics:read", "campaign:draft", "campaign:read", "contact:read", "contact:write", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "suppression:read", "template:write", "usage:read",
+			"analytics:read", "campaign:draft", "campaign:read", "contact:read", "contact:write", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "settings:read", "settings:write", "suppression:read", "template:write", "usage:read",
 		}, m["scopes_supported"])
 	}
 }

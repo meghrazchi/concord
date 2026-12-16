@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
@@ -110,7 +111,7 @@ func isolationRegistry() map[string]isolationEntry {
 	registry := map[string]isolationEntry{}
 	for _, add := range []func(map[string]isolationEntry){
 		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases, addTemplateCases,
-		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases, addCampaignCases,
+		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases, addCampaignCases, addSettingsCases,
 	} {
 		add(registry)
 	}
@@ -554,5 +555,23 @@ func addCampaignCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.CampaignServiceCancelCampaignProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.campaigns.CancelCampaign, &corev1.CancelCampaignRequest{Id: victim.campaignID})
+	})
+}
+
+// Settings RPCs take no resource ID: every call reads or writes the caller's
+// own organization, so each case is scoped and the victim's quota must not
+// show in the response.
+func addSettingsCases(registry map[string]isolationEntry) {
+	registry[corev1connect.SettingsServiceListSettingsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.settings.ListSettings, &corev1.ListSettingsRequest{})
+	})
+	registry[corev1connect.SettingsServiceGetSettingProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.settings.GetSetting, &corev1.GetSettingRequest{Key: "sending.daily_quota"})
+	})
+	registry[corev1connect.SettingsServiceUpdateSettingProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.settings.UpdateSetting, &corev1.UpdateSettingRequest{Key: "sending.daily_quota", Value: structpb.NewNumberValue(caller.quota())})
+	})
+	registry[corev1connect.SettingsServiceResetSettingProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.settings.ResetSetting, &corev1.ResetSettingRequest{Key: "sending.mcp_hourly_budget"})
 	})
 }
