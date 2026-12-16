@@ -116,11 +116,14 @@ func (l *edgeLimiter) fromShared(d pvalkey.Decision) decision {
 // Requests to a tracking host (links.<domain>) have their own, higher limit:
 // mail providers fetch the open pixel of every message for all their users
 // from a handful of proxy addresses.
-func edgeRateLimit(general, tracking *edgeLimiter, next http.Handler) http.Handler {
+func edgeRateLimit(general, tracking, webhook *edgeLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l := general
-		if isTrackingHost(r.Host) {
+		switch {
+		case isTrackingHost(r.Host):
 			l = tracking
+		case r.URL.Path == billingWebhookPath:
+			l = webhook
 		}
 		d := l.allow(r.Context(), l.scope+remoteHost(r))
 		h := w.Header()

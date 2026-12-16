@@ -20,7 +20,9 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/billing/memory"
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/billingaccount"
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	"github.com/meghrazchi/concord/internal/core/campaign"
 	"github.com/meghrazchi/concord/internal/core/contact"
@@ -30,6 +32,8 @@ import (
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/organization"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/policy/policytest"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
@@ -62,6 +66,7 @@ type isolationStack struct {
 	contacts     corev1connect.ContactServiceClient
 	campaigns    corev1connect.CampaignServiceClient
 	settings     corev1connect.SettingsServiceClient
+	billing      corev1connect.BillingServiceClient
 
 	orgs [2]isolationOrg // A and B
 }
@@ -158,9 +163,12 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	})
 	require.NoError(t, err)
 
+	billingService := newIsolationBilling(t, ident, clk, ids)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: ident.creds,
+		Billing:       rpc.NewBillingHandler(billingService, log),
 		Schedules:     rpc.NewScheduleHandler(scheduleService, scheduleService, log),
 		Contacts:      rpc.NewContactHandler(contactService, log),
 		Campaigns:     rpc.NewCampaignHandler(campaignService, log),
@@ -184,6 +192,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		contacts:     corev1connect.NewContactServiceClient(server.Client(), server.URL),
 		campaigns:    corev1connect.NewCampaignServiceClient(server.Client(), server.URL),
 		settings:     corev1connect.NewSettingsServiceClient(server.Client(), server.URL),
+		billing:      corev1connect.NewBillingServiceClient(server.Client(), server.URL),
 	}
 	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
 	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
@@ -198,7 +207,7 @@ func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handle
 	require.NoError(t, err)
 	front := http.NewServeMux()
 	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService", "SettingsService"} {
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService", "SettingsService", "BillingService"} {
 		front.Handle("/concord.core.v1."+service+"/", own)
 	}
 	return front
@@ -424,3 +433,41 @@ func (s *isolationStack) seedSetting(org *isolationOrg) {
 
 // quota is the daily quota seeded for the organization.
 func (org isolationOrg) quota() float64 { return float64(600 + int(org.label[0])) }
+
+// isolationPlans sells one plan, starter, for card payments.
+const isolationPlans = `
+version: 1
+default_plan: free
+restricted_plan: restricted
+plans:
+  free: {daily_sends: 100, mailboxes: 1, storage_bytes: 1048576, mcp_hourly_budget: 10, max_body_retention_days: 30}
+  restricted: {daily_sends: 5, mailboxes: 1, storage_bytes: 1048576, mcp_hourly_budget: 1, max_body_retention_days: 30}
+  starter:
+    daily_sends: 1000
+    mailboxes: 5
+    storage_bytes: 1048576
+    mcp_hourly_budget: 50
+    max_body_retention_days: 60
+    stripe_prices: {monthly: price_StarterM1}
+`
+
+// newIsolationBilling builds the billing service over the identity stack's
+// store with the memory billing driver; each organization has a customer of
+// its own, so a page opened for one names that customer and no other.
+func newIsolationBilling(t *testing.T, ident *identStack, clk *clock.Manual, ids *idgen.Generator) *billingaccount.Service {
+	t.Helper()
+	stores := ident.store.Stores()
+	plans, err := plan.Parse([]byte(isolationPlans))
+	require.NoError(t, err)
+	recorder := audit.NewRecorder(ids, clk)
+	catalog, err := settings.New(settings.Deps{Settings: stores.Settings, Orgs: stores.Organizations, Tx: ident.store, Audit: recorder, Clock: clk, Plans: plans})
+	require.NoError(t, err)
+	orgs, err := organization.New(organization.Deps{Tx: ident.store, Audit: recorder, Clock: clk, Plans: plans, Invalidator: organization.Invalidators{catalog}})
+	require.NoError(t, err)
+	service, err := billingaccount.New(billingaccount.Deps{
+		Provider: memory.New(), Store: stores.Billing, Orgs: stores.Organizations, Tx: ident.store, Audit: recorder,
+		Plans: plans, PlanSetter: orgs, Settings: catalog, Clock: clk,
+	}, billingaccount.Config{ReturnURL: "https://console.example/billing"})
+	require.NoError(t, err)
+	return service
+}

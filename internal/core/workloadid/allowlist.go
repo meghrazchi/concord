@@ -294,6 +294,11 @@ var allowList = map[string][]Workload{
 	corev1connect.TemplateServicePublishVersionProcedure:       {API},
 	corev1connect.TemplateServiceDeleteTemplateProcedure:       {API},
 
+	// BillingService
+	corev1connect.BillingServiceCreateCheckoutSessionProcedure:   {API},
+	corev1connect.BillingServiceCreatePortalSessionProcedure:     {API},
+	corev1connect.AdminServiceSyncBillingPaymentMethodsProcedure: {Operator},
+	corev1connect.EdgeServiceHandleBillingWebhookProcedure:       {APIEdge},
 	// UsageService
 	corev1connect.UsageServiceGetUsageProcedure:      {API, MCP},
 	corev1connect.UsageServiceGetPlanLimitsProcedure: {API, MCP},

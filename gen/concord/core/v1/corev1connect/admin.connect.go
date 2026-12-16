@@ -69,6 +69,9 @@ const (
 	// AdminServiceResolveDomainDisputeProcedure is the fully-qualified name of the AdminService's
 	// ResolveDomainDispute RPC.
 	AdminServiceResolveDomainDisputeProcedure = "/concord.core.v1.AdminService/ResolveDomainDispute"
+	// AdminServiceSyncBillingPaymentMethodsProcedure is the fully-qualified name of the AdminService's
+	// SyncBillingPaymentMethods RPC.
+	AdminServiceSyncBillingPaymentMethodsProcedure = "/concord.core.v1.AdminService/SyncBillingPaymentMethods"
 )
 
 // AdminServiceClient is a client for the concord.core.v1.AdminService service.
@@ -141,6 +144,12 @@ type AdminServiceClient interface {
 	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
 	// the domain to take has mailboxes, aliases or inbound routes.
 	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
+	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+	// to the billing provider, one configuration per plan, and reports the
+	// plans whose configuration differed. With dry_run nothing changes. It is
+	// idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// billing; UNAVAILABLE when the provider fails.
+	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
 
 // NewAdminServiceClient constructs a client for the concord.core.v1.AdminService service. By
@@ -226,6 +235,12 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
 			connect.WithClientOptions(opts...),
 		),
+		syncBillingPaymentMethods: connect.NewClient[v1.SyncBillingPaymentMethodsRequest, v1.SyncBillingPaymentMethodsResponse](
+			httpClient,
+			baseURL+AdminServiceSyncBillingPaymentMethodsProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SyncBillingPaymentMethods")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -243,6 +258,7 @@ type adminServiceClient struct {
 	listDomainDisputes           *connect.Client[v1.ListDomainDisputesRequest, v1.ListDomainDisputesResponse]
 	getDomainDispute             *connect.Client[v1.GetDomainDisputeRequest, v1.GetDomainDisputeResponse]
 	resolveDomainDispute         *connect.Client[v1.ResolveDomainDisputeRequest, v1.ResolveDomainDisputeResponse]
+	syncBillingPaymentMethods    *connect.Client[v1.SyncBillingPaymentMethodsRequest, v1.SyncBillingPaymentMethodsResponse]
 }
 
 // SuspendOrganization calls concord.core.v1.AdminService.SuspendOrganization.
@@ -303,6 +319,11 @@ func (c *adminServiceClient) GetDomainDispute(ctx context.Context, req *connect.
 // ResolveDomainDispute calls concord.core.v1.AdminService.ResolveDomainDispute.
 func (c *adminServiceClient) ResolveDomainDispute(ctx context.Context, req *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
 	return c.resolveDomainDispute.CallUnary(ctx, req)
+}
+
+// SyncBillingPaymentMethods calls concord.core.v1.AdminService.SyncBillingPaymentMethods.
+func (c *adminServiceClient) SyncBillingPaymentMethods(ctx context.Context, req *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error) {
+	return c.syncBillingPaymentMethods.CallUnary(ctx, req)
 }
 
 // AdminServiceHandler is an implementation of the concord.core.v1.AdminService service.
@@ -375,6 +396,12 @@ type AdminServiceHandler interface {
 	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
 	// the domain to take has mailboxes, aliases or inbound routes.
 	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
+	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+	// to the billing provider, one configuration per plan, and reports the
+	// plans whose configuration differed. With dry_run nothing changes. It is
+	// idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// billing; UNAVAILABLE when the provider fails.
+	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
 
 // NewAdminServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -456,6 +483,12 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
 		connect.WithHandlerOptions(opts...),
 	)
+	adminServiceSyncBillingPaymentMethodsHandler := connect.NewUnaryHandler(
+		AdminServiceSyncBillingPaymentMethodsProcedure,
+		svc.SyncBillingPaymentMethods,
+		connect.WithSchema(adminServiceMethods.ByName("SyncBillingPaymentMethods")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.AdminService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AdminServiceSuspendOrganizationProcedure:
@@ -482,6 +515,8 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceGetDomainDisputeHandler.ServeHTTP(w, r)
 		case AdminServiceResolveDomainDisputeProcedure:
 			adminServiceResolveDomainDisputeHandler.ServeHTTP(w, r)
+		case AdminServiceSyncBillingPaymentMethodsProcedure:
+			adminServiceSyncBillingPaymentMethodsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -537,4 +572,8 @@ func (UnimplementedAdminServiceHandler) GetDomainDispute(context.Context, *conne
 
 func (UnimplementedAdminServiceHandler) ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ResolveDomainDispute is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SyncBillingPaymentMethods is not implemented"))
 }

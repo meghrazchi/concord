@@ -68,6 +68,8 @@ type Services struct {
 	Webhooks corev1connect.WebhookServiceHandler
 	// Usage serves UsageService.
 	Usage corev1connect.UsageServiceHandler
+	// Billing serves BillingService.
+	Billing corev1connect.BillingServiceHandler
 	// Reputation serves ReputationService.
 	Reputation corev1connect.ReputationServiceHandler
 	// DNSProviders serves DNSProviderService (with its own write deadline,
@@ -336,6 +338,9 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	}
 	if services.Webhooks != nil {
 		mux.Handle(corev1connect.NewWebhookServiceHandler(services.Webhooks, all...))
+	}
+	if services.Billing != nil {
+		mux.Handle(corev1connect.NewBillingServiceHandler(services.Billing, all...))
 	}
 	if services.Usage != nil {
 		mux.Handle(corev1connect.NewUsageServiceHandler(services.Usage, all...))

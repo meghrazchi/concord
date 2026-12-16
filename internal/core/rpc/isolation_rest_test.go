@@ -241,6 +241,8 @@ func restCases() []restCase {
 		restRoute("GET", "/v1/settings/{key}", settingArgs, scoped),
 		restRoute("PATCH", "/v1/settings/{key}", settingArgs, scoped).withBody(`{"value": 700}`),
 		restRoute("GET", "/v1/usage", noArgs, scoped),
+		restRoute("POST", "/v1/billing/checkout", noArgs, scoped).withBody(`{"plan":"starter"}`),
+		restRoute("POST", "/v1/billing/portal", noArgs, scoped),
 		restRoute("GET", "/v1/reputation", noArgs, scoped),
 
 		// Contacts and audiences.

@@ -1060,6 +1060,27 @@
         }
       }
     },
+    "/v1/billing/checkout": {
+      "post": {
+        "operationId": "createCheckout", "summary": "Open the billing provider's hosted checkout for a plan (billing:write)",
+        "description": "Returns the URL of the billing provider's hosted checkout, where the organization subscribes to a plan or changes it. Concord never sees a card or a bank account: the page is the provider's, and the organization's plan changes only when the provider reports the result. The URL is single-use and expires shortly; open it at once and do not store it. The payment methods offered come from the plan's `billing.payment_methods` setting, or, when staff arranged other terms for the organization, from its own. `422 BILLING_NOT_ENABLED` means this deployment has no hosted billing, `422 PLAN_NOT_PURCHASABLE` that the plan has no price for the interval, and `409 BILLING_BY_INVOICE` that the organization pays by invoice only, which staff arrange. Not an agent action: there is no MCP tool for it.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutRequest" } } } },
+        "responses": {
+          "200": { "description": "The hosted checkout", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingSession" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/billing/portal": {
+      "post": {
+        "operationId": "createPortal", "summary": "Open the billing provider's hosted customer portal (billing:write)",
+        "description": "Returns the URL of the billing provider's hosted customer portal, where the organization adds and removes saved payment methods, picks the default one and reads its invoices. The URL expires shortly; open it at once and do not store it. `422 BILLING_NOT_ENABLED` means this deployment has no hosted billing. Not an agent action: there is no MCP tool for it.",
+        "responses": {
+          "200": { "description": "The hosted portal", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingSession" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/reputation": {
       "get": {
         "operationId": "getReputation", "summary": "Sending reputation: circuit breakers and volume hold (analytics:read)",
@@ -2143,6 +2164,17 @@
       "SettingPage": {
         "type": "object", "required": ["data", "next_cursor"],
         "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Setting" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CheckoutRequest": {
+        "type": "object", "required": ["plan"], "additionalProperties": false,
+        "properties": {
+          "plan": { "type": "string", "maxLength": 64, "description": "The plan name from the catalog, for example growth." },
+          "interval": { "type": "string", "enum": ["monthly", "yearly"], "default": "monthly", "description": "The billing interval." }
+        }
+      },
+      "BillingSession": {
+        "type": "object", "required": ["url"],
+        "properties": { "url": { "type": "string", "format": "uri", "description": "The provider's hosted page. Single-use and short-lived." } }
       },
       "UpdateSettingRequest": {
         "type": "object", "required": ["value"], "additionalProperties": false,

@@ -115,6 +115,7 @@ type API struct {
 	webhooks     corev1connect.WebhookServiceClient
 	templates    corev1connect.TemplateServiceClient
 	usage        corev1connect.UsageServiceClient
+	billing      corev1connect.BillingServiceClient
 	reputation   corev1connect.ReputationServiceClient
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
@@ -151,6 +152,7 @@ func New(opts Options) (*API, error) {
 		webhooks:     corev1connect.NewWebhookServiceClient(httpClient, base),
 		templates:    corev1connect.NewTemplateServiceClient(httpClient, base),
 		usage:        corev1connect.NewUsageServiceClient(httpClient, base),
+		billing:      corev1connect.NewBillingServiceClient(httpClient, base),
 		reputation:   corev1connect.NewReputationServiceClient(httpClient, base),
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
@@ -318,6 +320,8 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/settings/{key}", a.getSetting},
 		{"PATCH", "/v1/settings/{key}", a.updateSetting},
 		{"GET", "/v1/usage", a.getUsage},
+		{"POST", "/v1/billing/checkout", a.createCheckout},
+		{"POST", "/v1/billing/portal", a.createPortal},
 		{"GET", "/v1/reputation", a.getReputation},
 	}
 }

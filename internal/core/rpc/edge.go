@@ -66,6 +66,7 @@ type EdgeHandler struct {
 	client  MailClientUseCases
 	track   TrackingUseCases
 	confirm ContactConfirmUseCases
+	billing BillingWebhookUseCases
 	log     *slog.Logger
 }
 

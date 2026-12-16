@@ -43,6 +43,7 @@ type fakeEdgeCore struct {
 	auth         []string
 	domains      []string
 	tracking     []*corev1.TrackingRequest
+	webhooks     []*corev1.HandleBillingWebhookRequest
 	destination  string
 	err          error
 }
@@ -100,6 +101,23 @@ func (f *fakeEdgeCore) ConfirmContact(_ context.Context, request *connect.Reques
 	f.confirmed = append(f.confirmed, request.Msg.GetToken())
 	return connect.NewResponse(&corev1.ConfirmContactResponse{AlreadyConfirmed: len(f.confirmed) > 1}), nil
 }
+
+// HandleBillingWebhook accepts the signature "t=1,v1=good" and refuses any
+// other with INVALID_ARGUMENT, as the core does for one that does not verify.
+func (f *fakeEdgeCore) HandleBillingWebhook(_ context.Context, r *connect.Request[corev1.HandleBillingWebhookRequest]) (*connect.Response[corev1.HandleBillingWebhookResponse], error) {
+	if err := f.record(r.Header()); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.webhooks = append(f.webhooks, r.Msg)
+	f.mu.Unlock()
+	if r.Msg.GetSignature() != goodSignature {
+		return nil, connect.NewError(connect.CodeInvalidArgument, nil)
+	}
+	return connect.NewResponse(&corev1.HandleBillingWebhookResponse{EventType: "payment_failed", Outcome: "applied"}), nil
+}
+
+const goodSignature = "t=1,v1=good"
 
 func (f *fakeEdgeCore) GetMTASTSPolicy(_ context.Context, r *connect.Request[corev1.GetMTASTSPolicyRequest]) (*connect.Response[corev1.GetMTASTSPolicyResponse], error) {
 	if err := f.record(r.Header()); err != nil {
