@@ -56,7 +56,7 @@ This directory records every significant architecture and tooling decision behin
 
 | ADR | Title | Status | Summary |
 | :--- | :--- | :--- | :--- |
-| [ADR-007](./ADR-007-web-ui-react19-vite-pwa-and-mjml.md) | React 19 PWA + Tailwind + MJML | Accepted | Static code-split PWA, < 85 KB entry. |
+| [ADR-007](./ADR-007-web-ui-react19-vite-pwa-and-mjml.md) | React 19 PWA + Tailwind + MJML | Accepted | Static code-split PWA, < 85 KB entry. Consoles built with Next.js as a static export (addendum 2026-12-16, design). |
 
 ### Delivery, operations & security
 

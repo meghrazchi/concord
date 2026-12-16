@@ -84,3 +84,23 @@ The `owner` sees every menu. The `admin` sees every menu and can do everything e
 **Hiding a menu is convenience.** The Mail Core enforces the scopes on every call, so a hidden menu is not a protection and a visible one grants nothing.
 
 **Settings pages render from the catalog** ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md)): a page lists the settings of its category with their effective value, source, range and whether the member may change it. A new setting appears without UI work. A value set by a staff override is shown as such, read-only.
+
+## Addendum (2026-12-16): the consoles use Next.js as a static export
+
+**Design, not built yet.** `web/` does not exist. This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
+
+**Decision.** The organization console with webmail and the staff console ([ADR-026](./ADR-026-platform-admin-plane-and-abuse-desk.md)) are built with Next.js (App Router) and React 19 with `output: 'export'`. The build produces plain files that the edge serves. Every data call goes to the Go API. There is no Node server in production.
+
+- **Not available, so not used:** middleware, server actions, server-side rendering, API routes, ISR and the image optimization server. Images use a build-time step or are unoptimized.
+- **Security.**
+  - Passkey MFA for sign-in.
+  - Sessions in `HttpOnly`, `Secure`, `SameSite=Strict` cookies; no tokens in `localStorage` or `sessionStorage`.
+  - A strict CSP with script hashes produced at build time, no `unsafe-inline` and no `unsafe-eval`.
+  - Trusted Types.
+  - No third-party scripts, and Subresource Integrity where possible.
+  - The staff console is on its own origin behind Zero Trust.
+- **Performance.** Route-based code splitting and the PWA service worker stay. The exit criteria stay: entry under 90 KB gzipped and Lighthouse at least 95, measured on the first page. If the Next.js runtime makes 90 KB impossible, the limit is changed by a recorded decision, not silently. axe WCAG 2.2 AA in CI is unchanged.
+
+**Rejected: Next.js with a Node server.** It adds a server that holds sessions and a larger attack surface. The 2025 middleware authorization bypass and the React Server Components remote code execution affected that mode. A static export has neither.
+
+**Consequences.** Whatever needs a server (session checks, redirects by role) is done by the Go API and by the client. The console's menus and settings pages already follow that ([addendum above](#addendum-2026-12-16-the-organization-consoles-menus)).
