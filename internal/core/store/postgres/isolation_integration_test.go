@@ -68,9 +68,10 @@ func TestEveryTenantTableIsIsolatedInSQL(t *testing.T) {
 				requireDeniedOrNoop(t, err, statement)
 			}
 
-			// Insert a copy of A's row while bound to B: WITH CHECK refuses it.
+			// Insert a copy of A's row while bound to B: WITH CHECK refuses it. OVERRIDING SYSTEM VALUE lets the copy carry a
+			// GENERATED ALWAYS identity column (credit_ledger.seq) so the refusal tested is the policy's, not the column's.
 			err := inTenant(t, app, orgB, func(tx pgx.Tx) error {
-				_, execErr := tx.Exec(t.Context(), "INSERT INTO "+quoted+" SELECT * FROM jsonb_populate_record(NULL::"+quoted+", $1::jsonb)", rowOfA)
+				_, execErr := tx.Exec(t.Context(), "INSERT INTO "+quoted+" OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::"+quoted+", $1::jsonb)", rowOfA)
 				return execErr
 			})
 			requireSQLState(t, err, "inserting A's row as B")
