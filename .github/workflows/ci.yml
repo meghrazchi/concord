@@ -425,8 +425,8 @@ jobs:
       - run: pnpm lint && pnpm typecheck && pnpm test --coverage
       # The static export, its Content-Security-Policy and Subresource Integrity hashes.
       - run: pnpm build
-      # Entry JavaScript against ADR-007 (90 KB gzipped): fails on growth past
-      # web/size-baseline.json and warns while the budget itself is exceeded.
+      # Entry JavaScript against ADR-007 (150 KB gzipped): fails over the
+      # budget and on growth past web/size-baseline.json.
       - run: pnpm size
       # Every page under axe (WCAG 2.2 AA), the CSP and Trusted Types, against
       # a fake origin that serves out/ with the generated headers.
