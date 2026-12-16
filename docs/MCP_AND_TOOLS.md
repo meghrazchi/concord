@@ -120,9 +120,9 @@ The `inbox.*` tools resolve a domain name through the DNS service, which needs `
 
 Inbound routes can be listed but not created or deleted by an agent. A route posts every matching message, with its full text and attachments, to any public HTTPS URL, so an agent that could create one (for example after reading a prompt-injected email) could forward a domain's mail to an attacker. Deleting a route silently stops delivery to the application that relies on it. Both stay with people: the REST API, the SDK and the console ([API.md §4](./API.md#inbound-routes)).
 
-### Settings and credits tools (credits not built yet)
+### Settings and credits tools
 
-The three `settings.*` tools are in the registry; `credits.get` is not ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6, [API.md §6f](./API.md#6f-settings)). They are for organizations. Staff tools are a separate server ([below](#staff-tools-design-not-built-yet)).
+The three `settings.*` tools and `credits.get` are in the registry ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6, [API.md §6f](./API.md#6f-settings)). They are for organizations. Staff tools are a separate server ([below](#staff-tools-design-not-built-yet)).
 
 | Tool | Scope | Risk | Input (summary) | Output (summary) |
 | :--- | :--- | :--- | :--- | :--- |
