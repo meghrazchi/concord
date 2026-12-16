@@ -201,6 +201,10 @@ fi
 if touches '^deploy/observability/|^docs/runbooks/|^scripts/check-observability\.sh$|^scripts/hooks/tool\.sh$|^Makefile$|(^|/)(internal|cmd|pkg)/.*\.go$'; then
   step "observability (rules, runbooks, metric names, promtool, collector)" "$root/scripts/check-observability.sh"
 fi
+if touches '^web/|^\.github/workflows/ci\.yml$'; then
+  # The same checks as CI's web job (Lighthouse only when CHROME_PATH is set).
+  step "web console (lint, types, unit tests, build, size, e2e + axe)" make -C "$root" web-check
+fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi
