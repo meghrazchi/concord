@@ -426,7 +426,8 @@ secretEnv:
     key: token
   # Stripe (CONCORD_BILLING_DRIVER=stripe; docs/OPERATIONS.md "Stripe webhook
   # secret rotation"): a restricted API key and the webhook endpoint's signing
-  # secret (several, comma-separated, while it is being rotated). Never in dev.
+  # secret (several, comma-separated, while it is being rotated). Rendered only
+  # when env.CONCORD_BILLING_DRIVER is "stripe" (templates/core.yaml).
   CONCORD_STRIPE_API_KEY:
     secretName: concord-core-stripe
     key: api_key

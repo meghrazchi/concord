@@ -64,6 +64,16 @@ conform() { # conform <label> <file>
     { fail "kubeconform failed: $1"; cat "$work/kc.out" >&2; }
 }
 
+# stripe_opt_in <label> <rendered file> <on|off>: the core chart renders the
+# Stripe ExternalSecret and CONCORD_STRIPE_* variables only with
+# CONCORD_BILLING_DRIVER=stripe, so an environment that has not switched
+# Stripe on never depends on OpenBao concord/shared/stripe.
+stripe_opt_in() {
+  local label="$1" file="$2" want="$3" found=off
+  grep -Eq 'concord-core-stripe|CONCORD_STRIPE_' "$file" && found=on
+  [[ "$found" == "$want" ]] || fail "$label: Stripe secrets are $found, want $want (the core chart must render them only with CONCORD_BILLING_DRIVER=stripe)"
+}
+
 # --- 1. every chart with its defaults and ci/ values ------------------------
 for c in deploy/charts/*/; do
   c="${c%/}"
@@ -83,6 +93,7 @@ for c in deploy/charts/*/; do
     helm lint --strict "${args[@]}" >/dev/null || fail "helm lint failed: $label"
     if helm template lint "${args[@]}" --namespace concord >"$work/out.yaml"; then
       conform "$label" "$work/out.yaml"
+      [[ "$c" != deploy/charts/concord-core ]] || stripe_opt_in "$label" "$work/out.yaml" "$([[ "$v" == */stripe-values.yaml ]] && echo on || echo off)"
     else
       fail "helm template failed: $label"
     fi
@@ -250,6 +261,11 @@ for envdir in deploy/gitops/envs/*/; do
       fail "helm template failed: $env/$name"; continue
     fi
     conform "$env/$name" "$out"
+    if [[ "$name" == concord-core ]]; then
+      stripe_on=off
+      grep -A1 'name: CONCORD_BILLING_DRIVER' "$out" | grep -Eq 'value: "?stripe"?$' && stripe_on=on
+      stripe_opt_in "$env/$name" "$out" "$stripe_on"
+    fi
     cp "$out" "$endpoints/$ns@$name.yaml"
     # Admission sees pods, not their controllers: lift each pod template
     # into a Pod in the destination namespace for the kyverno CLI.

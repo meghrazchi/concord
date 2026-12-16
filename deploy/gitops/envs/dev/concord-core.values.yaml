@@ -28,18 +28,15 @@ env:
   CONCORD_CLAMD_ADDR: ""
 
 # The relay needs no KumoMTA token; nothing on the dev cluster checks DNSBLs;
-# billing is off (no Stripe account behind dev, CONCORD_BILLING_DRIVER stays
-# empty).
+# billing is off (CONCORD_BILLING_DRIVER stays empty, so the chart renders no
+# Stripe secret).
 secretEnv:
   CONCORD_KUMOMTA_TOKEN: null
   CONCORD_SPAMHAUS_DQS_KEY: null
-  CONCORD_STRIPE_API_KEY: null
-  CONCORD_STRIPE_WEBHOOK_SECRET: null
 externalSecrets:
   secrets:
     concord-core-kumomta: null
     concord-core-dnsbl: null
-    concord-core-stripe: null
 
 replicaCount: 1
 autoscaling:
