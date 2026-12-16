@@ -94,3 +94,14 @@ POST /v1/suppressions removed the enum constraint from the `reason` response pro
 POST /v1/tools/{name}:invoke removed the enum constraint from the `reason` response property for the response status `default`
 POST /v1/webhooks removed the enum constraint from the `reason` response property for the response status `default`
 POST /v1/webhooks/deliveries/{id}/replay removed the enum constraint from the `reason` response property for the response status `default`
+
+# reason: the webhook event type becomes an extensible enum (x-extensible-enum),
+# one time, like the problem `reason`. It lists the same known event types, but
+# oasdiff reports the closed enum as removed wherever the type is returned.
+# Safe: docs/API.md tells clients to treat an unknown enum value as "other",
+# and event types grow (the domain claim events are the first new ones since
+# the last release). From now on a new event type needs no entry here.
+GET /v1/webhooks removed the enum constraint from the `data/items/events/items` response property for the response status `200`
+POST /v1/webhooks removed the enum constraint from the `endpoint/events/items` response property for the response status `201`
+POST /v1/webhooks/deliveries/{id}/replay removed the enum constraint from the `event_type` response property for the response status `202`
+GET /v1/webhooks/{id}/deliveries removed the enum constraint from the `data/items/event_type` response property for the response status `200`

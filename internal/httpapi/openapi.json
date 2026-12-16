@@ -1672,7 +1672,7 @@
       },
       "WebhookEventType": {
         "type": "string",
-        "enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "domain.released", "domain.taken_over", "domain.ownership_lost", "sending.paused", "sending.resumed"]
+        "x-extensible-enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "domain.released", "domain.taken_over", "domain.ownership_lost", "sending.paused", "sending.resumed"]
       },
       "InboundSettings": {
         "type": "object", "required": ["domain_id", "enabled"],

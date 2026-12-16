@@ -33,7 +33,7 @@ Authorization: Bearer concord_live_8f92a1…
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |
 | Versioning | `/v1` changes only for breaking changes. Deprecated endpoints send `Deprecation` and `Sunset` headers for at least 12 months |
-| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` already does (a new code needs no entry) |
+| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` and the webhook event type already do (a new code or event type needs no entry) |
 | Limits | 1 MB JSON body; 50 recipients per send call; 40 MB per attachment upload; 25 MB total message size by default |
 
 ### Errors
