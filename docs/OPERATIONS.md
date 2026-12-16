@@ -393,6 +393,15 @@ Every secret a Concord pod reads is an ExternalSecret against OpenBao ([DEPLOYME
 
 Maintenance that can affect customers is announced on the status page 72 h ahead. Zero-downtime is the default; a maintenance window is the exception and needs an incident commander.
 
+### Stripe webhook secret rotation (design, not built yet)
+
+The Stripe driver does not exist yet ([ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-stripe-is-the-billing-provider)). The secrets are in OpenBao `concord/shared/stripe`, keys `api_key` and `webhook_secret`. Stripe signs a webhook with every endpoint secret that is valid, so the rotation has no gap:
+
+1. In the Stripe dashboard, roll the endpoint's signing secret and keep the old one valid for a day (Stripe's "expire in" option).
+2. Write the new `webhook_secret` in OpenBao, then bump `secretsRevision` in the values of the service that serves the webhook endpoint ([Rotating secrets](#rotating-secrets)).
+3. Watch for webhook signature failures (`ErrInvalidSignature`) until the pods run on the new secret. Stripe retries a failed delivery, so no event is lost.
+4. After a day, let the old secret expire in Stripe. Rotate `api_key` the same way: create a new restricted key, update OpenBao, roll the pods, then revoke the old key. A failed export pass after a rotation means the old key was revoked first.
+
 ## 5. Access, break-glass & staff actions
 
 - **Normal operation needs no cluster access.** Changes go through Git; diagnosis goes through Grafana.
@@ -401,6 +410,37 @@ Maintenance that can affect customers is announced on the status page 72 h ahead
 - **Break-glass:** a sealed cluster-admin credential lives in OpenBao. Reading it requires two approvers, pages the whole team, expires after 1 h, and triggers a mandatory review. Talos has no SSH; node access is the Talos API with the same controls.
 - **Customer data:** staff see tenant data only through the staff console with a `staff_access_grants` row (reason, ticket, ≤ 4 h, read-only by default). The tenant sees these entries in its own audit log ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
 - Access is reviewed quarterly by an automated report of who holds which role.
+
+### Setting overrides (design, not built yet)
+
+The settings catalog and the staff console are not built; this is the intended procedure ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md), [ADR-026 addendum](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-the-staff-consoles-menus-overrides-and-domain-disputes)).
+
+1. Open the organization in the Tenants menu of the staff console and pick the setting. Only a role that the catalog allows for that key can change it (the `admin` role for all).
+2. Enter the value, the reason, the ticket reference and, where it should end, an expiry. An override with no reason or ticket is refused. Prefer an expiry: an override without one stays until staff clear it.
+3. The core writes the override and an `audit_logs` row with `actor_type = staff` in one transaction. The organization sees the row in its audit log and sees the setting's source as `override`.
+4. The alert on an `AdminService` call without a matching audit row ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)) covers the override RPCs. When it fires, treat it as an incident: find the call, check the audit trail and write an incident review.
+5. To end an override early, clear it in the same view (reason and ticket again). An expired override falls back by itself.
+
+Overrides never remove a hard rule, so a request to switch off policy gates, unsubscribe handling or suppression is refused, not escalated.
+
+### Resolving a domain dispute (design, not built yet)
+
+Rules: [DNS.md, Domain claiming](./DNS.md#domain-claiming-design-not-built-yet). Staff with the `abuse` or `admin` role work disputes in the Domains and disputes menu.
+
+1. Record the ticket and ask both organizations for evidence. For each side, issue a fresh ownership token and ask them to publish it at `_concord.<domain>` (TXT, or the CNAME form).
+2. Check the records through the normal verifier. The side whose token verifies on the zone's authoritative nameservers owns the domain. If both verify, or neither does, ask for more evidence; do not guess.
+3. Record the decision in the console with the ticket. The core moves the domain, pauses the loser's domain if it was verified, and writes an audit row for both organizations. Mailboxes, aliases and inbound routes on the lost domain stop working until the organization removes them ([DNS.md](./DNS.md#2-customer-domain-lifecycle-mail-core-reconciler-and-provider-writes)).
+4. Tell both organizations. Keep the evidence reference with the case for the retention of abuse case evidence ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)).
+
+### Granting and correcting credits (design, not built yet)
+
+Decision: [ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). Only the staff `admin` role can grant or reverse.
+
+1. In the Credits tab of the organization's Tenants view, choose Grant. Enter the amount (in the smallest currency unit), the reason, the ticket reference and, optionally, an expiry. A grant above `billing.max_gift_credit_per_grant` is refused.
+2. The core inserts a `gift` row in `credit_ledger` and an `audit_logs` row with `actor_type = staff`, in one transaction. The organization sees both in its Billing and usage menu and its audit log.
+3. **A mistake is never edited.** The table rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role. To correct a grant, choose Reverse on the entry, with a reason and ticket. This inserts a `reversal` entry that references the original.
+4. The alert on a ledger row from staff without a matching audit row uses the pattern of ADR-026.
+5. The nightly reconciliation compares the ledger balance with Stripe; a difference is a billing incident (see [Billing export and reconciliation](#billing-export-and-reconciliation)).
 
 ## 6. Capacity & cost
 
