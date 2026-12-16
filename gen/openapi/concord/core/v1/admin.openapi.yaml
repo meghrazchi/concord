@@ -2,6 +2,86 @@ openapi: 3.1.0
 info:
   title: concord.core.v1
 paths:
+  /concord.core.v1.AdminService/ClearSettingOverride:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ClearSettingOverride
+      description: |-
+        ClearSettingOverride removes a staff override; the value falls back to
+         the next layer. Reason and ticket are required. Clearing an override that
+         does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+         INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+      operationId: concord.core.v1.AdminService.ClearSettingOverride
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ClearSettingOverrideRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ClearSettingOverrideResponse'
+  /concord.core.v1.AdminService/GetOrganizationSettings:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: GetOrganizationSettings
+      description: |-
+        GetOrganizationSettings returns the effective value, source and any
+         staff override of an organization's settings (ADR-032), every setting
+         including the ones organizations cannot see; key limits it to one. Any
+         staff role may read. Errors: NOT_FOUND (organization or key).
+      operationId: concord.core.v1.AdminService.GetOrganizationSettings
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetOrganizationSettingsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetOrganizationSettingsResponse'
   /concord.core.v1.AdminService/RestoreOrganization:
     post:
       tags:
@@ -165,6 +245,89 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.SetOrganizationPlanResponse'
+  /concord.core.v1.AdminService/SetPlatformSetting:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SetPlatformSetting
+      description: |-
+        SetPlatformSetting sets the platform value of a setting, which replaces
+         the catalog default for every organization (the plan's value still wins
+         over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+         SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+      operationId: concord.core.v1.AdminService.SetPlatformSetting
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SetPlatformSettingRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SetPlatformSettingResponse'
+  /concord.core.v1.AdminService/SetSettingOverride:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SetSettingOverride
+      description: |-
+        SetSettingOverride makes a staff override of one organization's setting:
+         it may exceed the plan's range but stays inside the setting's own range,
+         needs a reason and a ticket, and may expire. It is audited in the
+         organization's log with actor_type staff. The staff role must be one the
+         catalog allows for the setting (admin). Errors: NOT_FOUND;
+         INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+         setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+      operationId: concord.core.v1.AdminService.SetSettingOverride
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SetSettingOverrideRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SetSettingOverrideResponse'
   /concord.core.v1.AdminService/SuspendOrganization:
     post:
       tags:
@@ -208,6 +371,46 @@ paths:
                 $ref: '#/components/schemas/concord.core.v1.SuspendOrganizationResponse'
 components:
   schemas:
+    concord.core.v1.ClearSettingOverrideRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        reason:
+          type: string
+          title: reason
+          description: Why; required.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the audit log (optional).
+      title: ClearSettingOverrideRequest
+      additionalProperties: false
+      description: ClearSettingOverrideRequest names the override to remove.
+    concord.core.v1.ClearSettingOverrideResponse:
+      type: object
+      properties:
+        setting:
+          title: setting
+          description: The setting.
+          $ref: '#/components/schemas/concord.core.v1.StaffSetting'
+      title: ClearSettingOverrideResponse
+      additionalProperties: false
+      description: ClearSettingOverrideResponse returns the setting after the change.
     concord.core.v1.DKIMMode:
       type: string
       title: DKIMMode
@@ -279,6 +482,36 @@ components:
         - DOMAIN_STATUS_PAUSED
         - DOMAIN_STATUS_SUSPENDED
       description: DomainStatus is the lifecycle state of a domain.
+    concord.core.v1.GetOrganizationSettingsRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the audit trail.
+        key:
+          type: string
+          title: key
+          description: One setting's key; empty returns every setting.
+      title: GetOrganizationSettingsRequest
+      additionalProperties: false
+      description: GetOrganizationSettingsRequest names the organization.
+    concord.core.v1.GetOrganizationSettingsResponse:
+      type: object
+      properties:
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.StaffSetting'
+          title: settings
+          description: The settings, ordered by key.
+      title: GetOrganizationSettingsResponse
+      additionalProperties: false
+      description: GetOrganizationSettingsResponse returns the settings.
     concord.core.v1.Organization:
       type: object
       properties:
@@ -421,6 +654,251 @@ components:
       title: SetOrganizationPlanResponse
       additionalProperties: false
       description: SetOrganizationPlanResponse returns the organization.
+    concord.core.v1.SetPlatformSettingRequest:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        value:
+          title: value
+          description: The value; null removes the platform value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the logs (optional).
+      title: SetPlatformSettingRequest
+      additionalProperties: false
+      description: SetPlatformSettingRequest sets a platform value.
+    concord.core.v1.SetPlatformSettingResponse:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        value:
+          title: value
+          description: The platform value, or the catalog default when none is set.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        platformValueSet:
+          type: boolean
+          title: platform_value_set
+          description: Whether staff set a platform value.
+      title: SetPlatformSettingResponse
+      additionalProperties: false
+      description: SetPlatformSettingResponse returns the platform value now in force.
+    concord.core.v1.SetSettingOverrideRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        value:
+          title: value
+          description: The overriding value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        reason:
+          type: string
+          title: reason
+          description: Why; required.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        expireTime:
+          title: expire_time
+          description: When the override stops applying (within a year); unset for
+            none.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the audit log (optional).
+      title: SetSettingOverrideRequest
+      additionalProperties: false
+      description: SetSettingOverrideRequest is a staff override.
+    concord.core.v1.SetSettingOverrideResponse:
+      type: object
+      properties:
+        setting:
+          title: setting
+          description: The setting.
+          $ref: '#/components/schemas/concord.core.v1.StaffSetting'
+      title: SetSettingOverrideResponse
+      additionalProperties: false
+      description: SetSettingOverrideResponse returns the setting after the change.
+    concord.core.v1.Setting:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+          description: The dotted key, for example "sending.daily_quota".
+        category:
+          type: string
+          title: category
+          description: The category, the first segment of the key.
+        description:
+          type: string
+          title: description
+          description: What the setting does.
+        type:
+          title: type
+          description: The value type.
+          $ref: '#/components/schemas/concord.core.v1.SettingType'
+        value:
+          title: value
+          description: 'The effective value: a number, a boolean or text.'
+          $ref: '#/components/schemas/google.protobuf.Value'
+        source:
+          title: source
+          description: Where the value came from.
+          $ref: '#/components/schemas/concord.core.v1.SettingSource'
+        plan:
+          type: string
+          title: plan
+          description: The name of the plan that governs the organization; empty without
+            one.
+        range:
+          title: range
+          description: What the organization may choose from (the plan caps it).
+          $ref: '#/components/schemas/concord.core.v1.SettingRange'
+        editable:
+          type: boolean
+          title: editable
+          description: Whether the caller may change it now.
+        sensitive:
+          type: boolean
+          title: sensitive
+          description: |-
+            Whether changing it loosens a limit or touches security: the agent tool
+             asks the user to confirm.
+      title: Setting
+      additionalProperties: false
+      description: Setting is one setting with its effective value.
+    concord.core.v1.SettingOverride:
+      type: object
+      properties:
+        value:
+          title: value
+          description: The overriding value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        reason:
+          type: string
+          title: reason
+          description: Why staff made the exception.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket.
+        createdBy:
+          type: string
+          title: created_by
+          description: The staff member who made it.
+        createTime:
+          title: create_time
+          description: When it was made.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expireTime:
+          title: expire_time
+          description: When it stops applying; unset when it does not expire.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expired:
+          type: boolean
+          title: expired
+          description: Whether it has expired (an expired override is ignored).
+      title: SettingOverride
+      additionalProperties: false
+      description: SettingOverride is a staff override of one setting of one organization.
+    concord.core.v1.SettingRange:
+      type: object
+      properties:
+        min:
+          title: min
+          description: Smallest value of an int (a number) or a duration (text), inclusive.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        max:
+          title: max
+          description: Largest value; for an organization it is capped by the plan's
+            value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        allowed:
+          type: array
+          items:
+            type: string
+          title: allowed
+          description: The values of an enum.
+        maxLength:
+          type: integer
+          title: max_length
+          format: int32
+          description: The longest text of a string, in bytes.
+      title: SettingRange
+      additionalProperties: false
+      description: |-
+        SettingRange is what a value of a setting may be. Only the fields of the
+         setting's type are set.
+    concord.core.v1.SettingSource:
+      type: string
+      title: SettingSource
+      enum:
+        - SETTING_SOURCE_UNSPECIFIED
+        - SETTING_SOURCE_DEFAULT
+        - SETTING_SOURCE_PLAN
+        - SETTING_SOURCE_ORGANIZATION
+        - SETTING_SOURCE_OVERRIDE
+      description: |-
+        SettingSource is the layer an effective value came from. Clients must
+         accept values they do not know.
+    concord.core.v1.SettingType:
+      type: string
+      title: SettingType
+      enum:
+        - SETTING_TYPE_UNSPECIFIED
+        - SETTING_TYPE_INT
+        - SETTING_TYPE_BOOL
+        - SETTING_TYPE_DURATION
+        - SETTING_TYPE_ENUM
+        - SETTING_TYPE_STRING
+      description: SettingType is the type of a setting's value.
+    concord.core.v1.StaffSetting:
+      type: object
+      properties:
+        setting:
+          title: setting
+          description: The effective value and its source.
+          $ref: '#/components/schemas/concord.core.v1.Setting'
+        organizationValue:
+          title: organization_value
+          description: The organization's own value; unset when it has none.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        override:
+          title: override
+          description: The staff override row, expired or not; unset when there is
+            none.
+          $ref: '#/components/schemas/concord.core.v1.SettingOverride'
+      title: StaffSetting
+      additionalProperties: false
+      description: |-
+        StaffSetting is a setting as staff see it for one organization: every
+         setting, visible to the organization or not, with the layers below the
+         effective value.
     concord.core.v1.SuspendOrganizationRequest:
       type: object
       properties:
@@ -540,6 +1018,55 @@ components:
       description: Contains an arbitrary serialized message along with a @type that
         describes the type of the serialized message, with an additional debug field
         for ConnectRPC error details.
+    google.protobuf.ListValue:
+      type: object
+      properties:
+        values:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Value'
+          title: values
+          description: Repeated field of dynamically typed values.
+      title: ListValue
+      additionalProperties: false
+      description: |-
+        `ListValue` is a wrapper around a repeated field of values.
+
+         The JSON representation for `ListValue` is JSON array.
+    google.protobuf.NullValue:
+      type: string
+      title: NullValue
+      enum:
+        - NULL_VALUE
+      description: |-
+        `NullValue` is a singleton enumeration to represent the null value for the
+         `Value` type union.
+
+         The JSON representation for `NullValue` is JSON `null`.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: |-
+        `Struct` represents a structured data value, consisting of fields
+         which map to dynamically typed values. In some languages, `Struct`
+         might be supported by a native representation. For example, in
+         scripting languages like JS a struct is represented as an
+         object. The details of that representation are described together
+         with the proto support for the language.
+
+         The JSON representation for `Struct` is JSON object.
+    google.protobuf.Struct.FieldsEntry:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        value:
+          title: value
+          $ref: '#/components/schemas/google.protobuf.Value'
+      title: FieldsEntry
+      additionalProperties: false
     google.protobuf.Timestamp:
       type: string
       examples:
@@ -636,6 +1163,22 @@ components:
          the Joda Time's [`ISODateTimeFormat.dateTime()`](
          http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
          ) to obtain a formatter capable of generating timestamps in this format.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: |-
+        `Value` represents a dynamically typed value which can be either
+         null, a number, a string, a boolean, a recursive struct value, or a
+         list of values. A producer of value is expected to set one of these
+         variants. Absence of any variant indicates an error.
+
+         The JSON representation for `Value` is JSON value.
 security: []
 tags:
   - name: concord.core.v1.AdminService

@@ -140,6 +140,8 @@ type Services struct {
 
 	// Campaigns serves the tenant CampaignService.
 	Campaigns corev1connect.CampaignServiceHandler
+	// Settings serves the tenant SettingsService.
+	Settings corev1connect.SettingsServiceHandler
 	// Schedules serves the tenant ScheduleService.
 	Schedules corev1connect.ScheduleServiceHandler
 	// SchedulerAuthenticator authenticates concord-scheduler
@@ -352,5 +354,8 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	}
 	if services.Campaigns != nil {
 		mux.Handle(corev1connect.NewCampaignServiceHandler(services.Campaigns, all...))
+	}
+	if services.Settings != nil {
+		mux.Handle(corev1connect.NewSettingsServiceHandler(services.Settings, all...))
 	}
 }
