@@ -393,13 +393,13 @@ Every secret a Concord pod reads is an ExternalSecret against OpenBao ([DEPLOYME
 
 Maintenance that can affect customers is announced on the status page 72 h ahead. Zero-downtime is the default; a maintenance window is the exception and needs an incident commander.
 
-### Stripe webhook secret rotation (design, not built yet)
+### Stripe webhook secret rotation
 
-The Stripe driver does not exist yet ([ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-stripe-is-the-billing-provider)). The secrets are in OpenBao `concord/shared/stripe`, keys `api_key` and `webhook_secret`. Stripe signs a webhook with every endpoint secret that is valid, so the rotation has no gap:
+The Stripe driver ([ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-stripe-is-the-billing-provider)) reads `CONCORD_STRIPE_API_KEY` and `CONCORD_STRIPE_WEBHOOK_SECRET` (comma-separated, so two secrets can be valid at once). Both are in OpenBao `concord/shared/stripe`, keys `api_key` and `webhook_secret`. The webhook is served by the edge role (`POST /webhooks/stripe` on the unsubscribe host). Stripe signs a webhook with every endpoint secret that is valid, so the rotation has no gap:
 
 1. In the Stripe dashboard, roll the endpoint's signing secret and keep the old one valid for a day (Stripe's "expire in" option).
 2. Write the new `webhook_secret` in OpenBao, then bump `secretsRevision` in the values of the service that serves the webhook endpoint ([Rotating secrets](#rotating-secrets)).
-3. Watch for webhook signature failures (`ErrInvalidSignature`) until the pods run on the new secret. Stripe retries a failed delivery, so no event is lost.
+3. Watch `concord_billing_webhook_signature_failures_total` (alert `ConcordBillingWebhookSignatureFailures`) until the pods run on the new secret. Stripe retries a failed delivery, so no event is lost.
 4. After a day, let the old secret expire in Stripe. Rotate `api_key` the same way: create a new restricted key, update OpenBao, roll the pods, then revoke the old key. A failed export pass after a rotation means the old key was revoked first.
 
 ### Syncing Stripe payment methods (design, not built yet)
@@ -409,6 +409,8 @@ The methods each plan offers are the catalog setting `billing.payment_methods` (
 1. Change the platform or plan value of `billing.payment_methods` (`concordctl admin settings platform-set`, or the plan in `plans.yaml` through a pull request), or override it for one organization (`concordctl admin settings override` with a reason and ticket).
 2. Run `concordctl admin billing sync --dry-run` to see what would change in Stripe, then `concordctl admin billing sync` to apply it. A per-organization override needs no sync: the core passes that organization's methods when it opens Checkout.
 3. The nightly reconciliation runs the same comparison and alerts when a configuration in Stripe differs from the catalog, which means someone changed it in the dashboard. Run the sync to restore it.
+
+When a payment fails, the organization keeps its plan for `billing.payment_grace_days` (default 7) and then moves to the `restricted` plan until a payment succeeds; nothing is deleted, and an invoice with net terms fails only after its due date. The alerts and what to do for each are in [the billing payments runbook](./runbooks/billing-payments.md).
 
 Methods that confirm later (SEPA, ACH, bank transfer, net terms) show as pending in the organization's billing view for up to several days; that is not an incident. A payment still pending after 10 days is checked in Stripe.
 

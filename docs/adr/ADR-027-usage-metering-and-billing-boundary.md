@@ -1,6 +1,6 @@
 # ADR-027: Usage Metering & Billing Boundary
 
-- **Status:** Accepted (billing provider: Stripe, decided 2026-12-16, not built yet)
+- **Status:** Accepted (billing provider: Stripe, decided 2026-12-16, driver built; Stripe Price IDs wait for the pricing decision)
 - **Date:** 2026-12-04
 
 ## Context
@@ -63,21 +63,25 @@ A nightly reconciliation job compares `usage_daily` with counts from `email_even
 
 ## Addendum (2026-12-16): Stripe is the billing provider
 
-**Design, not built yet.** The decision is Stripe. The port (`internal/billing`) has the `memory` and `file` drivers only; the `stripe` driver does not exist. This addendum closes the open decision of the status line and replaces "the first implementation is chosen by the end of Phase 4" in point 4.
+**Built (Phase 6).** The decision is Stripe. The `stripe` driver (`internal/billing/stripe`) sits behind the port with the `memory` and `file` drivers, selected by `CONCORD_BILLING_DRIVER=stripe`. This addendum closes the open decision of the status line and replaces "the first implementation is chosen by the end of Phase 4" in point 4. Two things are open: the Stripe Price IDs (the core refuses to start with the `stripe` driver until every plan that is sold names one, and the prices wait for the pricing decision of [PLAN.md](../../PLAN.md) risk 6), and the Customer Portal's own configuration in Stripe, which is set once in the dashboard.
 
-**Driver.** A `stripe` driver sits behind the existing port and must pass `billingtest.Run`, like the other drivers:
+**Driver.** The `stripe` driver passes `billingtest.Run` against a fake Stripe (`internal/billing/stripe/stripetest`), like the other drivers. It speaks Stripe's HTTPS API directly with a pinned `Stripe-Version`, one client with a deadline, and form-encoded requests: it uses about eight endpoints, and the signature check and the event mapping have to be written and fuzzed anyway, so the Stripe SDK would only add dependency and vulnerability surface. A Stripe error reaches the logs as its type and code, never its message, which can quote customer data.
 
 - **`SyncCustomer`** creates or updates a Stripe Customer. Stripe receives the opaque organization ID, the display name and the organization's billing contact, nothing else. Concord keeps only the opaque reference. Card details are entered on Stripe Checkout and the Stripe Customer Portal, which Stripe hosts; Concord never sees or stores them (point 5).
 - **`ReportUsage`** sends a Stripe usage-based billing meter event. The idempotency key of the export ledger (`<org>:<day>:recipients_accepted:r<revision>`, [OPERATIONS.md §6](../OPERATIONS.md#billing-export-and-reconciliation)) is also the Stripe idempotency key, so a retry never bills twice.
 - **`HandleWebhook`** verifies the `Stripe-Signature` header: the HMAC over the timestamp and the raw body, a timestamp tolerance (5 minutes), and replay protection by remembering event IDs. It maps these events: subscription created, updated and deleted to a plan change (the port's `Event` gains the new plan, a Stripe Price ID mapped back to a plan), `invoice.payment_failed` to `payment_failed` and `invoice.paid` to `payment_recovered`. After `payment_failed` the organization keeps sending for a grace period (the catalog setting `billing.payment_grace_days`). When the grace period ends without a payment, the core moves it to the `restricted` plan (point 6) and sending pauses at the restricted quota. `payment_recovered` restores the plan. No data is deleted.
 
-**Plans and Prices.** Each paid plan in `plans.yaml` names its Stripe Price by an ID, so Stripe stays a mapping and Concord's plan stays the source of limits. The `free` plan has no Stripe subscription.
+How it is built: the signature is the HMAC-SHA256 over `timestamp.raw_body` and every `v1` value is tried, so a webhook secret can be rotated without a gap. Event IDs are remembered in the platform table `billing_webhook_events` for 14 days (longer than Stripe retries). The webhook is `POST /webhooks/stripe` on the unsubscribe host of the edge role, which forwards the raw body to the core (`EdgeService.HandleBillingWebhook`, limit 256 KiB, its own per-address rate limit); the core answers 400 for a signature that does not verify and 503 when it could not apply the event, so Stripe retries. The state of an organization in grace or restricted is the tenant table `billing_payment_state` (the plan to restore, when the failure started, when it was restricted). The core finds the organization by its customer reference (a unique index on `billing_customers`) and an event for one organization never changes another. A periodic check in the core (every `CONCORD_BILLING_ACCOUNT_INTERVAL`, default 10 minutes, with an injected clock in tests) restricts the organizations whose grace period has ended, using each organization's own effective `billing.payment_grace_days`; a check that cannot read its data restricts nobody. A plan that staff set while an organization was restricted is not overwritten when it recovers.
 
-**Secrets.** The Stripe API key and the webhook signing secret live in OpenBao at `concord/shared/stripe`, keys `api_key` and `webhook_secret`, read through external-secrets like every other secret ([DEPLOYMENT.md §8](../DEPLOYMENT.md#8-secrets)). Rotation is in [OPERATIONS.md](../OPERATIONS.md#stripe-webhook-secret-rotation-design-not-built-yet).
+**Plans and Prices.** Each paid plan in `plans.yaml` names its Stripe Price by an ID (`stripe_prices.monthly` and optionally `yearly`, and `stripe_usage_price` for the metered price), so Stripe stays a mapping and Concord's plan stays the source of limits. The `free` plan has no Stripe subscription. The catalog rejects a malformed or reused Price ID, and the core refuses to start with the `stripe` driver while a plan that is sold has no monthly Price.
+
+**Checkout and the Customer Portal.** Organizations with the `billing:write` scope (the owner and admin roles; it cannot be granted to an OAuth client) open Stripe's hosted pages through `POST /v1/billing/checkout` and `POST /v1/billing/portal` (`BillingService`, the SDK and `concordctl billing checkout|portal`). Concord sends Stripe the customer, the plan's Price and the payment methods and gets a single-use URL back; the plan changes only when the webhook reports the result. It is not an agent action, so there is no MCP tool (the ADR-032 parity test records the reason).
+
+**Secrets.** The Stripe API key and the webhook signing secret live in OpenBao at `concord/shared/stripe`, keys `api_key` and `webhook_secret`, read through external-secrets like every other secret ([DEPLOYMENT.md §8](../DEPLOYMENT.md#8-secrets)). Rotation is in [OPERATIONS.md](../OPERATIONS.md#stripe-webhook-secret-rotation).
 
 **Privacy.** Stripe becomes a sub-processor of account and billing data only: the organization's billing contact and opaque references, never message data ([COMPLIANCE.md §1](../COMPLIANCE.md#1-roles)). It is listed 30 days before it receives data.
 
-**Consequences.** The `Event` type of the port changes, so the `memory` and `file` drivers and `billingtest` change with it. Stripe outages delay invoices and plan changes but never sending, because quotas stay in the core.
+**Consequences.** The `Event` type of the port changed (plan, due date, new event types), so the `memory` and `file` drivers and `billingtest` changed with it. Stripe outages delay invoices and plan changes but never sending, because quotas stay in the core.
 
 ## Addendum (2026-12-16): credits and gift credits
 
@@ -123,7 +127,7 @@ The balance is derived from the ledger and never edited. The running `balance_af
 
 ## Addendum (2026-12-16): payment methods
 
-**Design, not built yet.** Neither the Stripe driver nor any payment method exists. This addendum extends the Stripe addendum above.
+**Built (Phase 6).** This addendum extends the Stripe addendum above.
 
 **Every method goes through Stripe.** Concord offers the methods Stripe supports and never integrates a second payment provider, so there is one webhook path, one reconciliation and no card or bank details in Concord (point 5):
 
@@ -136,7 +140,7 @@ The balance is derived from the ledger and never edited. The running `balance_af
 | PayPal | At once | Only in the countries where Stripe offers it |
 | Invoice with net terms | When the invoice is paid | Sent by Stripe Invoicing; for larger customers |
 
-**Who decides which methods are offered.** The catalog setting `billing.payment_methods` ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md)) is a list of the methods above. The platform value is the default, each plan can narrow or widen it, and staff can override it for one organization (for example, net terms for one customer). Organizations can read it but not change it. Stripe's own payment method settings are never changed by hand in the Stripe dashboard: `concordctl admin billing sync` applies them from the catalog through Stripe's payment method configurations, one per plan, and reports drift ([OPERATIONS.md](../OPERATIONS.md#syncing-stripe-payment-methods-design-not-built-yet)).
+**Who decides which methods are offered.** The catalog setting `billing.payment_methods` ([ADR-032](./ADR-032-settings-catalog-defaults-and-layered-overrides.md)) is a list of the methods above. The platform value is the default, each plan can narrow or widen it, and staff can override it for one organization (for example, net terms for one customer). Organizations can read it but not change it. Stripe's own payment method settings are never changed by hand in the Stripe dashboard: `concordctl admin billing sync` applies them from the catalog through Stripe's payment method configurations, one per plan, and reports drift ([OPERATIONS.md](../OPERATIONS.md#syncing-stripe-payment-methods)). The setting is a list-of-enum type (`enum_list`) with the values `card`, `sepa_debit`, `us_bank_account`, `bank_transfer`, `paypal` and `invoice`; the platform default is `card`, and `plans.yaml` sets a list per plan (`payment_methods`). The nightly reconciliation runs the same comparison as `sync --dry-run` and exports the number of plans that differ as `concord_billing_payment_method_drift` (alert `ConcordBillingPaymentMethodDrift`). When Checkout is opened for an organization with a staff override, the core passes that organization's methods explicitly; otherwise the plan's configuration decides. An organization whose methods allow invoice terms only gets `409 BILLING_BY_INVOICE`: staff arrange it.
 
 **Several methods per customer.** A customer adds methods and chooses the default on the Stripe Customer Portal, which the console opens from Billing and usage. Concord stores no method, only the opaque customer reference. When the default method fails, Stripe retries with the customer's other saved methods before the invoice counts as failed.
 
@@ -144,4 +148,4 @@ The balance is derived from the ledger and never edited. The running `balance_af
 
 **Credits.** A credit purchase uses any method the organization's `billing.payment_methods` allows. The `purchase` entry enters the credit ledger only on `payment_intent.succeeded`, never while the payment is pending, so a debit that fails days later never leaves credits behind. A refunded or disputed purchase adds a `reversal` entry ([credits addendum](#addendum-2026-12-16-credits-and-gift-credits)).
 
-**Verification.** Planned: a `billingtest` case per confirmation path (at once, later, failed later, refunded); a test that a pending payment neither pauses sending nor creates credits; a test that `concordctl admin billing sync` against a fake Stripe makes the configurations match the catalog and reports a configuration changed in the dashboard.
+**Verification.** Built: `billingtest.RunWebhooks` has a case per confirmation path (at once, later, failed later, pending) for every driver with webhooks; `billingaccount` tests prove that a pending payment never starts a grace period; `billingtest.RunHostedPages` and the payment method tests run `sync` against the fake Stripe and show that the configurations match the catalog and that a configuration changed in the dashboard is reported as drift. Not built, because credits are: the `purchase` entry on `payment_intent.succeeded` and the refund and dispute `reversal`. The webhook mapping already reports `payment_intent.succeeded`, so the credit ledger can hang its entry on it.
