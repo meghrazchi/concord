@@ -496,7 +496,7 @@ Problem reasons: `SETTING_OUT_OF_RANGE` (422, the value is outside the plan's al
 - `ClearSettingOverride(org_id, key, reason, ticket, staff_id)`: removes it; the value falls back to the next layer.
 - `GetOrganizationSettings(org_id, key?, staff_id)` shows every layer of an organization's settings, and `SetPlatformSetting(key, value, staff_id)` sets or removes the platform value that replaces the built-in default. While an override is in force, `PATCH /v1/settings/{key}` is `SETTING_NOT_EDITABLE`.
 
-The same operations are `SettingsService` in the Mail Core (`ListSettings`, `GetSetting`, `UpdateSetting`, `ResetSetting`), SDK methods in `pkg/concord` (`ListSettings`, `Settings`, `GetSetting`, `UpdateSetting`, `ResetSetting`) and three tools ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#settings-and-credits-tools)): `settings.list` and `settings.get` (risk `read`, scope `settings:read`) and `settings.update` (risk `write`, scope `settings:write`; it sends no mail and every call needs the user's confirmation). **Command line.** `concordctl settings list|get|set|reset` is the organization's command line for the same operations (`set` is `PATCH`, `reset` is `{"value": null}`); it reads `CONCORD_API_KEY` and `CONCORD_API_URL`. Staff use the `concordctl admin` group, which calls `AdminService` as the operator workload: `concordctl admin settings show|override|clear-override|platform-set` (`override` takes `--staff`, `--reason`, `--ticket` and `--expires`). A test, `TestEverySettingsRPCHasACommandAndAToolOrAReason`, fails when a setting or a settings RPC has no command or tool and no written exemption ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6). The staff RPCs have no tool: there is no staff MCP server yet.
+The same operations are `SettingsService` in the Mail Core (`ListSettings`, `GetSetting`, `UpdateSetting`, `ResetSetting`), SDK methods in `pkg/concord` (`ListSettings`, `Settings`, `GetSetting`, `UpdateSetting`, `ResetSetting`) and three tools ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#settings-and-credits-tools)): `settings.list` and `settings.get` (risk `read`, scope `settings:read`) and `settings.update` (risk `write`, scope `settings:write`; it sends no mail and every call needs the user's confirmation). **Command line.** `concordctl settings list|get|set|reset` is the organization's command line for the same operations (`set` is `PATCH`, `reset` is `{"value": null}`); it reads `CONCORD_API_KEY` and `CONCORD_API_URL`. Staff use the `concordctl admin` group, which calls `AdminService` as the operator workload: `concordctl admin settings show|override|clear-override|platform-set` (`override` takes `--staff`, `--reason`, `--ticket` and `--expires`). A test, `TestEverySettingsRPCHasACommandAndAToolOrAReason`, fails when a setting or a settings RPC has no command or tool and no written exemption ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6). The staff RPCs are tools of the separate staff MCP server ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#staff-tools-as-built)) and routes of the staff console API ([§6i](#6i-staff-console-api)).
 
 **Payment methods.** The setting `billing.payment_methods` lists the payment methods the organization may use (`card`, `sepa_debit`, `us_bank_account`, `bank_transfer`, `paypal`, `invoice`; an extensible enum). Organizations read it with `GET /v1/settings/billing.payment_methods` and cannot change it; staff set the platform and plan values and per-organization overrides ([ADR-027 payment methods addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-payment-methods)). Saved methods themselves are managed on the Stripe Customer Portal, never through this API.
 
@@ -516,6 +516,37 @@ Problem reasons: `BILLING_NOT_ENABLED` (422), `PLAN_NOT_PURCHASABLE` (422), `BIL
 A payment that fails starts a grace period of `billing.payment_grace_days` (default 7), after which the organization moves to the `restricted` plan until a payment succeeds ([OPERATIONS.md](./OPERATIONS.md#syncing-stripe-payment-methods)). Nothing is deleted.
 
 Stripe calls `POST /webhooks/stripe` on the unsubscribe host (the edge role, no API key; the signature is the authentication). The raw body is limited to 256 KiB. `400` means the signature did not verify, `404` the billing driver takes no webhooks, `503` (with `Retry-After`) that Stripe should retry; any other answer is `200` and an already-seen event ID is acknowledged without being applied again.
+
+## 6i. Staff console API
+
+`concord-api --role=admin` serves the staff console's backend ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)) on its own origin and port, behind the Zero Trust connector. It is not part of `/v1/openapi.json` and is not an integration API. It is the only HTTP caller of `AdminService` and holds `CONCORD_ADMIN_TOKEN`; the Mail Core still validates and audits every call.
+
+**Gates, in order; each fails closed.**
+
+1. **Identity.** The connector sets a subject header (`X-Concord-Staff-Subject`) and an ingress secret header (`X-Concord-Ingress-Token`, compared in constant time). A request without the secret is `401 UNAUTHENTICATED`; a subject that is not on the staff roster is `403`. The roster (`CONCORD_ADMIN_ROSTER_FILE`) maps each subject to a staff ID (never an email address) and a role (`support`, `abuse`, `sre`, `admin`) until the core has a `platform_staff` table.
+2. **Session.** `POST /admin/v1/session` (identity only) sets the `concord_staff_session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, HMAC-signed, `CONCORD_ADMIN_SESSION_TTL`, default 2 h) and returns the staff ID, role, permissions, the visible menus and the CSRF token. Every other route needs the cookie and it must belong to the same identity. `GET /admin/v1/session` returns the same view; `DELETE` clears the cookie.
+3. **CSRF.** Every unsafe request needs `Origin` equal to `CONCORD_ADMIN_ORIGIN` and the session's token in `X-Concord-CSRF`.
+4. **Role.** Each route needs one permission; a role without it gets `403 UNAUTHORIZED_SCOPE` before the core is called.
+
+Every write needs `reason` (1 to 200 characters of letters, digits, spaces and `. , ; : ! ? ( ) / _ # + - '`) and `ticket`; both are validated before the call and sent to the core where its RPC has the fields. `SuspendOrganization`, `ResumeOrganization`, `RestoreOrganization` and `SetOrganizationPlan` have no reason or ticket field, so for them the ticket is only in the service's log line. Bodies are JSON, at most 64 KiB, with no unknown fields. Errors are problem documents like the REST API.
+
+| Route | Permission (roles) | RPC |
+| :--- | :--- | :--- |
+| `GET /admin/v1/organizations/{org}/settings?key=` | `admin:read` (all) | `GetOrganizationSettings` |
+| `PUT /admin/v1/organizations/{org}/settings/{key}/override` | `admin:settings.write` (admin) | `SetSettingOverride`: `value`, `reason`, `ticket`, `expires_at?` |
+| `POST /admin/v1/organizations/{org}/settings/{key}/override/clear` | `admin:settings.write` (admin) | `ClearSettingOverride` |
+| `PUT /admin/v1/platform/settings/{key}` | `admin:platform_settings.write` (admin) | `SetPlatformSetting`: `value` (null removes) |
+| `POST /admin/v1/organizations/{org}/suspend` | `admin:org.suspend` (abuse, admin) | `SuspendOrganization`: `code` |
+| `POST /admin/v1/organizations/{org}/resume`, `/restore` | `admin:org.lifecycle` (admin) | `ResumeOrganization`, `RestoreOrganization` |
+| `POST /admin/v1/organizations/{org}/plan` | `admin:org.plan` (admin) | `SetOrganizationPlan`: `plan` |
+| `GET /admin/v1/organizations/{org}/credits` | `admin:read` (all) | `ListOrganizationCreditLedger` |
+| `POST /admin/v1/organizations/{org}/credits/grants` | `admin:credits.write` (admin) | `GrantCredit`: `amount`, `idempotency_key`, `expires_at?` |
+| `POST /admin/v1/organizations/{org}/credits/{entry}/reverse` | `admin:credits.write` (admin) | `ReverseCreditEntry`: `idempotency_key` |
+| `GET /admin/v1/domain-disputes`, `/{dispute}` | `admin:disputes.read` (abuse, admin) | `ListDomainDisputes`, `GetDomainDispute` |
+| `POST /admin/v1/domain-disputes/{dispute}/resolve` | `admin:disputes.resolve` (abuse, admin) | `ResolveDomainDispute`: `decision` |
+| `POST /admin/v1/billing/payment-methods/sync` | `admin:billing.sync` (admin) | `SyncBillingPaymentMethods`: `dry_run` |
+
+Metrics: `concord_staff_requests_total{operation,result}` and `concord_staff_request_duration_seconds{operation}`; no staff, organization or ticket labels. The access log line carries the staff ID, operation, result and request ID. Menus with no RPC behind them are reported in the session view with `backing: none` or `partial`.
 
 ## 6h. Credits
 

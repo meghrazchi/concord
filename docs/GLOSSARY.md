@@ -20,6 +20,7 @@ Terms used across the Concord documentation. Email has a lot of jargon; this pag
 | **Outbox** | PostgreSQL fallback queue used when NATS cannot accept a publish |
 | **Seed inbox** | A real mailbox at a major provider that Concord sends test mail to, to check inbox placement |
 | **Sandbox** | Test mode (`concord_test_` keys) that runs the full pipeline without sending external mail |
+| **Admin role** | `concord-api --role=admin` (the staff console backend) and `concord-mcp --role=admin` (the staff MCP server): the only callers of `AdminService`, behind Zero Trust access |
 | **Edge role** | The `concord-api --role=edge` deployment that serves public, unauthenticated endpoints (unsubscribe, tracking, MTA-STS, autoconfig) |
 | **Seal OpenBao** | A small OpenBao outside the cluster whose only job is to auto-unseal the production OpenBao |
 
