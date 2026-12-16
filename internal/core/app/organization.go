@@ -63,6 +63,9 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 	if err != nil {
 		return fmt.Errorf("app: organizations: %w", err)
 	}
+	if err := c.addCredits(cfg, drivers, services, clk, rec, log); err != nil {
+		return err
+	}
 	if err := c.addBillingAccount(cfg, drivers, services, svc, clk, rec, log); err != nil {
 		return err
 	}
@@ -78,6 +81,9 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 		admin := rpc.NewAdminHandler(svc, log).WithTrackingCertificates(c.Domains).WithSettings(c.Settings).WithDomainDisputes(c.Domains)
 		if c.BillingAccount != nil {
 			admin.WithBilling(c.BillingAccount)
+		}
+		if c.Credits != nil {
+			admin.WithCredits(c.Credits)
 		}
 		services.Admin = admin
 	}

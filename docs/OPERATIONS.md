@@ -449,15 +449,15 @@ Rules: [DNS.md, Domain claiming](./DNS.md#domain-claiming-as-built). Staff with 
 
 Other signals of the claim rules: an unverified domain released after seven days (`domain.released`, actor `system`), a takeover by proof (`domain.taken_over`) and an ownership pause after 72 hours (`domain.ownership_lost`) need no staff action. `ConcordDomainReleaseBlocked` ([dns-drift runbook](./runbooks/dns-drift.md)) means an unverified domain could not be released.
 
-### Granting and correcting credits (design, not built yet)
+### Granting and correcting credits
 
 Decision: [ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). Only the staff `admin` role can grant or reverse.
 
-1. In the Credits tab of the organization's Tenants view, choose Grant. Enter the amount (in the smallest currency unit), the reason, the ticket reference and, optionally, an expiry. A grant above `billing.max_gift_credit_per_grant` is refused.
+1. With `concordctl admin credits grant <org_id> --amount <n> --reason <text> --ticket <ref> [--expires <time>]` (the Credits tab of the staff console will call the same RPC). Enter the amount (in the smallest currency unit), the reason, the ticket reference and, optionally, an expiry. A grant above `billing.max_gift_credit_per_grant` is refused.
 2. The core inserts a `gift` row in `credit_ledger` and an `audit_logs` row with `actor_type = staff`, in one transaction. The organization sees both in its Billing and usage menu and its audit log.
 3. **A mistake is never edited.** The table rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role. To correct a grant, choose Reverse on the entry, with a reason and ticket. This inserts a `reversal` entry that references the original.
-4. The alert on a ledger row from staff without a matching audit row uses the pattern of ADR-026.
-5. The nightly reconciliation compares the ledger balance with Stripe; a difference is a billing incident (see [Billing export and reconciliation](#billing-export-and-reconciliation)).
+4. `ConcordCreditStaffEntryWithoutAudit` fires on a ledger row from staff without a matching audit row, and `ConcordCreditLedgerMismatch` when a balance differs from its entries. Both are checked every `CONCORD_CREDITS_INTERVAL` (1 to 5 minutes, default 5); see [the runbook](./runbooks/credits.md).
+5. Not built: the reconciliation of the ledger balance with Stripe, which waits for `usage` entries and the Stripe customer balance (no prices in `plans.yaml` yet).
 
 ## 6. Capacity & cost
 

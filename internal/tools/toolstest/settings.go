@@ -135,3 +135,17 @@ func (c *Core) ResetSetting(_ context.Context, req *connect.Request[corev1.Reset
 	setting.Source = corev1.SettingSource_SETTING_SOURCE_PLAN
 	return connect.NewResponse(&corev1.ResetSettingResponse{Setting: proto.CloneOf(setting)}), nil
 }
+
+// GetCredits implements CreditService (credits:read): c.Credits, or an empty
+// ledger when it is nil.
+func (c *Core) GetCredits(_ context.Context, req *connect.Request[corev1.GetCreditsRequest]) (*connect.Response[corev1.GetCreditsResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "credits:read"); err != nil {
+		return nil, err
+	}
+	if c.Credits == nil {
+		return connect.NewResponse(&corev1.GetCreditsResponse{Currency: "usd"}), nil
+	}
+	return connect.NewResponse(proto.CloneOf(c.Credits)), nil
+}

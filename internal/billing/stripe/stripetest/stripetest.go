@@ -50,6 +50,7 @@ type Server struct {
 	fail         map[string]int
 	pageSize     int
 	checkoutURLs int
+	intents      map[string]map[string]any
 }
 
 type cached struct {
@@ -69,11 +70,24 @@ func New(t *testing.T) *Server {
 	t.Helper()
 	fake := &Server{
 		customers: map[string]*Customer{}, idempotent: map[string]cached{}, meterEvents: map[string]url.Values{},
-		fail: map[string]int{}, pageSize: 2,
+		fail: map[string]int{}, pageSize: 2, intents: map[string]map[string]any{},
 	}
 	fake.Server = httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.Close)
 	return fake
+}
+
+// AddPaymentIntent registers a payment intent the driver can read, as the
+// payment of a refunded or disputed charge. A credit purchase carries the
+// credit-purchase metadata.
+func (s *Server) AddPaymentIntent(id, customer string, creditPurchase bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	metadata := map[string]string{}
+	if creditPurchase {
+		metadata["concord_purpose"] = "credit_purchase"
+	}
+	s.intents[id] = map[string]any{"id": id, "customer": customer, "metadata": metadata}
 }
 
 // FailNext makes the next n requests to path answer with status (429 or a
@@ -224,22 +238,35 @@ func (s *Server) route(r *http.Request) (int, any) {
 	case r.Method == http.MethodPost && path == "/v1/billing/meter_events":
 		return s.recordMeterEvent(r.Form)
 	case r.Method == http.MethodPost && path == "/v1/checkout/sessions":
-		if r.Form.Get("customer") == "" || r.Form.Get("line_items[0][price]") == "" {
-			return http.StatusBadRequest, errorBody("invalid_request_error", "parameter_missing")
-		}
-		s.checkoutURLs++
-		return http.StatusOK, map[string]any{"id": s.newID("cs"), "url": fmt.Sprintf("https://checkout.stripe.test/c/pay/%d", s.checkoutURLs)}
+		return s.createCheckoutSession(r.Form)
 	case r.Method == http.MethodPost && path == "/v1/billing_portal/sessions":
 		if r.Form.Get("customer") == "" {
 			return http.StatusBadRequest, errorBody("invalid_request_error", "parameter_missing")
 		}
 		return http.StatusOK, map[string]any{"id": s.newID("bps"), "url": "https://billing.stripe.test/p/session/" + r.Form.Get("customer")}
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/payment_intents/"):
+		intent, ok := s.intents[strings.TrimPrefix(path, "/v1/payment_intents/")]
+		if !ok {
+			return http.StatusNotFound, errorBody("invalid_request_error", "resource_missing")
+		}
+		return http.StatusOK, intent
 	case strings.HasPrefix(path, "/v1/customers"):
 		return s.routeCustomers(r)
 	case strings.HasPrefix(path, "/v1/payment_method_configurations"):
 		return s.routeConfigurations(r)
 	}
 	return http.StatusNotFound, errorBody("invalid_request_error", "resource_missing")
+}
+
+// createCheckoutSession answers a Checkout Session of either mode: a
+// subscription with a price, or a one-time payment with inline price data.
+func (s *Server) createCheckoutSession(form url.Values) (int, any) {
+	hasPrice := form.Get("line_items[0][price]") != "" || form.Get("line_items[0][price_data][unit_amount]") != ""
+	if form.Get("customer") == "" || !hasPrice {
+		return http.StatusBadRequest, errorBody("invalid_request_error", "parameter_missing")
+	}
+	s.checkoutURLs++
+	return http.StatusOK, map[string]any{"id": s.newID("cs"), "url": fmt.Sprintf("https://checkout.stripe.test/c/pay/%d", s.checkoutURLs)}
 }
 
 func (s *Server) routeCustomers(r *http.Request) (int, any) {

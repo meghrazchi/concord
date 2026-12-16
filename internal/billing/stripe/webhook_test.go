@@ -187,6 +187,84 @@ func TestEventMapping(t *testing.T) {
 	}
 }
 
+func TestCreditPurchaseEvents(t *testing.T) {
+	t.Parallel()
+	paid := map[string]any{
+		"id": "pi_1", "customer": "cus_1", "amount": 5000, "amount_received": 4900, "currency": "USD",
+		"metadata": map[string]any{"concord_purpose": "credit_purchase"},
+	}
+	tests := map[string]struct {
+		eventType string
+		object    map[string]any
+		want      billing.Event
+	}{
+		"a succeeded credit purchase credits the amount received": {
+			"payment_intent.succeeded", paid,
+			billing.Event{Type: billing.EventCreditPurchased, CustomerRef: "cus_1", PaymentID: "pi_1", Amount: 4900, Currency: "usd"},
+		},
+		"the amount falls back to the amount": {
+			"payment_intent.succeeded",
+			map[string]any{"id": "pi_2", "customer": "cus_1", "amount": 700, "currency": "eur", "metadata": map[string]any{"concord_purpose": "credit_purchase"}},
+			billing.Event{Type: billing.EventCreditPurchased, CustomerRef: "cus_1", PaymentID: "pi_2", Amount: 700, Currency: "eur"},
+		},
+		"a pending credit purchase changes nothing": {
+			"payment_intent.processing", paid,
+			billing.Event{Type: billing.EventIgnored, CustomerRef: "cus_1"},
+		},
+		"a failed credit purchase is a payment failure": {
+			"payment_intent.payment_failed", paid,
+			billing.Event{Type: billing.EventPaymentFailed, CustomerRef: "cus_1"},
+		},
+		"a refund of a credit purchase": {
+			"charge.refunded",
+			map[string]any{"payment_intent": "pi_credit", "refunded": true},
+			billing.Event{Type: billing.EventCreditPurchaseReversed, CustomerRef: "cus_9", PaymentID: "pi_credit"},
+		},
+		"a partial refund changes nothing": {
+			"charge.refunded",
+			map[string]any{"payment_intent": "pi_credit", "refunded": false},
+			billing.Event{Type: billing.EventIgnored},
+		},
+		"a dispute of a credit purchase": {
+			"charge.dispute.created",
+			map[string]any{"payment_intent": "pi_credit"},
+			billing.Event{Type: billing.EventCreditPurchaseReversed, CustomerRef: "cus_9", PaymentID: "pi_credit"},
+		},
+		"a refund of a subscription payment": {
+			"charge.refunded",
+			map[string]any{"payment_intent": "pi_plan", "refunded": true},
+			billing.Event{Type: billing.EventIgnored},
+		},
+		"a charge with no payment intent": {
+			"charge.dispute.created",
+			map[string]any{},
+			billing.Event{Type: billing.EventIgnored},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := stripetest.New(t)
+			fake.AddPaymentIntent("pi_credit", "cus_9", true)
+			fake.AddPaymentIntent("pi_plan", "cus_9", false)
+			driver := newDriver(t, fake)
+			body := stripetest.EventBody("evt_c", tc.eventType, tc.object)
+			got, err := handle(t, driver, signedHeader(webhookSecret, fixedNow, body), body)
+			require.NoError(t, err)
+			tc.want.ID = "evt_c"
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("an unreadable payment intent is an error the provider retries", func(t *testing.T) {
+		t.Parallel()
+		driver := newDriver(t, stripetest.New(t))
+		body := stripetest.EventBody("evt_c", "charge.dispute.created", map[string]any{"payment_intent": "pi_missing"})
+		_, err := handle(t, driver, signedHeader(webhookSecret, fixedNow, body), body)
+		require.Error(t, err)
+	})
+}
+
 func TestMalformedEventsAreRefusedEvenWhenSigned(t *testing.T) {
 	t.Parallel()
 	driver := newDriver(t, stripetest.New(t))

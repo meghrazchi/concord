@@ -46,6 +46,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CreateCheckoutSessionResponse'
+  /concord.core.v1.BillingService/CreateCreditCheckoutSession:
+    post:
+      tags:
+        - concord.core.v1.BillingService
+      summary: CreateCreditCheckoutSession
+      description: |-
+        CreateCreditCheckoutSession returns the URL of a hosted checkout where
+         the organization buys credits (ADR-027 addendum, credits). The credits
+         enter the ledger only when the provider confirms the payment, never
+         while it is pending. Errors: INVALID_ARGUMENT for an amount outside
+         billing.credit_purchase_min and billing.credit_purchase_max;
+         FAILED_PRECONDITION (BILLING_NOT_ENABLED); CONFLICT (BILLING_BY_INVOICE);
+         UNAVAILABLE when the provider fails (retry).
+      operationId: concord.core.v1.BillingService.CreateCreditCheckoutSession
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateCreditCheckoutSessionRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateCreditCheckoutSessionResponse'
   /concord.core.v1.BillingService/CreatePortalSession:
     post:
       tags:
@@ -136,6 +179,33 @@ components:
       title: CreateCheckoutSessionResponse
       additionalProperties: false
       description: CreateCheckoutSessionResponse carries the provider's page.
+    concord.core.v1.CreateCreditCheckoutSessionRequest:
+      type: object
+      properties:
+        amount:
+          type:
+            - integer
+            - string
+          title: amount
+          format: int64
+          description: |-
+            The amount in the smallest unit of the organization's ledger currency
+             (cents for USD or EUR); one credit costs one unit. Required.
+      title: CreateCreditCheckoutSessionRequest
+      additionalProperties: false
+      description: CreateCreditCheckoutSessionRequest names the amount to buy.
+    concord.core.v1.CreateCreditCheckoutSessionResponse:
+      type: object
+      properties:
+        url:
+          type: string
+          title: url
+          description: |-
+            The hosted checkout URL. It is single-use and expires shortly: open it
+             at once and never store it.
+      title: CreateCreditCheckoutSessionResponse
+      additionalProperties: false
+      description: CreateCreditCheckoutSessionResponse carries the provider's page.
     concord.core.v1.CreatePortalSessionRequest:
       type: object
       title: CreatePortalSessionRequest

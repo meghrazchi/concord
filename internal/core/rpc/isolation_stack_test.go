@@ -26,6 +26,7 @@ import (
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	"github.com/meghrazchi/concord/internal/core/campaign"
 	"github.com/meghrazchi/concord/internal/core/contact"
+	"github.com/meghrazchi/concord/internal/core/credits"
 	"github.com/meghrazchi/concord/internal/core/feedback"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	inboxuc "github.com/meghrazchi/concord/internal/core/inbox"
@@ -67,6 +68,8 @@ type isolationStack struct {
 	campaigns    corev1connect.CampaignServiceClient
 	settings     corev1connect.SettingsServiceClient
 	billing      corev1connect.BillingServiceClient
+	credits      corev1connect.CreditServiceClient
+	creditSvc    *credits.Service
 
 	orgs [2]isolationOrg // A and B
 }
@@ -100,6 +103,9 @@ type isolationOrg struct {
 	scheduleCopy string // subject of the schedule's payload
 	campaignID   string
 	campaignName string
+	creditID     string // the staff gift in the organization's ledger
+	creditReason string // its reason, a text no other organization shares
+	creditAmount string // its amount, a number no other organization shares
 	settingValue string // the organization's own daily quota, a number no other organization shares
 	promoSlug    string // marketing template of the campaign
 	appPassword  string
@@ -163,12 +169,17 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	})
 	require.NoError(t, err)
 
-	billingService := newIsolationBilling(t, ident, clk, ids)
+	creditService, err := credits.New(credits.Deps{
+		Tx: ident.store, Credits: stores.Credits, Orgs: stores.Organizations, Settings: settingsService, Audit: audit.NewRecorder(ids, clk), IDs: ids, Clock: clk,
+	}, credits.Config{})
+	require.NoError(t, err)
+	billingService := newIsolationBilling(t, ident, clk, ids, creditService)
 
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: ident.creds,
 		Billing:       rpc.NewBillingHandler(billingService, log),
+		Credits:       rpc.NewCreditHandler(creditService, log),
 		Schedules:     rpc.NewScheduleHandler(scheduleService, scheduleService, log),
 		Contacts:      rpc.NewContactHandler(contactService, log),
 		Campaigns:     rpc.NewCampaignHandler(campaignService, log),
@@ -193,6 +204,8 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		campaigns:    corev1connect.NewCampaignServiceClient(server.Client(), server.URL),
 		settings:     corev1connect.NewSettingsServiceClient(server.Client(), server.URL),
 		billing:      corev1connect.NewBillingServiceClient(server.Client(), server.URL),
+		credits:      corev1connect.NewCreditServiceClient(server.Client(), server.URL),
+		creditSvc:    creditService,
 	}
 	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
 	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
@@ -207,7 +220,7 @@ func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handle
 	require.NoError(t, err)
 	front := http.NewServeMux()
 	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService", "SettingsService", "BillingService"} {
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService", "SettingsService", "BillingService", "CreditService"} {
 		front.Handle("/concord.core.v1."+service+"/", own)
 	}
 	return front
@@ -259,6 +272,7 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 	s.seedContacts(&org)
 	s.seedCampaign(&org)
 	s.seedSetting(&org)
+	s.seedCredit(&org)
 	org.markers = []string{
 		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.templateID, org.templateSlug, "Template body of " + tag, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
@@ -266,6 +280,7 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 		"ana@" + domain, "bob@" + domain, "Receipt " + tag,
 		org.contactID, org.contactEmail, org.audienceID, org.importID,
 		org.campaignID, org.campaignName, org.promoSlug, ":" + org.settingValue, ": " + org.settingValue,
+		org.creditID, org.creditReason, `"` + org.creditAmount + `"`, `"balance":` + org.creditAmount,
 	}
 	return org
 }
@@ -431,6 +446,19 @@ func (s *isolationStack) seedSetting(org *isolationOrg) {
 	require.NoError(s.t, err)
 }
 
+// seedCredit gives org a staff gift of an amount and a reason of its own.
+func (s *isolationStack) seedCredit(org *isolationOrg) {
+	s.t.Helper()
+	amount := int64(7000 + 111*int(org.label[0]))
+	org.creditReason = "Isolation gift " + org.label
+	org.creditAmount = strconv.FormatInt(amount, 10)
+	entry, _, err := s.creditSvc.Grant(s.t.Context(), settings.Staff{ID: "staff_iso", Role: settings.StaffAdmin}, credits.GrantInput{
+		OrgID: org.id, Amount: amount, Reason: org.creditReason, Ticket: "ISO-1", IdempotencyKey: "iso-" + org.label,
+	})
+	require.NoError(s.t, err)
+	org.creditID = string(entry.ID)
+}
+
 // quota is the daily quota seeded for the organization.
 func (org isolationOrg) quota() float64 { return float64(600 + int(org.label[0])) }
 
@@ -454,7 +482,7 @@ plans:
 // newIsolationBilling builds the billing service over the identity stack's
 // store with the memory billing driver; each organization has a customer of
 // its own, so a page opened for one names that customer and no other.
-func newIsolationBilling(t *testing.T, ident *identStack, clk *clock.Manual, ids *idgen.Generator) *billingaccount.Service {
+func newIsolationBilling(t *testing.T, ident *identStack, clk *clock.Manual, ids *idgen.Generator, ledger billingaccount.CreditLedger) *billingaccount.Service {
 	t.Helper()
 	stores := ident.store.Stores()
 	plans, err := plan.Parse([]byte(isolationPlans))
@@ -466,7 +494,7 @@ func newIsolationBilling(t *testing.T, ident *identStack, clk *clock.Manual, ids
 	require.NoError(t, err)
 	service, err := billingaccount.New(billingaccount.Deps{
 		Provider: memory.New(), Store: stores.Billing, Orgs: stores.Organizations, Tx: ident.store, Audit: recorder,
-		Plans: plans, PlanSetter: orgs, Settings: catalog, Clock: clk,
+		Plans: plans, PlanSetter: orgs, Settings: catalog, Credits: ledger, Clock: clk,
 	}, billingaccount.Config{ReturnURL: "https://console.example/billing"})
 	require.NoError(t, err)
 	return service

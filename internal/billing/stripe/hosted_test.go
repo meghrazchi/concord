@@ -194,3 +194,42 @@ func TestSyncPaymentMethods(t *testing.T) {
 		assert.ErrorIs(t, err, billing.ErrTemporary)
 	})
 }
+
+func TestCreditCheckout(t *testing.T) {
+	t.Parallel()
+	request := billing.CreditCheckoutRequest{
+		CustomerRef: "cus_1", Amount: 5000, Currency: "usd", PaymentMethods: []string{"card", "sepa_debit"},
+		SuccessURL: "https://app.example.test/ok", CancelURL: "https://app.example.test/cancel",
+	}
+	fake := stripetest.New(t)
+	driver := newDriver(t, fake)
+	url, err := driver.CreateCreditCheckoutURL(t.Context(), request)
+	require.NoError(t, err)
+	assert.Contains(t, url, "https://checkout.stripe.test/")
+	var form map[string][]string
+	for _, recorded := range fake.Requests() {
+		if recorded.Path == "/v1/checkout/sessions" {
+			form = recorded.Form
+		}
+	}
+	require.NotNil(t, form)
+	assert.Equal(t, []string{"payment"}, form["mode"])
+	assert.Equal(t, []string{"5000"}, form["line_items[0][price_data][unit_amount]"])
+	assert.Equal(t, []string{"credit_purchase"}, form["payment_intent_data[metadata][concord_purpose]"], "the webhook tells a credit purchase by this")
+	assert.Equal(t, []string{"card"}, form["payment_method_types[0]"])
+	assert.Equal(t, []string{"sepa_debit"}, form["payment_method_types[1]"])
+
+	for name, mutate := range map[string]func(*billing.CreditCheckoutRequest){
+		"no customer":  func(r *billing.CreditCheckoutRequest) { r.CustomerRef = "" },
+		"no amount":    func(r *billing.CreditCheckoutRequest) { r.Amount = 0 },
+		"no currency":  func(r *billing.CreditCheckoutRequest) { r.Currency = "" },
+		"no return":    func(r *billing.CreditCheckoutRequest) { r.SuccessURL = "" },
+		"no methods":   func(r *billing.CreditCheckoutRequest) { r.PaymentMethods = nil },
+		"invoice only": func(r *billing.CreditCheckoutRequest) { r.PaymentMethods = []string{"invoice"} },
+	} {
+		bad := request
+		mutate(&bad)
+		_, err := driver.CreateCreditCheckoutURL(t.Context(), bad)
+		require.Error(t, err, name)
+	}
+}

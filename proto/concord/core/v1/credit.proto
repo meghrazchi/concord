@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// CreditService is the organization's read-only view of its credit ledger
+// (ADR-027 addendum 2026-12-16, credits and gift credits). The ledger is
+// append-only and the balance is derived from it. An organization can read
+// its balance and history and can never write them: gifts and reversals are
+// AdminService calls of the staff admin role, and purchases enter the
+// ledger from the billing provider's confirmed payment. Scope: credits:read.
+service CreditService {
+  // GetCredits returns the balance, the currency and the soonest expiry of
+  // unused gift credit.
+  rpc GetCredits(GetCreditsRequest) returns (GetCreditsResponse) {}
+  // ListCreditLedger lists the ledger, newest first. Errors:
+  // INVALID_ARGUMENT for a malformed page_token.
+  rpc ListCreditLedger(ListCreditLedgerRequest) returns (ListCreditLedgerResponse) {}
+}
+
+// GetCreditsRequest has no fields: the organization is the caller's.
+message GetCreditsRequest {}
+
+// GetCreditsResponse is the balance of the caller's organization.
+message GetCreditsResponse {
+  // The balance in the smallest unit of the currency (cents for USD or
+  // EUR). It is derived from the ledger.
+  int64 balance = 1;
+  // Lower-case ISO 4217 currency code, for example "usd".
+  string currency = 2;
+  // When the soonest expiring gift expires; unset when none does.
+  google.protobuf.Timestamp next_expiry_time = 3;
+  // How much of the balance expires then, in the smallest unit.
+  int64 next_expiry_amount = 4;
+}
+
+// CreditEntry is one row of the ledger.
+message CreditEntry {
+  // Entry ID ("cre_...").
+  string id = 1;
+  // "gift", "purchase", "usage", "expiry" or "reversal". New kinds may be
+  // added: treat an unknown one as informational.
+  string kind = 2;
+  // Signed, in the smallest unit of the currency; negative takes credit.
+  int64 amount = 3;
+  // The balance after this entry.
+  int64 balance_after = 4;
+  // Lower-case ISO 4217 currency code.
+  string currency = 5;
+  // "staff", "system" or "stripe". New values may be added.
+  string actor_type = 6;
+  // Why a gift or reversal was made. It never holds personal data.
+  string reason = 7;
+  // The entry a reversal cancels ("cre_..."); empty otherwise.
+  string reverses = 8;
+  // When a gift's unused amount expires; unset for none.
+  google.protobuf.Timestamp expire_time = 9;
+  // When the entry was written (UTC).
+  google.protobuf.Timestamp create_time = 10;
+}
+
+// ListCreditLedgerRequest pages the ledger.
+message ListCreditLedgerRequest {
+  // At most this many entries (1 to 100; default 50).
+  int32 page_size = 1;
+  // The next_page_token of the previous page.
+  string page_token = 2;
+}
+
+// ListCreditLedgerResponse is one page of the ledger.
+message ListCreditLedgerResponse {
+  // The entries, newest first.
+  repeated CreditEntry entries = 1;
+  // Continues the list; empty on the last page.
+  string next_page_token = 2;
+}

@@ -51,7 +51,8 @@ var rpcSurfaces = map[string]surface{
 // settingExemptions lists registered settings the organization does not see,
 // so no organization command or tool reaches them.
 var settingExemptions = map[string]string{
-	settings.KeyMFARequired: "recorded for every organization but enforced by no login or session check yet; shown to organizations once it is",
+	settings.KeyMFARequired:           "recorded for every organization but enforced by no login or session check yet; shown to organizations once it is",
+	settings.KeyMaxGiftCreditPerGrant: "staff only: it caps what staff may grant in one gift credit (ADR-027, credits and gift credits); an organization never writes credits",
 }
 
 func settingsRPCs(t *testing.T) []string {

@@ -116,6 +116,7 @@ type API struct {
 	templates    corev1connect.TemplateServiceClient
 	usage        corev1connect.UsageServiceClient
 	billing      corev1connect.BillingServiceClient
+	credits      corev1connect.CreditServiceClient
 	reputation   corev1connect.ReputationServiceClient
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
@@ -153,6 +154,7 @@ func New(opts Options) (*API, error) {
 		templates:    corev1connect.NewTemplateServiceClient(httpClient, base),
 		usage:        corev1connect.NewUsageServiceClient(httpClient, base),
 		billing:      corev1connect.NewBillingServiceClient(httpClient, base),
+		credits:      corev1connect.NewCreditServiceClient(httpClient, base),
 		reputation:   corev1connect.NewReputationServiceClient(httpClient, base),
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
@@ -322,6 +324,9 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/usage", a.getUsage},
 		{"POST", "/v1/billing/checkout", a.createCheckout},
 		{"POST", "/v1/billing/portal", a.createPortal},
+		{"POST", "/v1/billing/credits/checkout", a.createCreditCheckout},
+		{"GET", "/v1/credits", a.getCredits},
+		{"GET", "/v1/credits/ledger", a.listCreditLedger},
 		{"GET", "/v1/reputation", a.getReputation},
 	}
 }

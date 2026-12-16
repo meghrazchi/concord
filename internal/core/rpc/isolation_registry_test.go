@@ -112,7 +112,7 @@ func isolationRegistry() map[string]isolationEntry {
 	registry := map[string]isolationEntry{}
 	for _, add := range []func(map[string]isolationEntry){
 		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases, addTemplateCases,
-		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases, addCampaignCases, addSettingsCases,
+		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases, addCampaignCases, addSettingsCases, addCreditCases,
 	} {
 		add(registry)
 	}
@@ -596,5 +596,22 @@ func addSettingsCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.SettingsServiceResetSettingProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.settings.ResetSetting, &corev1.ResetSettingRequest{Key: "sending.mcp_hourly_budget"})
+	})
+}
+
+// Credit RPCs take no organization: every call reads or buys for the caller's
+// own ledger, so each case is scoped and the victim's gift (its entry ID,
+// reason and amount) must not show in the response. The staff RPCs of
+// AdminService name an organization and sit behind the admin service token;
+// TestCreditStaffRPCsActOnTheNamedOrganizationOnly proves them.
+func addCreditCases(registry map[string]isolationEntry) {
+	registry[corev1connect.CreditServiceGetCreditsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.credits.GetCredits, &corev1.GetCreditsRequest{})
+	})
+	registry[corev1connect.CreditServiceListCreditLedgerProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.credits.ListCreditLedger, &corev1.ListCreditLedgerRequest{})
+	})
+	registry[corev1connect.BillingServiceCreateCreditCheckoutSessionProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.billing.CreateCreditCheckoutSession, &corev1.CreateCreditCheckoutSessionRequest{Amount: 5000})
 	})
 }

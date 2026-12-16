@@ -13,6 +13,7 @@ import (
 
 const billingUsage = `Usage: concordctl billing checkout [--interval <monthly|yearly>] [--json] <plan>
        concordctl billing portal [--json]
+       concordctl billing credits --amount <n> [--json]
 
 Opens the billing provider's hosted pages for the organization. Concord never
 sees a card or a bank account: the pages are the provider's, and a plan
@@ -24,6 +25,11 @@ section 6f).
             short-lived: open it at once.
   portal    Prints the URL of the hosted customer portal, where saved
             payment methods and invoices are managed.
+  credits   Prints the URL of the hosted payment page for buying credits.
+            --amount is in the smallest unit of the ledger currency (cents);
+            one credit costs one unit, within the platform's purchase bounds.
+            The credits are added when the provider confirms the payment,
+            never while it is pending ("concordctl credits balance").
 
 Environment:
   CONCORD_API_KEY  an API key with billing:write (the owner and admin roles);
@@ -38,7 +44,7 @@ func runBilling(ctx context.Context, args []string, sio IO) int {
 	}
 	action, rest := args[0], args[1:]
 	switch action {
-	case "checkout", "portal":
+	case "checkout", "portal", "credits":
 		return runBillingAction(ctx, action, rest, sio)
 	case "help", "-h", "-help", "--help":
 		printText(sio.Stdout, billingUsage)
@@ -53,6 +59,7 @@ func runBillingAction(ctx context.Context, action string, args []string, sio IO)
 	flags := flag.NewFlagSet("billing "+action, flag.ContinueOnError)
 	flags.Usage = func() { printText(sio.Stderr, billingUsage) }
 	interval := flags.String("interval", "", "monthly (the default) or yearly (checkout)")
+	amount := flags.Int64("amount", 0, "credits to buy in the smallest currency unit (credits)")
 	asJSON := flags.Bool("json", false, "print as JSON")
 	timeout := flags.Duration("timeout", 30*time.Second, "timeout of the call")
 	flags.SetOutput(sio.Stderr)
@@ -62,9 +69,12 @@ func runBillingAction(ctx context.Context, action string, args []string, sio IO)
 		}
 		return ExitUsage
 	}
-	wanted := map[string]int{"checkout": 1, "portal": 0}[action]
+	wanted := map[string]int{"checkout": 1, "portal": 0, "credits": 0}[action]
 	if flags.NArg() != wanted {
 		return settingsUsageError(sio, "billing "+action, fmt.Sprintf("expected %d argument(s), got %d", wanted, flags.NArg()))
+	}
+	if action == "credits" && *amount <= 0 {
+		return settingsUsageError(sio, "billing credits", "--amount must be a positive number of the smallest currency unit")
 	}
 	client, err := newAPIClient(sio)
 	if err != nil {
@@ -74,9 +84,12 @@ func runBillingAction(ctx context.Context, action string, args []string, sio IO)
 	defer cancel()
 
 	var session *concord.BillingSession
-	if action == "checkout" {
+	switch action {
+	case "checkout":
 		session, err = client.CreateCheckout(ctx, &concord.CheckoutRequest{Plan: flags.Arg(0), Interval: *interval})
-	} else {
+	case "credits":
+		session, err = client.CreateCreditCheckout(ctx, &concord.CreditCheckoutRequest{Amount: *amount})
+	default:
 		session, err = client.CreatePortal(ctx)
 	}
 	if err != nil {

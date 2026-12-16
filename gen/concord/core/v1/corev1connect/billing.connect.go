@@ -39,6 +39,9 @@ const (
 	// BillingServiceCreatePortalSessionProcedure is the fully-qualified name of the BillingService's
 	// CreatePortalSession RPC.
 	BillingServiceCreatePortalSessionProcedure = "/concord.core.v1.BillingService/CreatePortalSession"
+	// BillingServiceCreateCreditCheckoutSessionProcedure is the fully-qualified name of the
+	// BillingService's CreateCreditCheckoutSession RPC.
+	BillingServiceCreateCreditCheckoutSessionProcedure = "/concord.core.v1.BillingService/CreateCreditCheckoutSession"
 )
 
 // BillingServiceClient is a client for the concord.core.v1.BillingService service.
@@ -57,6 +60,14 @@ type BillingServiceClient interface {
 	// default one and reads invoices. Errors: FAILED_PRECONDITION
 	// (BILLING_NOT_ENABLED); UNAVAILABLE.
 	CreatePortalSession(context.Context, *connect.Request[v1.CreatePortalSessionRequest]) (*connect.Response[v1.CreatePortalSessionResponse], error)
+	// CreateCreditCheckoutSession returns the URL of a hosted checkout where
+	// the organization buys credits (ADR-027 addendum, credits). The credits
+	// enter the ledger only when the provider confirms the payment, never
+	// while it is pending. Errors: INVALID_ARGUMENT for an amount outside
+	// billing.credit_purchase_min and billing.credit_purchase_max;
+	// FAILED_PRECONDITION (BILLING_NOT_ENABLED); CONFLICT (BILLING_BY_INVOICE);
+	// UNAVAILABLE when the provider fails (retry).
+	CreateCreditCheckoutSession(context.Context, *connect.Request[v1.CreateCreditCheckoutSessionRequest]) (*connect.Response[v1.CreateCreditCheckoutSessionResponse], error)
 }
 
 // NewBillingServiceClient constructs a client for the concord.core.v1.BillingService service. By
@@ -82,13 +93,20 @@ func NewBillingServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(billingServiceMethods.ByName("CreatePortalSession")),
 			connect.WithClientOptions(opts...),
 		),
+		createCreditCheckoutSession: connect.NewClient[v1.CreateCreditCheckoutSessionRequest, v1.CreateCreditCheckoutSessionResponse](
+			httpClient,
+			baseURL+BillingServiceCreateCreditCheckoutSessionProcedure,
+			connect.WithSchema(billingServiceMethods.ByName("CreateCreditCheckoutSession")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // billingServiceClient implements BillingServiceClient.
 type billingServiceClient struct {
-	createCheckoutSession *connect.Client[v1.CreateCheckoutSessionRequest, v1.CreateCheckoutSessionResponse]
-	createPortalSession   *connect.Client[v1.CreatePortalSessionRequest, v1.CreatePortalSessionResponse]
+	createCheckoutSession       *connect.Client[v1.CreateCheckoutSessionRequest, v1.CreateCheckoutSessionResponse]
+	createPortalSession         *connect.Client[v1.CreatePortalSessionRequest, v1.CreatePortalSessionResponse]
+	createCreditCheckoutSession *connect.Client[v1.CreateCreditCheckoutSessionRequest, v1.CreateCreditCheckoutSessionResponse]
 }
 
 // CreateCheckoutSession calls concord.core.v1.BillingService.CreateCheckoutSession.
@@ -99,6 +117,11 @@ func (c *billingServiceClient) CreateCheckoutSession(ctx context.Context, req *c
 // CreatePortalSession calls concord.core.v1.BillingService.CreatePortalSession.
 func (c *billingServiceClient) CreatePortalSession(ctx context.Context, req *connect.Request[v1.CreatePortalSessionRequest]) (*connect.Response[v1.CreatePortalSessionResponse], error) {
 	return c.createPortalSession.CallUnary(ctx, req)
+}
+
+// CreateCreditCheckoutSession calls concord.core.v1.BillingService.CreateCreditCheckoutSession.
+func (c *billingServiceClient) CreateCreditCheckoutSession(ctx context.Context, req *connect.Request[v1.CreateCreditCheckoutSessionRequest]) (*connect.Response[v1.CreateCreditCheckoutSessionResponse], error) {
+	return c.createCreditCheckoutSession.CallUnary(ctx, req)
 }
 
 // BillingServiceHandler is an implementation of the concord.core.v1.BillingService service.
@@ -117,6 +140,14 @@ type BillingServiceHandler interface {
 	// default one and reads invoices. Errors: FAILED_PRECONDITION
 	// (BILLING_NOT_ENABLED); UNAVAILABLE.
 	CreatePortalSession(context.Context, *connect.Request[v1.CreatePortalSessionRequest]) (*connect.Response[v1.CreatePortalSessionResponse], error)
+	// CreateCreditCheckoutSession returns the URL of a hosted checkout where
+	// the organization buys credits (ADR-027 addendum, credits). The credits
+	// enter the ledger only when the provider confirms the payment, never
+	// while it is pending. Errors: INVALID_ARGUMENT for an amount outside
+	// billing.credit_purchase_min and billing.credit_purchase_max;
+	// FAILED_PRECONDITION (BILLING_NOT_ENABLED); CONFLICT (BILLING_BY_INVOICE);
+	// UNAVAILABLE when the provider fails (retry).
+	CreateCreditCheckoutSession(context.Context, *connect.Request[v1.CreateCreditCheckoutSessionRequest]) (*connect.Response[v1.CreateCreditCheckoutSessionResponse], error)
 }
 
 // NewBillingServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -138,12 +169,20 @@ func NewBillingServiceHandler(svc BillingServiceHandler, opts ...connect.Handler
 		connect.WithSchema(billingServiceMethods.ByName("CreatePortalSession")),
 		connect.WithHandlerOptions(opts...),
 	)
+	billingServiceCreateCreditCheckoutSessionHandler := connect.NewUnaryHandler(
+		BillingServiceCreateCreditCheckoutSessionProcedure,
+		svc.CreateCreditCheckoutSession,
+		connect.WithSchema(billingServiceMethods.ByName("CreateCreditCheckoutSession")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.BillingService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case BillingServiceCreateCheckoutSessionProcedure:
 			billingServiceCreateCheckoutSessionHandler.ServeHTTP(w, r)
 		case BillingServiceCreatePortalSessionProcedure:
 			billingServiceCreatePortalSessionHandler.ServeHTTP(w, r)
+		case BillingServiceCreateCreditCheckoutSessionProcedure:
+			billingServiceCreateCreditCheckoutSessionHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -159,4 +198,8 @@ func (UnimplementedBillingServiceHandler) CreateCheckoutSession(context.Context,
 
 func (UnimplementedBillingServiceHandler) CreatePortalSession(context.Context, *connect.Request[v1.CreatePortalSessionRequest]) (*connect.Response[v1.CreatePortalSessionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.BillingService.CreatePortalSession is not implemented"))
+}
+
+func (UnimplementedBillingServiceHandler) CreateCreditCheckoutSession(context.Context, *connect.Request[v1.CreateCreditCheckoutSessionRequest]) (*connect.Response[v1.CreateCreditCheckoutSessionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.BillingService.CreateCreditCheckoutSession is not implemented"))
 }

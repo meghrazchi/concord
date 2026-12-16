@@ -45,6 +45,8 @@ type Core struct {
 	Campaigns corev1connect.CampaignServiceClient
 	// Settings reads and changes the organization's settings.
 	Settings corev1connect.SettingsServiceClient
+	// Credits reads the organization's credit balance.
+	Credits corev1connect.CreditServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -71,6 +73,7 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Templates:    corev1connect.NewTemplateServiceClient(httpClient, baseURL, opts...),
 		Campaigns:    corev1connect.NewCampaignServiceClient(httpClient, baseURL, opts...),
 		Settings:     corev1connect.NewSettingsServiceClient(httpClient, baseURL, opts...),
+		Credits:      corev1connect.NewCreditServiceClient(httpClient, baseURL, opts...),
 	}
 }
 

@@ -106,6 +106,8 @@ type state struct {
 	settings settingTables
 	// claims holds the domain claims and disputes (claims.go).
 	claims claimTables
+	// credits holds the credit ledger (credits.go).
+	credits creditTables
 }
 
 type supKey struct {
@@ -158,6 +160,7 @@ func newState() *state {
 		billing:         newBillingTables(),
 		settings:        newSettingTables(),
 		claims:          newClaimTables(),
+		credits:         newCreditTables(),
 	}
 }
 
@@ -241,7 +244,7 @@ func (s *view) stores() ports.Stores {
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
 		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, Campaigns: s, OrganizationPurge: s,
-		Billing: s, Settings: s, Disputes: s,
+		Billing: s, Settings: s, Disputes: s, Credits: s,
 	}
 }
 

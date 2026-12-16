@@ -23,6 +23,14 @@ service BillingService {
   // default one and reads invoices. Errors: FAILED_PRECONDITION
   // (BILLING_NOT_ENABLED); UNAVAILABLE.
   rpc CreatePortalSession(CreatePortalSessionRequest) returns (CreatePortalSessionResponse) {}
+  // CreateCreditCheckoutSession returns the URL of a hosted checkout where
+  // the organization buys credits (ADR-027 addendum, credits). The credits
+  // enter the ledger only when the provider confirms the payment, never
+  // while it is pending. Errors: INVALID_ARGUMENT for an amount outside
+  // billing.credit_purchase_min and billing.credit_purchase_max;
+  // FAILED_PRECONDITION (BILLING_NOT_ENABLED); CONFLICT (BILLING_BY_INVOICE);
+  // UNAVAILABLE when the provider fails (retry).
+  rpc CreateCreditCheckoutSession(CreateCreditCheckoutSessionRequest) returns (CreateCreditCheckoutSessionResponse) {}
 }
 
 // CreateCheckoutSessionRequest names the plan to buy.
@@ -48,6 +56,20 @@ message CreatePortalSessionRequest {}
 message CreatePortalSessionResponse {
   // The hosted customer portal URL. It expires shortly: open it at once and
   // never store it.
+  string url = 1;
+}
+
+// CreateCreditCheckoutSessionRequest names the amount to buy.
+message CreateCreditCheckoutSessionRequest {
+  // The amount in the smallest unit of the organization's ledger currency
+  // (cents for USD or EUR); one credit costs one unit. Required.
+  int64 amount = 1;
+}
+
+// CreateCreditCheckoutSessionResponse carries the provider's page.
+message CreateCreditCheckoutSessionResponse {
+  // The hosted checkout URL. It is single-use and expires shortly: open it
+  // at once and never store it.
   string url = 1;
 }
 

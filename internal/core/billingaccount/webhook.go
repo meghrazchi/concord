@@ -12,6 +12,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/billing"
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/credits"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 )
@@ -93,6 +94,10 @@ func (s *Service) apply(ctx context.Context, event billing.Event) (string, error
 		return s.onPlanChanged(ctx, orgID, event)
 	case billing.EventPlanEnded:
 		return s.onPlanEnded(ctx, orgID)
+	case billing.EventCreditPurchased:
+		return s.onCreditPurchased(ctx, orgID, event)
+	case billing.EventCreditPurchaseReversed:
+		return s.onCreditPurchaseReversed(ctx, orgID, event)
 	}
 	return OutcomeIgnored, nil
 }
@@ -270,3 +275,46 @@ func (s *Service) recordAudit(ctx context.Context, tx ports.Stores, orgID model.
 
 // now is the time of the injected clock.
 func (s *Service) now() time.Time { return s.deps.Clock.Now() }
+
+// onCreditPurchased adds the credits of a payment that succeeded. A payment
+// the ledger cannot take (another currency) is logged and counted, never
+// retried: a retry would fail the same way.
+func (s *Service) onCreditPurchased(ctx context.Context, orgID model.OrgID, event billing.Event) (string, error) {
+	if s.deps.Credits == nil {
+		return OutcomeIgnored, nil
+	}
+	outcome, err := s.deps.Credits.RecordPurchase(ctx, credits.PurchaseInput{
+		OrgID: orgID, Provider: s.deps.Provider.Name(), PaymentID: event.PaymentID, Amount: event.Amount, Currency: event.Currency,
+	})
+	if err != nil {
+		return "", fmt.Errorf("record credit purchase: %w", err)
+	}
+	return s.creditOutcome(ctx, orgID, outcome), nil
+}
+
+// onCreditPurchaseReversed takes back the credits of a refunded or disputed
+// purchase.
+func (s *Service) onCreditPurchaseReversed(ctx context.Context, orgID model.OrgID, event billing.Event) (string, error) {
+	if s.deps.Credits == nil {
+		return OutcomeIgnored, nil
+	}
+	outcome, err := s.deps.Credits.ReversePurchase(ctx, orgID, s.deps.Provider.Name(), event.PaymentID)
+	if err != nil {
+		return "", fmt.Errorf("reverse credit purchase: %w", err)
+	}
+	return s.creditOutcome(ctx, orgID, outcome), nil
+}
+
+// creditOutcome names what the ledger did, for the events metric.
+func (s *Service) creditOutcome(ctx context.Context, orgID model.OrgID, outcome string) string {
+	switch outcome {
+	case credits.OutcomeRecorded:
+		return OutcomeApplied
+	case credits.OutcomeDuplicate, credits.OutcomeAlreadyReversed:
+		return OutcomeUnchanged
+	case credits.OutcomeCurrencyMismatch:
+		s.log.ErrorContext(ctx, "a credit payment could not be credited: the currency differs from the ledger's", "org_id", orgID)
+		return OutcomeCreditRejected
+	}
+	return OutcomeIgnored
+}

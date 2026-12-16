@@ -101,6 +101,15 @@ type Event struct {
 	// EventPaymentFailed. The failure counts from then, never before; zero
 	// means it counts from the time the core receives the event.
 	DueAt time.Time
+	// PaymentID is the provider's payment (a Stripe payment intent), for
+	// EventCreditPurchased and EventCreditPurchaseReversed: the key that
+	// makes the ledger entry idempotent.
+	PaymentID string
+	// Amount is the amount paid in the smallest unit of Currency, for
+	// EventCreditPurchased. One credit is one such unit.
+	Amount int64
+	// Currency is the lower-case ISO 4217 code of Amount.
+	Currency string
 }
 
 // Event types.
@@ -117,6 +126,13 @@ const (
 	// EventPlanEnded means the subscription ended: the customer is on the
 	// default plan again.
 	EventPlanEnded = "plan_ended"
+	// EventCreditPurchased means a credit purchase was paid: only a payment
+	// that succeeded, never one that is still pending. It carries PaymentID,
+	// Amount and Currency.
+	EventCreditPurchased = "credit_purchased"
+	// EventCreditPurchaseReversed means a credit purchase was refunded in
+	// full or disputed. It carries PaymentID.
+	EventCreditPurchaseReversed = "credit_purchase_reversed"
 	// EventIgnored is a verified event the core has nothing to do for.
 	EventIgnored = "ignored"
 )
@@ -199,6 +215,39 @@ type HostedPages interface {
 	// one per plan, and returns the differences it found. With dryRun it
 	// changes nothing.
 	SyncPaymentMethods(ctx context.Context, configs []PaymentMethodConfig, dryRun bool) ([]Drift, error)
+}
+
+// CreditPurposeKey and CreditPurposeValue are the metadata a credit purchase
+// carries on its payment, so the webhook tells it from a subscription
+// payment.
+const (
+	CreditPurposeKey   = "concord_purpose"
+	CreditPurposeValue = "credit_purchase"
+)
+
+// CreditCheckoutRequest asks for a hosted page where the customer pays for
+// credits once.
+type CreditCheckoutRequest struct {
+	// CustomerRef is the provider's reference from SyncCustomer.
+	CustomerRef string
+	// Amount is the price in the smallest unit of Currency; one credit is
+	// one such unit. It is already within the catalog bounds.
+	Amount int64
+	// Currency is the lower-case ISO 4217 code.
+	Currency string
+	// PaymentMethods are the methods the organization may pay with (its
+	// effective billing.payment_methods).
+	PaymentMethods []string
+	// SuccessURL and CancelURL come from configuration, never the request.
+	SuccessURL, CancelURL string
+}
+
+// CreditPages is implemented by a provider that sells credits on a hosted
+// page. The credits are added only when the payment succeeds
+// (EventCreditPurchased), never when the page is opened.
+type CreditPages interface {
+	// CreateCreditCheckoutURL returns the URL of a one-time payment page.
+	CreateCreditCheckoutURL(ctx context.Context, request CreditCheckoutRequest) (string, error)
 }
 
 // SignHMAC returns the hex HMAC-SHA256 of body under secret, the scheme

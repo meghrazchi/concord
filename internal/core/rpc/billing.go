@@ -26,6 +26,9 @@ type BillingUseCases interface {
 	// CreatePortal returns the provider's hosted customer portal URL for the
 	// principal's organization.
 	CreatePortal(ctx context.Context, p model.Principal) (string, error)
+	// CreateCreditCheckout returns the provider's hosted one-time payment
+	// URL for buying credits.
+	CreateCreditCheckout(ctx context.Context, p model.Principal, amount int64) (string, error)
 }
 
 var _ BillingUseCases = (*billingaccount.Service)(nil)
@@ -89,6 +92,21 @@ func (h *BillingHandler) CreatePortalSession(ctx context.Context, _ *connect.Req
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	return connect.NewResponse(&corev1.CreatePortalSessionResponse{Url: url}), nil
+}
+
+// CreateCreditCheckoutSession returns the URL of the hosted page where the
+// organization buys credits (billing:write).
+func (h *BillingHandler) CreateCreditCheckoutSession(ctx context.Context, req *connect.Request[corev1.CreateCreditCheckoutSessionRequest]) (*connect.Response[corev1.CreateCreditCheckoutSessionResponse], error) {
+	const proc = corev1connect.BillingServiceCreateCreditCheckoutSessionProcedure
+	principal, err := RequirePrincipal(ctx, model.ScopeBillingWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	url, err := h.uc.CreateCreditCheckout(ctx, principal, req.Msg.GetAmount())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.CreateCreditCheckoutSessionResponse{Url: url}), nil
 }
 
 // WithBillingWebhook turns on HandleBillingWebhook; without it (the
