@@ -197,7 +197,7 @@ env-wiring:
 ## web-check: the console and webmail (web/): lint, types, unit tests, static export, entry size, end-to-end with axe (and Lighthouse when CHROME_PATH is set)
 web-check:
 	cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && pnpm exec playwright install chromium && pnpm e2e
-	@if [ -n "$$CHROME_PATH" ]; then cd web && pnpm lighthouse; else echo "web-check: CHROME_PATH not set, Lighthouse skipped (CI runs it)"; fi
+	@if [ -n "$${CHROME_PATH:-}" ]; then cd web && pnpm lighthouse; else echo "web-check: CHROME_PATH not set, Lighthouse skipped (CI runs it)"; fi
 
 ## policy-test: Kyverno policy unit tests
 policy-test:
