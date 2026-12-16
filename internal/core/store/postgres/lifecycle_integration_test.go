@@ -18,8 +18,9 @@ import (
 // tablesKeptAfterPurge are the tables with an org_id column whose rows
 // outlive the organization on purpose (docs/COMPLIANCE.md §3: the audit
 // log survives organization deletion; the identity event trail is the
-// sign-in history of users, which are platform rows).
-var tablesKeptAfterPurge = []string{"audit_logs", "identity_events"}
+// sign-in history of users, which are platform rows; the credit ledger is a
+// financial record: append-only, with no foreign key to the organization).
+var tablesKeptAfterPurge = []string{"audit_logs", "identity_events", "credit_ledger"}
 
 // TestPurgeOrganizationLeavesNoTenantRowsBehind is the guard of the whole
 // class "a new tenant table that the organization purge forgets": it finds

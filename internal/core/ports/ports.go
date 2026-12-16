@@ -1122,6 +1122,8 @@ type Stores struct {
 	Settings SettingsStore
 	// Disputes keeps the domain disputes of the organization.
 	Disputes DomainDisputeStore
+	// Credits keeps the organization's append-only credit ledger.
+	Credits CreditStore
 }
 
 // BillingStore is the billing export ledger and the provider customer
@@ -1641,4 +1643,58 @@ type ContentScorer interface {
 type IDGenerator interface {
 	// NewUUID returns a new UUIDv7. Errors only when randomness is unavailable.
 	NewUUID() (model.UUID, error)
+}
+
+// CreditStore is the append-only credit ledger of ADR-027 (credits and gift
+// credits). Rows are only inserted: the application role holds INSERT and
+// SELECT and a trigger rejects UPDATE, DELETE and TRUNCATE for every role.
+// The balance is derived from the ledger, and each append computes
+// balance_after under a per-organization lock, so concurrent appends never
+// lose an amount. Every write is idempotent on the entry's idempotency key
+// (unique per organization): a repeated key returns the first entry and
+// changes nothing. The rows outlive the organization (financial records,
+// docs/COMPLIANCE.md section 3). The contract suite is
+// porttest.RunCreditStoreSuite.
+type CreditStore interface {
+	// AppendCreditEntry appends a gift, purchase or usage entry (Validate
+	// passes; Seq, BalanceAfter and an empty Currency are filled in) and
+	// returns it with appended true. A repeated IdempotencyKey returns the
+	// first entry with appended false, and ErrIdempotencyConflict when the
+	// repeat names another kind or amount. The currency is the ledger's: an
+	// entry in another one is ErrInvalid. A usage entry that would take the
+	// balance below zero is ErrInvalid.
+	AppendCreditEntry(ctx context.Context, orgID model.OrgID, entry model.CreditEntry) (model.CreditEntry, bool, error)
+	// ReverseCreditEntry appends the reversal of entry.Reverses and returns
+	// it. The reversal's amount is the opposite of the original's (any
+	// Amount of entry is ignored). Errors: ErrNotFound for an unknown
+	// original; CREDIT_ENTRY_NOT_REVERSIBLE (model.Reject) when the original
+	// is a reversal, an expiry or a usage entry, was reversed already, or
+	// is a gift that expired; the idempotency rules of AppendCreditEntry.
+	ReverseCreditEntry(ctx context.Context, orgID model.OrgID, entry model.CreditEntry) (model.CreditEntry, bool, error)
+	// ExpireCreditGift appends the expiry entry of a gift whose expiry has
+	// passed at now: what is left of the gift, capped by the balance, so
+	// credit already used is not taken back. Expiring a gift twice appends
+	// one entry (appended false the second time). Errors: ErrNotFound for
+	// an unknown gift; ErrInvalid for a gift without an expiry or one that
+	// has not passed.
+	ExpireCreditGift(ctx context.Context, orgID model.OrgID, giftID, entryID model.CreditEntryID, now time.Time) (model.CreditEntry, bool, error)
+	// GetCreditEntry returns one entry. Errors: ErrNotFound.
+	GetCreditEntry(ctx context.Context, orgID model.OrgID, id model.CreditEntryID) (model.CreditEntry, error)
+	// CreditBalance returns the balance derived from the ledger.
+	CreditBalance(ctx context.Context, orgID model.OrgID) (model.CreditBalance, error)
+	// ListCreditEntries lists the ledger newest first.
+	ListCreditEntries(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.CreditEntry], error)
+	// NextCreditExpiry returns the soonest expiry after now of a gift that
+	// has not expired or been reversed; the zero value when there is none.
+	NextCreditExpiry(ctx context.Context, orgID model.OrgID, now time.Time) (model.ExpiringCredit, error)
+	// ListExpiredCreditGifts returns, across every organization (inside a
+	// tenant transaction: that organization only), the gifts that expired
+	// by now and have no expiry entry, ordered by organization and entry
+	// after the given position (zero for the first page).
+	ListExpiredCreditGifts(ctx context.Context, now time.Time, after model.ExpirableGift, limit int) ([]model.ExpirableGift, error)
+	// CheckCreditLedgers verifies, across every organization, that the last
+	// balance_after of each ledger equals the sum of its amounts, and that
+	// every grant and reversal by staff has its audit row. It returns at
+	// most limit offenders of each kind.
+	CheckCreditLedgers(ctx context.Context, limit int) (model.CreditCheck, error)
 }

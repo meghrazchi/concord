@@ -28,8 +28,13 @@ var (
 	otherObjectRE = regexp.MustCompile(`(?i)^\s*(SCHEMA|FUNCTION|FUNCTIONS|ALL\s+FUNCTIONS|ROUTINE|ROUTINES|ALL\s+ROUTINES|PROCEDURE|PROCEDURES|ALL\s+PROCEDURES|SEQUENCE|SEQUENCES|ALL\s+SEQUENCES|TYPE|TYPES|DOMAIN|LANGUAGE|DATABASE|TABLESPACE|FOREIGN|LARGE\s+OBJECT|PARAMETER)\b`)
 )
 
+// appendOnlyTables are the tables no role may be granted a privilege that
+// changes or removes rows of: the audit log (PLAN.md §3) and the credit
+// ledger (ADR-027 addendum, credits and gift credits).
+var appendOnlyTables = []string{"audit_logs", "credit_ledger"}
+
 // grantViolations returns the grants in sql that break PLAN.md §3:
-// audit_logs is append-only for every role, and concord_app may only read
+// audit_logs and credit_ledger are append-only for every role, and concord_app may only read
 // usage_daily. A grant on every table of a schema (or a default privilege
 // on future tables) counts as a grant on both.
 func grantViolations(sql string) []string {
@@ -43,8 +48,10 @@ func grantViolations(sql string) []string {
 		if !all && otherObjectRE.MatchString(objects) {
 			continue
 		}
-		if (all || hasTable(objects, "audit_logs")) && mutatingRE.MatchString(privileges) {
-			out = append(out, fmt.Sprintf("audit_logs is append-only, but %q on %q is granted to %s", privileges, objects, grantees))
+		for _, table := range appendOnlyTables {
+			if (all || hasTable(objects, table)) && mutatingRE.MatchString(privileges) {
+				out = append(out, fmt.Sprintf("%s is append-only, but %q on %q is granted to %s", table, privileges, objects, grantees))
+			}
 		}
 		if (all || hasTable(objects, "usage_daily")) && tenantRE.MatchString(grantees) &&
 			!strings.EqualFold(privileges, "SELECT") {
@@ -99,6 +106,9 @@ func TestGrantViolations(t *testing.T) {
 	t.Parallel()
 	bad := map[string]string{
 		"update audit_logs":        "GRANT SELECT, UPDATE ON audit_logs TO concord_app;",
+		"update credit_ledger":     "GRANT SELECT, INSERT, UPDATE ON credit_ledger TO concord_app;",
+		"delete credit_ledger":     "GRANT DELETE ON TABLE public.credit_ledger TO concord_platform;",
+		"truncate credit_ledger":   "GRANT TRUNCATE ON credit_ledger TO concord_migrator;",
 		"table keyword":            "GRANT DELETE ON TABLE public.audit_logs TO concord_platform;",
 		"in a list":                "GRANT SELECT, INSERT, UPDATE, DELETE ON\n  messages, audit_logs\n  TO concord_app;",
 		"all privileges":           "GRANT ALL PRIVILEGES ON audit_logs TO concord_app;",
@@ -117,6 +127,7 @@ func TestGrantViolations(t *testing.T) {
 	}
 	good := map[string]string{
 		"append":                "GRANT SELECT, INSERT ON audit_logs TO concord_app;",
+		"append the ledger":     "GRANT SELECT, INSERT ON credit_ledger TO concord_app;",
 		"read usage":            "GRANT SELECT ON usage_daily TO concord_app;",
 		"platform writes usage": "GRANT SELECT, INSERT, UPDATE ON usage_daily TO concord_platform;",
 		"schema":                "GRANT USAGE, CREATE ON SCHEMA public TO concord_platform;",

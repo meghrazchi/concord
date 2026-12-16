@@ -183,6 +183,24 @@ type Credential struct {
 	RevokedAt   *time.Time
 }
 
+type CreditLedger struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	Seq            int64
+	Kind           string
+	Amount         int64
+	Currency       string
+	BalanceAfter   int64
+	ActorType      string
+	Actor          string
+	Reason         string
+	Ticket         string
+	Reverses       *uuid.UUID
+	ExpiresAt      *time.Time
+	IdempotencyKey string
+	CreatedAt      time.Time
+}
+
 type DkimKey struct {
 	OrgID             uuid.UUID
 	DomainID          uuid.UUID
