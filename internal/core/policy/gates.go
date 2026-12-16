@@ -424,8 +424,8 @@ func (MCPBudgetGate) Name() string { return "mcp_budget" }
 
 // Check implements Gate.
 func (g MCPBudgetGate) Check(ctx context.Context, evaluation *Evaluation) error {
-	p := evaluation.Input.Principal
-	if p.Kind != model.CredentialMCP {
+	principal := evaluation.Input.Principal
+	if principal.Kind != model.CredentialMCP {
 		return nil
 	}
 	budget := g.Budget
@@ -436,7 +436,7 @@ func (g MCPBudgetGate) Check(ctx context.Context, evaluation *Evaluation) error 
 		}
 		budget = resolved
 	}
-	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+p.ActorID()+":mcp:hour",
+	return consume(ctx, g.Limiter, "org:"+string(principal.OrgID)+":cred:"+principal.ActorID()+":mcp:hour",
 		ports.RateLimit{Limit: budget, Window: time.Hour}, len(evaluation.Accepted()), reason.QuotaExceeded, "MCP send budget")
 }
 
