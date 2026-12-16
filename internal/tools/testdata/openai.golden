@@ -1143,6 +1143,99 @@
   {
     "type": "function",
     "function": {
+      "name": "settings_get",
+      "description": "Returns one setting of your organization by its key (for example sending.daily_quota): the value in force, its source, the range you may choose from and whether it can be changed now. Read-only. Fails with NOT_FOUND for a key that does not exist.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+            "description": "The dotted setting key, for example sending.daily_quota."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "settings_list",
+      "description": "Lists the settings of your organization with the value in force and where it comes from (default, plan, organization or override), the range you may choose from and whether the setting can be changed now. Pass category (for example sending) to keep one. Pass next_cursor back as cursor for the next page. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "Keep one category, the first part of the key, for example sending. Omit for all."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, 1-100 (default 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "next_cursor of the previous page; omit for the first page.",
+            "maxLength": 1024
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "settings_update",
+      "description": "Sets the organization's own value of a setting, or with reset true removes it so the plan's value or the default applies again. The value must be of the setting's type and inside the range settings.get shows; the plan's value caps limits, so you cannot raise a limit above your plan. Every change is audited and needs the user's confirmation, because settings such as the daily quota change how much the organization may send. Fails with SETTING_OUT_OF_RANGE for a value outside the range (the message names the range) and SETTING_NOT_EDITABLE for a setting staff overrode or that organizations may not change.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+            "description": "The dotted setting key, for example sending.daily_quota."
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The new value as text: a number such as 500, true or false, or text such as 1h or a name. It must be of the setting's type and inside its range (see settings.get). Give this or reset, not both."
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "true removes the organization's value, so the plan's value or the default applies again. Give this or value, not both."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Set true only after the user explicitly confirmed the change."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "suppressions_check",
       "description": "Reports whether mail to an address is blocked by your organization's or the platform's suppression list (bounce, complaint, unsubscribe), with the reason and since when. Use it before sending to explain why a recipient was rejected. Read-only.",
       "parameters": {

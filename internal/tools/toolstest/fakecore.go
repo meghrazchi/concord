@@ -28,7 +28,7 @@ import (
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
 	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write", "template:write",
-	"campaign:draft", "campaign:read",
+	"campaign:draft", "campaign:read", "settings:read", "settings:write",
 }
 
 // NewKey returns a new random full key of kind.
@@ -59,6 +59,7 @@ type Core struct {
 	corev1connect.UnimplementedContactServiceHandler
 	corev1connect.UnimplementedTemplateServiceHandler
 	corev1connect.UnimplementedCampaignServiceHandler
+	corev1connect.UnimplementedSettingsServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -120,6 +121,12 @@ type Core struct {
 	// records the CreateCampaign requests.
 	Campaigns       []*corev1.Campaign
 	campaignCreates []*corev1.CreateCampaignRequest
+
+	// Settings back the SettingsService, by key; settingUpdates and
+	// settingResets record the changes.
+	Settings       map[string]*corev1.Setting
+	settingUpdates []*corev1.UpdateSettingRequest
+	settingResets  []string
 
 	authCalls       int
 	audits          []*corev1.RecordEventRequest
@@ -213,6 +220,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewContactServiceHandler(c))
 	mux.Handle(corev1connect.NewTemplateServiceHandler(c))
 	mux.Handle(corev1connect.NewCampaignServiceHandler(c))
+	mux.Handle(corev1connect.NewSettingsServiceHandler(c))
 	return mux
 }
 
@@ -742,6 +750,7 @@ func (c *Core) GetTLSReportSummary(_ context.Context, req *connect.Request[corev
 func (c *Core) Seed() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.Settings = seedSettings()
 	seededAt := timestamppb.New(mustTime())
 	c.Messages["msg_1"] = &corev1.Message{
 		Id: "msg_1", Stream: corev1.Stream_STREAM_TRANSACTIONAL, From: "app@example.com", Tags: []string{"welcome"},

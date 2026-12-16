@@ -3578,6 +3578,359 @@
     }
   },
   {
+    "name": "settings.get",
+    "api_name": "settings_get",
+    "title": "Get one setting",
+    "description": "Returns one setting of your organization by its key (for example sending.daily_quota): the value in force, its source, the range you may choose from and whether it can be changed now. Read-only. Fails with NOT_FOUND for a key that does not exist.",
+    "scope": "settings:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "description": "The dotted setting key, for example sending.daily_quota."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "setting"
+      ],
+      "properties": {
+        "setting": {
+          "type": "object",
+          "description": "A setting with its effective value.",
+          "required": [
+            "key",
+            "category",
+            "description",
+            "type",
+            "value",
+            "source",
+            "range",
+            "editable",
+            "sensitive"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "The dotted key."
+            },
+            "category": {
+              "type": "string",
+              "description": "The category, the first part of the key."
+            },
+            "description": {
+              "type": "string",
+              "description": "What the setting controls."
+            },
+            "type": {
+              "type": "string",
+              "description": "int, bool, duration, enum or string."
+            },
+            "value": {
+              "type": [
+                "number",
+                "string",
+                "boolean"
+              ],
+              "description": "The value in force."
+            },
+            "source": {
+              "type": "string",
+              "description": "default, plan, organization or override."
+            },
+            "plan": {
+              "type": "string",
+              "description": "The organization's plan when the plan sets this setting."
+            },
+            "range": {
+              "type": "object",
+              "description": "What the organization may choose: min and max for a number or a duration, allowed for an enum, max_length for a string.",
+              "properties": {
+                "min": {},
+                "max": {},
+                "allowed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "max_length": {
+                  "type": "integer"
+                }
+              }
+            },
+            "editable": {
+              "type": "boolean",
+              "description": "Whether the organization can change it now."
+            },
+            "sensitive": {
+              "type": "boolean",
+              "description": "Whether a change needs extra care: it changes a limit or a safety default."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "settings.list",
+    "api_name": "settings_list",
+    "title": "List the organization's settings",
+    "description": "Lists the settings of your organization with the value in force and where it comes from (default, plan, organization or override), the range you may choose from and whether the setting can be changed now. Pass category (for example sending) to keep one. Pass next_cursor back as cursor for the next page. Read-only.",
+    "scope": "settings:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Keep one category, the first part of the key, for example sending. Omit for all."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Page size, 1-100 (default 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "next_cursor of the previous page; omit for the first page.",
+          "maxLength": 1024
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "settings"
+      ],
+      "properties": {
+        "settings": {
+          "type": "array",
+          "description": "Settings in key order.",
+          "items": {
+            "type": "object",
+            "description": "A setting with its effective value.",
+            "required": [
+              "key",
+              "category",
+              "description",
+              "type",
+              "value",
+              "source",
+              "range",
+              "editable",
+              "sensitive"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "The dotted key."
+              },
+              "category": {
+                "type": "string",
+                "description": "The category, the first part of the key."
+              },
+              "description": {
+                "type": "string",
+                "description": "What the setting controls."
+              },
+              "type": {
+                "type": "string",
+                "description": "int, bool, duration, enum or string."
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean"
+                ],
+                "description": "The value in force."
+              },
+              "source": {
+                "type": "string",
+                "description": "default, plan, organization or override."
+              },
+              "plan": {
+                "type": "string",
+                "description": "The organization's plan when the plan sets this setting."
+              },
+              "range": {
+                "type": "object",
+                "description": "What the organization may choose: min and max for a number or a duration, allowed for an enum, max_length for a string.",
+                "properties": {
+                  "min": {},
+                  "max": {},
+                  "allowed": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "max_length": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "editable": {
+                "type": "boolean",
+                "description": "Whether the organization can change it now."
+              },
+              "sensitive": {
+                "type": "boolean",
+                "description": "Whether a change needs extra care: it changes a limit or a safety default."
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "description": "Pass as cursor for the next page; absent on the last page."
+        }
+      }
+    }
+  },
+  {
+    "name": "settings.update",
+    "api_name": "settings_update",
+    "title": "Change a setting of the organization",
+    "description": "Sets the organization's own value of a setting, or with reset true removes it so the plan's value or the default applies again. The value must be of the setting's type and inside the range settings.get shows; the plan's value caps limits, so you cannot raise a limit above your plan. Every change is audited and needs the user's confirmation, because settings such as the daily quota change how much the organization may send. Fails with SETTING_OUT_OF_RANGE for a value outside the range (the message names the range) and SETTING_NOT_EDITABLE for a setting staff overrode or that organizations may not change.",
+    "scope": "settings:write",
+    "risk": "write",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "description": "The dotted setting key, for example sending.daily_quota."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "The new value as text: a number such as 500, true or false, or text such as 1h or a name. It must be of the setting's type and inside its range (see settings.get). Give this or reset, not both."
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "true removes the organization's value, so the plan's value or the default applies again. Give this or value, not both."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "Set true only after the user explicitly confirmed the change."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "setting"
+      ],
+      "properties": {
+        "setting": {
+          "type": "object",
+          "description": "A setting with its effective value.",
+          "required": [
+            "key",
+            "category",
+            "description",
+            "type",
+            "value",
+            "source",
+            "range",
+            "editable",
+            "sensitive"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "The dotted key."
+            },
+            "category": {
+              "type": "string",
+              "description": "The category, the first part of the key."
+            },
+            "description": {
+              "type": "string",
+              "description": "What the setting controls."
+            },
+            "type": {
+              "type": "string",
+              "description": "int, bool, duration, enum or string."
+            },
+            "value": {
+              "type": [
+                "number",
+                "string",
+                "boolean"
+              ],
+              "description": "The value in force."
+            },
+            "source": {
+              "type": "string",
+              "description": "default, plan, organization or override."
+            },
+            "plan": {
+              "type": "string",
+              "description": "The organization's plan when the plan sets this setting."
+            },
+            "range": {
+              "type": "object",
+              "description": "What the organization may choose: min and max for a number or a duration, allowed for an enum, max_length for a string.",
+              "properties": {
+                "min": {},
+                "max": {},
+                "allowed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "max_length": {
+                  "type": "integer"
+                }
+              }
+            },
+            "editable": {
+              "type": "boolean",
+              "description": "Whether the organization can change it now."
+            },
+            "sensitive": {
+              "type": "boolean",
+              "description": "Whether a change needs extra care: it changes a limit or a safety default."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "suppressions.check",
     "api_name": "suppressions_check",
     "title": "Check whether an address is suppressed",

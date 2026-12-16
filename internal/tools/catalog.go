@@ -71,6 +71,9 @@ func Catalog(core Core) []Tool {
 		campaignsCreateDraft(core.Domains, core.Campaigns),
 		campaignsGet(core.Campaigns),
 		campaignsList(core.Campaigns),
+		settingsList(core.Settings),
+		settingsGet(core.Settings),
+		settingsUpdate(core.Settings),
 	}
 }
 

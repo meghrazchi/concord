@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -178,6 +179,17 @@ func toolCases() map[string]toolCase {
 		}},
 		"campaigns.list": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{}), mustShow: caller.campaignID}}
+		}},
+		"settings.list": {outcome: outcomeScoped, inputs: func(_, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{})}}
+		}},
+		"settings.get": {outcome: outcomeScoped, inputs: func(_, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"key": "sending.daily_quota"})}}
+		}},
+		"settings.update": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"key": "sending.daily_quota", "value": strconv.Itoa(int(caller.quota())), "confirm": true,
+			})}}
 		}},
 		"emails.search": {outcome: outcomeScoped, inputs: func(caller, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{
