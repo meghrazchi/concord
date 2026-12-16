@@ -235,26 +235,38 @@ func (s *Service) registerMetrics(meter metric.Meter) error {
 	return s.registerGauges(meter)
 }
 
+// observeValue is the callback of a gauge that reports an atomic value.
+func observeValue(value *atomic.Int64) metric.Int64ObservableOption {
+	return metric.WithInt64Callback(func(_ context.Context, observer metric.Int64Observer) error {
+		observer.Observe(value.Load())
+		return nil
+	})
+}
+
 func (s *Service) registerGauges(meter metric.Meter) error {
-	gauges := []struct {
-		name, description, unit string
-		value                   *atomic.Int64
-	}{
-		{"concord_billing_grace_check_last_success_timestamp_seconds", "Unix time of the last grace expiry pass that ended without an error; 0 before the first.", "s", &s.lastGraceCheck},
-		{"concord_billing_organizations_in_grace", "Organizations whose payment failed and that still send, at the last grace check.", "{organization}", &s.inGrace},
-		{"concord_billing_organizations_restricted", "Organizations the core moved to the restricted plan for an unpaid invoice, at the last grace check.", "{organization}", &s.restricted},
-		{"concord_billing_payment_method_drift", "Plans whose payment method configuration at the provider differs from the catalog, at the last comparison.", "{plan}", &s.methodDrift},
-		{"concord_billing_payment_method_check_last_success_timestamp_seconds", "Unix time of the last payment method comparison that ended without an error; 0 before the first.", "s", &s.lastDriftCheck},
-	}
-	for _, gauge := range gauges {
-		value := gauge.value
-		if _, err := meter.Int64ObservableGauge(gauge.name, metric.WithDescription(gauge.description), metric.WithUnit(gauge.unit),
-			metric.WithInt64Callback(func(_ context.Context, observer metric.Int64Observer) error {
-				observer.Observe(value.Load())
-				return nil
-			})); err != nil {
-			return fmt.Errorf("billingaccount: metric: %w", err)
-		}
+	errs := make([]error, 0, 5)
+	_, err := meter.Int64ObservableGauge("concord_billing_grace_check_last_success_timestamp_seconds",
+		metric.WithDescription("Unix time of the last grace expiry pass that ended without an error; 0 before the first."),
+		metric.WithUnit("s"), observeValue(&s.lastGraceCheck))
+	errs = append(errs, err)
+	_, err = meter.Int64ObservableGauge("concord_billing_organizations_in_grace",
+		metric.WithDescription("Organizations whose payment failed and that still send, at the last grace check."),
+		metric.WithUnit("{organization}"), observeValue(&s.inGrace))
+	errs = append(errs, err)
+	_, err = meter.Int64ObservableGauge("concord_billing_organizations_restricted",
+		metric.WithDescription("Organizations the core moved to the restricted plan for an unpaid invoice, at the last grace check."),
+		metric.WithUnit("{organization}"), observeValue(&s.restricted))
+	errs = append(errs, err)
+	_, err = meter.Int64ObservableGauge("concord_billing_payment_method_drift",
+		metric.WithDescription("Plans whose payment method configuration at the provider differs from the catalog, at the last comparison."),
+		metric.WithUnit("{plan}"), observeValue(&s.methodDrift))
+	errs = append(errs, err)
+	_, err = meter.Int64ObservableGauge("concord_billing_payment_method_check_last_success_timestamp_seconds",
+		metric.WithDescription("Unix time of the last payment method comparison that ended without an error; 0 before the first."),
+		metric.WithUnit("s"), observeValue(&s.lastDriftCheck))
+	errs = append(errs, err)
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("billingaccount: metric: %w", err)
 	}
 	return nil
 }

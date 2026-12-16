@@ -1,0 +1,179 @@
+# promtool unit tests for ../rules/alerts/concord-billing.yaml.
+rule_files:
+  - ../rules/alerts/concord-billing.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: signature failures warn only when they persist
+    interval: 1m
+    input_series:
+      - series: 'concord_billing_webhook_signature_failures_total{pod="edge-0"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordBillingWebhookSignatureFailures
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: ConcordBillingWebhookSignatureFailures
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Billing webhooks with a signature that does not verify keep arriving.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: a few bad signatures never warn
+    interval: 1m
+    input_series:
+      - series: 'concord_billing_webhook_signature_failures_total{pod="edge-0"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ConcordBillingWebhookSignatureFailures
+        exp_alerts: []
+
+  - name: events that cannot be applied warn after half an hour
+    interval: 1m
+    input_series:
+      - series: 'concord_billing_webhook_events_total{type="payment_failed",outcome="error",pod="core-0"}'
+        values: '0 1+0x80'
+      - series: 'concord_billing_webhook_events_total{type="payment_failed",outcome="applied",pod="core-0"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordBillingWebhookEventsFailing
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: ConcordBillingWebhookEventsFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Billing webhook events could not be applied; payment state changes are waiting for the provider's retry.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: unmatched customers and prices warn after an hour
+    interval: 1m
+    input_series:
+      - series: 'concord_billing_webhook_events_total{type="plan_changed",outcome="unknown_price",pod="core-0"}'
+        values: '0+1x150'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordBillingWebhookUnmatched
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ConcordBillingWebhookUnmatched
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Billing webhook events name a customer or a price the core does not know.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  # The grace check gauge is exported at every scrape, so it is sampled every
+  # 5 minutes here: a gauge sampled less often than every 5 minutes goes stale
+  # between samples and resets the rule's "for".
+  - name: a stalled grace check warns, one that runs does not
+    interval: 5m
+    input_series:
+      # Last success at 3000 s, then never again.
+      - series: 'concord_billing_grace_check_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3000x40'
+      # A second replica that keeps succeeding every 10 minutes.
+      - series: 'concord_billing_grace_check_last_success_timestamp_seconds{pod="core-1"}'
+        values: '300 900 1500 2100 2700 3300 3900 4500 5100 5700 6300 6900 7500 8100 8700 9300 9900 10500 11100 11700 12300 12900 13500 14100 14700'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ConcordBillingGraceCheckStalled
+        exp_alerts: []
+
+  - name: a grace check that stopped everywhere warns
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_grace_check_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3000x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordBillingGraceCheckStalled
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ConcordBillingGraceCheckStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: No payment grace check has succeeded for an hour; unpaid organizations are not being restricted.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: a deployment that never ran the grace check never fires
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_grace_check_last_success_timestamp_seconds{pod="core-0"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ConcordBillingGraceCheckStalled
+        exp_alerts: []
+
+  - name: a surge of restrictions warns
+    interval: 1m
+    input_series:
+      - series: 'concord_billing_grace_transitions_total{kind="restricted",pod="core-0"}'
+        values: '0+1x30 30+1x30'
+      - series: 'concord_billing_grace_transitions_total{kind="restricted",pod="core-1"}'
+        values: '0+1x30 30+1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordBillingRestrictedSurge
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ConcordBillingRestrictedSurge
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: More than ten organizations were moved to the restricted plan within an hour.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: a trickle of restrictions does not warn
+    interval: 1m
+    input_series:
+      - series: 'concord_billing_grace_transitions_total{kind="restricted",pod="core-0"}'
+        values: '0 0 0 0 0 0 0 0 0 0 1+0x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: ConcordBillingRestrictedSurge
+        exp_alerts: []
+
+  - name: payment method drift warns after half an hour and clears when synced
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_payment_method_drift{pod="core-0"}'
+        values: '0x6 2x12 0x12'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordBillingPaymentMethodDrift
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: ConcordBillingPaymentMethodDrift
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: A payment method configuration at the billing provider differs from the catalog.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+      - eval_time: 105m
+        alertname: ConcordBillingPaymentMethodDrift
+        exp_alerts: []
+
+  - name: a payment method comparison that stopped warns after three days
+    interval: 1h
+    input_series:
+      - series: 'concord_billing_payment_method_check_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3600x120'
+    alert_rule_test:
+      - eval_time: 48h
+        alertname: ConcordBillingPaymentMethodCheckStalled
+        exp_alerts: []
+      - eval_time: 100h
+        alertname: ConcordBillingPaymentMethodCheckStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: The payment method comparison with the billing provider has not succeeded for three days.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md

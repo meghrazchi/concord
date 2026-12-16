@@ -1,0 +1,99 @@
+# Cause-based alerts for the billing provider integration (ADR-027): the
+# provider's webhooks, the payment grace period and the payment method
+# configuration. The usage export has its own alerts in concord-jobs.yaml.
+# The gauges are observable gauges, exported at every scrape, so a rule over
+# them keeps its "for" between the checks that set them.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-billing
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-billing
+      rules:
+        - alert: ConcordBillingWebhookSignatureFailures
+          # The provider signs every webhook; one that does not verify is a
+          # probe, or the signing secret was rotated in the provider before
+          # the pods run on the new one (a rotation keeps the old secret
+          # valid for a day, so a rotation done in order never fires this).
+          expr: sum(increase(concord_billing_webhook_signature_failures_total[15m])) > 5
+          for: 15m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Billing webhooks with a signature that does not verify keep arriving.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingWebhookEventsFailing
+          # An event the core could not apply is answered with an error, so
+          # the provider retries it for days; a payment state change that
+          # waits for the retry leaves an organization sending (or blocked)
+          # longer than it should.
+          expr: sum(increase(concord_billing_webhook_events_total{outcome="error"}[1h])) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Billing webhook events could not be applied; payment state changes are waiting for the provider's retry.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingWebhookUnmatched
+          # A customer or price the core does not know: a customer created
+          # outside Concord, a price missing from plans.yaml, or an event of
+          # another environment sent to this endpoint.
+          expr: sum(increase(concord_billing_webhook_events_total{outcome=~"unknown_customer|unknown_price"}[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Billing webhook events name a customer or a price the core does not know.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingGraceCheckStalled
+          # The gauge exists only while billing is on, so a deployment
+          # without billing never fires. 0 means no pass has succeeded yet.
+          # The default interval is 10 minutes.
+          expr: (time() - max(concord_billing_grace_check_last_success_timestamp_seconds)) > 3600 and max(concord_billing_grace_check_last_success_timestamp_seconds) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: No payment grace check has succeeded for an hour; unpaid organizations are not being restricted.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingRestrictedSurge
+          # Restrictions are one organization at a time; a burst means the
+          # provider reported a mass failure (an outage on its side, a
+          # revoked key) or a bug read it that way. Nothing is deleted, and a
+          # recovery event restores the plans.
+          expr: sum(increase(concord_billing_grace_transitions_total{kind="restricted"}[1h])) > 10
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: More than ten organizations were moved to the restricted plan within an hour.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingPaymentMethodDrift
+          # Somebody changed a payment method configuration in the provider's
+          # dashboard, or a catalog change was not synced. The comparison runs
+          # once a day; the gauge holds its result until the next one.
+          expr: max(concord_billing_payment_method_drift) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: A payment method configuration at the billing provider differs from the catalog.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingPaymentMethodCheckStalled
+          # The comparison runs daily; three days without a success means the
+          # provider refuses the key or the core cannot reach it.
+          expr: (time() - max(concord_billing_payment_method_check_last_success_timestamp_seconds)) > 3 * 86400 and max(concord_billing_payment_method_check_last_success_timestamp_seconds) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The payment method comparison with the billing provider has not succeeded for three days.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md

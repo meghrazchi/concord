@@ -11,6 +11,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/billing"
 	billingfile "github.com/meghrazchi/concord/internal/billing/file"
+	billingmemory "github.com/meghrazchi/concord/internal/billing/memory"
 	"github.com/meghrazchi/concord/internal/core/billingaccount"
 	"github.com/meghrazchi/concord/internal/core/model"
 )
@@ -21,7 +22,7 @@ func TestHandleWebhook_refusesARequestThatDoesNotVerify(t *testing.T) {
 
 	for name, header := range map[string]http.Header{
 		"no signature":    {},
-		"wrong signature": {"X-Memory-Signature": {billing.SignHMAC([]byte("another secret"), []byte("{}"))}},
+		"wrong signature": {billingmemory.SignatureHeader: {billing.SignHMAC([]byte("another secret"), []byte("{}"))}},
 	} {
 		_, err := fix.svc.HandleWebhook(t.Context(), header, []byte("{}"))
 		require.ErrorIs(t, err, model.ErrInvalid, name)

@@ -18,8 +18,9 @@ import (
 const Name = "memory"
 
 // SignatureHeader carries the hex HMAC-SHA256 of the body of a webhook the
-// memory driver accepts (see WithWebhookSecret).
-const SignatureHeader = "X-Memory-Signature"
+// memory driver accepts (see WithWebhookSecret). It is the one header the
+// edge forwards, so a memory-driver deployment can take webhooks end to end.
+const SignatureHeader = "Stripe-Signature"
 
 // Provider keeps customers and reported usage in memory.
 type Provider struct {
