@@ -537,6 +537,14 @@ type Organization struct {
 	Plan                      string
 }
 
+type OrganizationSetting struct {
+	OrgID     uuid.UUID
+	Key       string
+	Value     string
+	UpdatedBy string
+	UpdatedAt time.Time
+}
+
 type OutboxMessage struct {
 	MessageID   uuid.UUID
 	OrgID       uuid.UUID
@@ -546,6 +554,13 @@ type OutboxMessage struct {
 	Attempts    int64
 	LeaseUntil  *time.Time
 	CreatedAt   time.Time
+}
+
+type PlatformSetting struct {
+	Key       string
+	Value     string
+	UpdatedBy string
+	UpdatedAt time.Time
 }
 
 type PurgedOrganization struct {
@@ -584,6 +599,17 @@ type ScheduleSlot struct {
 	DueAt          time.Time
 	CompletedAt    *time.Time
 	CompletedEpoch *int64
+}
+
+type SettingOverride struct {
+	OrgID     uuid.UUID
+	Key       string
+	Value     string
+	Reason    string
+	Ticket    string
+	ExpiresAt *time.Time
+	CreatedBy string
+	CreatedAt time.Time
 }
 
 type SuppressionList struct {

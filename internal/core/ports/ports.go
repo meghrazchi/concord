@@ -1045,6 +1045,8 @@ type Stores struct {
 	OrganizationPurge OrganizationPurgeStore
 	// Billing keeps the billing export ledger and the provider customers.
 	Billing BillingStore
+	// Settings keeps the values of the settings catalog (ADR-032).
+	Settings SettingsStore
 }
 
 // BillingStore is the billing export ledger and the provider customer
