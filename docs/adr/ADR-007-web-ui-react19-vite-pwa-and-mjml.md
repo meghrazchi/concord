@@ -38,7 +38,7 @@ The visual drag-and-drop editor of the web console is not built; this addendum c
 
 ## Addendum (2026-12-16): the organization console's menus
 
-**Design, not built yet.** The React console does not exist; this is the decision for its menus. They follow the categories of common email admin consoles (Google Workspace, Microsoft 365, Mailgun):
+**Built (2026-12-16, `web/`) as far as the API goes; the rest is design.** The menus, the role table and the settings pages below are implemented (`web/src/lib/menu.ts`, tested against this table). Pages for areas without an API (senders, the audit log, credits, SSO, the IP allowlist, DMARC reports) show "not available yet". The staff console is not built. This is the decision for the console's menus. They follow the categories of common email admin consoles (Google Workspace, Microsoft 365, Mailgun):
 
 | Menu | What it holds |
 | :--- | :--- |
@@ -87,7 +87,7 @@ The `owner` sees every menu. The `admin` sees every menu and can do everything e
 
 ## Addendum (2026-12-16): the consoles use Next.js as a static export
 
-**Design, not built yet.** `web/` does not exist. This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
+**Built (2026-12-16) with two gaps: the entry JavaScript is about 146 KB gzipped against the 90 KB below, and the `/v1` API accepts API keys only, not console sessions.** `web/` is a Next.js 16 static export (`next build --webpack`, no middleware, server actions, API routes, ISR or image optimizer). CSP with script hashes and Trusted Types, Subresource Integrity, the sandboxed message viewer, the service worker for static assets only, axe in CI and Lighthouse are in place; the staff console is not built. The measured entry size is not a decision: the limit stays 90 KB until one is recorded. This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
 
 **Decision.** The organization console with webmail and the staff console ([ADR-026](./ADR-026-platform-admin-plane-and-abuse-desk.md)) are built with Next.js (App Router) and React 19 with `output: 'export'`. The build produces plain files that the edge serves. Every data call goes to the Go API. There is no Node server in production.
 
