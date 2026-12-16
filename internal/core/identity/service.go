@@ -94,9 +94,15 @@ type Config struct {
 	// Issuer names the service in authenticator apps (default "Concord").
 	Issuer string
 	// ConsoleURL is the console's base URL for links in e-mail (default
-	// "http://localhost:5173", where `next dev -p 5173` serves the console).
+	// DefaultConsoleURL).
 	ConsoleURL string
 }
+
+// DefaultConsoleURL is the console's URL when none is configured: the
+// development server (`next dev -p 5173`). It is also the passkey relying
+// party origin, so tests that sign in with a passkey use it instead of a
+// literal.
+const DefaultConsoleURL = "http://localhost:5173"
 
 func (c Config) withDefaults() Config {
 	def := func(d *time.Duration, v time.Duration) {
@@ -119,7 +125,7 @@ func (c Config) withDefaults() Config {
 		c.Issuer = "Concord"
 	}
 	if c.ConsoleURL == "" {
-		c.ConsoleURL = "http://localhost:5173"
+		c.ConsoleURL = DefaultConsoleURL
 	}
 	c.ConsoleURL = strings.TrimRight(c.ConsoleURL, "/")
 	return c

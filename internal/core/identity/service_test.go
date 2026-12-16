@@ -36,7 +36,8 @@ func TestNewRequiresDeps(t *testing.T) {
 	cfg := Config{}.withDefaults()
 	assert.Equal(t, 12*time.Hour, cfg.SessionIdle)
 	assert.Equal(t, "Concord", cfg.Issuer)
-	assert.Equal(t, "http://localhost:5173", cfg.ConsoleURL)
+	assert.Equal(t, DefaultConsoleURL, cfg.ConsoleURL)
+	assert.Equal(t, "http://localhost:5173", DefaultConsoleURL, "the dev server port of docs/DEVELOPMENT.md")
 }
 
 func TestSignUpVerifyLogin(t *testing.T) {

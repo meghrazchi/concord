@@ -15,7 +15,7 @@ import (
 
 // The default console URL of the test service.
 const (
-	passkeyOrigin = "http://localhost:3000"
+	passkeyOrigin = identity.DefaultConsoleURL
 	passkeyRPID   = "localhost"
 	passkeyPass   = "correct horse battery"
 )
