@@ -997,6 +997,47 @@
     }
   },
   {
+    "name": "credits.get",
+    "api_name": "credits_get",
+    "title": "Get the organization's credit balance",
+    "description": "Returns your organization's credit balance in the smallest unit of its currency (cents for USD or EUR), the currency, and when and how much unused gift credit expires next. The balance is derived from an append-only ledger. You can only read credits: they are added by staff or by a confirmed payment, and no tool changes them. Read-only.",
+    "scope": "credits:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "balance",
+        "currency",
+        "next_expiry_amount"
+      ],
+      "properties": {
+        "balance": {
+          "type": "integer",
+          "description": "The credit balance in the smallest unit of the currency (cents for USD or EUR), derived from the ledger."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Lower-case ISO 4217 currency code, for example usd."
+        },
+        "next_expiry_at": {
+          "type": "string",
+          "description": "When the soonest expiring gift credit expires (RFC 3339 UTC). Absent when none expires."
+        },
+        "next_expiry_amount": {
+          "type": "integer",
+          "description": "How much of the balance expires then; 0 when none expires."
+        }
+      }
+    }
+  },
+  {
     "name": "deliverability.dmarc_summary",
     "api_name": "deliverability_dmarc_summary",
     "title": "Summarize DMARC reports",

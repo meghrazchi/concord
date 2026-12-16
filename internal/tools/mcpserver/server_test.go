@@ -123,7 +123,7 @@ func TestConformanceListAndCall(t *testing.T) {
 	assert.Equal(t, "concord", init.ServerInfo.Name)
 	assert.Contains(t, init.Instructions, "untrusted_content")
 	assert.Equal(t, []string{
-		"audiences.list", "campaigns.create_draft", "campaigns.get", "campaigns.list", "contacts.get", "contacts.list", "contacts.upsert",
+		"audiences.list", "campaigns.create_draft", "campaigns.get", "campaigns.list", "contacts.get", "contacts.list", "contacts.upsert", "credits.get",
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
 		"domains.apply_dns", "domains.dispute_open", "domains.get", "domains.get_dns_plan", "domains.rotate_dkim", "domains.update_settings", "domains.verify_dns",
 		"emails.search",
@@ -400,7 +400,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		assert.Equal(t, "https://mcp.concord.example/mcp", m["resource"])
 		assert.Equal(t, []any{"header"}, m["bearer_methods_supported"])
 		assert.Equal(t, []any{
-			"analytics:read", "campaign:draft", "campaign:read", "contact:read", "contact:write", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "settings:read", "settings:write", "suppression:read", "template:write", "usage:read",
+			"analytics:read", "campaign:draft", "campaign:read", "contact:read", "contact:write", "credits:read", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "settings:read", "settings:write", "suppression:read", "template:write", "usage:read",
 		}, m["scopes_supported"])
 	}
 }

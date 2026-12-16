@@ -64,6 +64,9 @@ var allowList = map[string][]Workload{
 	corev1connect.AdminServiceListDomainDisputesProcedure:           {Operator},
 	corev1connect.AdminServiceGetDomainDisputeProcedure:             {Operator},
 	corev1connect.AdminServiceResolveDomainDisputeProcedure:         {Operator},
+	corev1connect.AdminServiceGrantCreditProcedure:                  {Operator},
+	corev1connect.AdminServiceReverseCreditEntryProcedure:           {Operator},
+	corev1connect.AdminServiceListOrganizationCreditLedgerProcedure: {Operator},
 
 	// AuditService
 	corev1connect.AuditServiceRecordEventProcedure: {API, MCP},
@@ -295,10 +298,15 @@ var allowList = map[string][]Workload{
 	corev1connect.TemplateServiceDeleteTemplateProcedure:       {API},
 
 	// BillingService
-	corev1connect.BillingServiceCreateCheckoutSessionProcedure:   {API},
-	corev1connect.BillingServiceCreatePortalSessionProcedure:     {API},
-	corev1connect.AdminServiceSyncBillingPaymentMethodsProcedure: {Operator},
-	corev1connect.EdgeServiceHandleBillingWebhookProcedure:       {APIEdge},
+	corev1connect.BillingServiceCreateCheckoutSessionProcedure:       {API},
+	corev1connect.BillingServiceCreatePortalSessionProcedure:         {API},
+	corev1connect.BillingServiceCreateCreditCheckoutSessionProcedure: {API},
+	corev1connect.AdminServiceSyncBillingPaymentMethodsProcedure:     {Operator},
+	corev1connect.EdgeServiceHandleBillingWebhookProcedure:           {APIEdge},
+	// CreditService: the read-only ledger; an agent may read the balance,
+	// nothing writes through it (gifts and reversals are AdminService).
+	corev1connect.CreditServiceGetCreditsProcedure:       {API, MCP},
+	corev1connect.CreditServiceListCreditLedgerProcedure: {API, MCP},
 	// UsageService
 	corev1connect.UsageServiceGetUsageProcedure:      {API, MCP},
 	corev1connect.UsageServiceGetPlanLimitsProcedure: {API, MCP},

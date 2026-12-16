@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["balance", "currency", "next_expiry_amount"],
+  "properties": {
+    "balance": {"type": "integer", "description": "The credit balance in the smallest unit of the currency (cents for USD or EUR), derived from the ledger."},
+    "currency": {"type": "string", "description": "Lower-case ISO 4217 currency code, for example usd."},
+    "next_expiry_at": {"type": "string", "description": "When the soonest expiring gift credit expires (RFC 3339 UTC). Absent when none expires."},
+    "next_expiry_amount": {"type": "integer", "description": "How much of the balance expires then; 0 when none expires."}
+  }
+}

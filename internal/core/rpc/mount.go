@@ -70,6 +70,8 @@ type Services struct {
 	Usage corev1connect.UsageServiceHandler
 	// Billing serves BillingService.
 	Billing corev1connect.BillingServiceHandler
+	// Credits serves CreditService (the read-only credit ledger).
+	Credits corev1connect.CreditServiceHandler
 	// Reputation serves ReputationService.
 	Reputation corev1connect.ReputationServiceHandler
 	// DNSProviders serves DNSProviderService (with its own write deadline,
@@ -339,15 +341,6 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	if services.Webhooks != nil {
 		mux.Handle(corev1connect.NewWebhookServiceHandler(services.Webhooks, all...))
 	}
-	if services.Billing != nil {
-		mux.Handle(corev1connect.NewBillingServiceHandler(services.Billing, all...))
-	}
-	if services.Usage != nil {
-		mux.Handle(corev1connect.NewUsageServiceHandler(services.Usage, all...))
-	}
-	if services.Reputation != nil {
-		mux.Handle(corev1connect.NewReputationServiceHandler(services.Reputation, all...))
-	}
 	if services.Feedback != nil {
 		mux.Handle(corev1connect.NewFeedbackServiceHandler(services.Feedback, all...))
 	}
@@ -362,5 +355,23 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	}
 	if services.Settings != nil {
 		mux.Handle(corev1connect.NewSettingsServiceHandler(services.Settings, all...))
+	}
+	mountAccountReads(mux, services, all)
+}
+
+// mountAccountReads registers the account services (billing, credits, usage
+// and reputation) that share the default request limit.
+func mountAccountReads(mux *http.ServeMux, services Services, all []connect.HandlerOption) {
+	if services.Billing != nil {
+		mux.Handle(corev1connect.NewBillingServiceHandler(services.Billing, all...))
+	}
+	if services.Credits != nil {
+		mux.Handle(corev1connect.NewCreditServiceHandler(services.Credits, all...))
+	}
+	if services.Usage != nil {
+		mux.Handle(corev1connect.NewUsageServiceHandler(services.Usage, all...))
+	}
+	if services.Reputation != nil {
+		mux.Handle(corev1connect.NewReputationServiceHandler(services.Reputation, all...))
 	}
 }
