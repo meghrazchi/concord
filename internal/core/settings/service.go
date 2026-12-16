@@ -219,18 +219,22 @@ func (s *Service) planValue(setting *Setting, org model.Organization) (value any
 // range.
 func outOfRange(setting *Setting, r Range) error {
 	metadata := map[string]string{"key": setting.Key}
+	allowed := "the allowed range"
 	switch setting.Type {
 	case TypeInt, TypeDuration:
 		metadata["min"], metadata["max"] = setting.Encode(r.Min), setting.Encode(r.Max)
+		allowed = "between " + metadata["min"] + " and " + metadata["max"]
 	case TypeEnum:
 		metadata["allowed"] = fmt.Sprint(r.Allowed)
+		allowed = "one of " + metadata["allowed"]
 	case TypeString:
 		metadata["max_length"] = strconv.Itoa(r.MaxLen)
+		allowed = "at most " + metadata["max_length"] + " characters"
 	case TypeBool:
 	}
 	return &model.RejectionError{
 		Reason:   reason.SettingOutOfRange,
-		Message:  "the value is outside the allowed range of " + setting.Key + "; see the details for the range",
+		Message:  "the value of " + setting.Key + " must be " + allowed,
 		Metadata: metadata,
 	}
 }

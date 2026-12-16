@@ -122,6 +122,7 @@ type API struct {
 	schedules    corev1connect.ScheduleServiceClient
 	contacts     corev1connect.ContactServiceClient
 	campaigns    corev1connect.CampaignServiceClient
+	settings     corev1connect.SettingsServiceClient
 	timeout      time.Duration
 }
 
@@ -157,6 +158,7 @@ func New(opts Options) (*API, error) {
 		schedules:    corev1connect.NewScheduleServiceClient(httpClient, base),
 		contacts:     corev1connect.NewContactServiceClient(httpClient, base),
 		campaigns:    corev1connect.NewCampaignServiceClient(httpClient, base),
+		settings:     corev1connect.NewSettingsServiceClient(httpClient, base),
 		timeout:      opts.CoreTimeout,
 	}
 	api.routes = api.buildRoutes()
@@ -311,6 +313,9 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/templates/{id}/versions", a.listTemplateVersions},
 		{"POST", "/v1/templates/{id}/preview", a.previewTemplate},
 		{"POST", "/v1/templates/{id}/versions/{version}/publish", a.publishTemplateVersion},
+		{"GET", "/v1/settings", a.listSettings},
+		{"GET", "/v1/settings/{key}", a.getSetting},
+		{"PATCH", "/v1/settings/{key}", a.updateSetting},
 		{"GET", "/v1/usage", a.getUsage},
 		{"GET", "/v1/reputation", a.getReputation},
 	}

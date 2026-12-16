@@ -1000,6 +1000,40 @@
         }
       }
     },
+    "/v1/settings": {
+      "get": {
+        "operationId": "listSettings", "summary": "List the organization's settings with their effective values (settings:read)",
+        "description": "Every setting the organization may see, with the layer its value comes from (default, plan, organization or override), the range it may choose from and whether it can be changed now.",
+        "parameters": [
+          { "name": "category", "in": "query", "description": "Keep one category, the first segment of the key, such as sending.", "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "A page of settings in key order", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SettingPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/settings/{key}": {
+      "get": {
+        "operationId": "getSetting", "summary": "Get one setting (settings:read)",
+        "parameters": [{ "$ref": "#/components/parameters/SettingKey" }],
+        "responses": {
+          "200": { "description": "The setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateSetting", "summary": "Set or reset the organization's value of a setting (settings:write)",
+        "description": "A value sets the organization's choice; null removes it, so the plan's value or the default applies again. A value outside the range the plan allows is refused with 422 SETTING_OUT_OF_RANGE, and a setting that staff have overridden, or that organizations may not change, with 403 SETTING_NOT_EDITABLE. Every change is audited.",
+        "parameters": [{ "$ref": "#/components/parameters/SettingKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateSettingRequest" } } } },
+        "responses": {
+          "200": { "description": "The setting with its new effective value", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/usage": {
       "get": {
         "operationId": "getUsage", "summary": "Metered usage per UTC day and stream (usage:read)",
@@ -1088,6 +1122,7 @@
     "parameters": {
       "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 255 } },
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
+      "SettingKey": { "name": "key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The dotted setting key, such as sending.daily_quota." },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
       "GranteeMailboxId": { "name": "grantee_mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The mailbox that may open the shared mailbox (mbx_...)." },
       "MailboxId": { "name": "mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox ID (mbx_...)." },
@@ -2057,6 +2092,31 @@
           "created_at": { "type": ["string", "null"], "format": "date-time" },
           "updated_at": { "type": ["string", "null"], "format": "date-time" }
         }
+      },
+      "SettingRange": {
+        "type": "object",
+        "description": "What the organization may choose: min and max for a number or a duration (the plan's value caps max), allowed for an enum, max_length for a string.",
+        "properties": { "min": {}, "max": {}, "allowed": { "type": "array", "items": { "type": "string" } }, "max_length": { "type": "integer" } }
+      },
+      "Setting": {
+        "type": "object", "required": ["key", "category", "description", "type", "value", "source", "plan", "range", "editable", "sensitive"],
+        "properties": {
+          "key": { "type": "string" }, "category": { "type": "string" }, "description": { "type": "string" },
+          "type": { "type": "string", "enum": ["int", "bool", "duration", "enum", "string"] },
+          "value": { "description": "The effective value." },
+          "source": { "type": "string", "enum": ["default", "plan", "organization", "override"] },
+          "plan": { "type": ["string", "null"], "description": "The organization's plan when it sets a value for this setting." },
+          "range": { "$ref": "#/components/schemas/SettingRange" },
+          "editable": { "type": "boolean" }, "sensitive": { "type": "boolean", "description": "A change to a sensitive setting needs confirmation when an agent makes it." }
+        }
+      },
+      "SettingPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Setting" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "UpdateSettingRequest": {
+        "type": "object", "required": ["value"], "additionalProperties": false,
+        "properties": { "value": { "description": "The new value, or null to remove the organization's value." } }
       },
       "CampaignPage": {
         "type": "object", "required": ["data", "next_cursor"],
