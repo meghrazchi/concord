@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/meghrazchi/concord/internal/ctl"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 const apiKey = "test-api-key-not-a-secret-value"
@@ -130,10 +131,7 @@ func TestSettingsUsageErrors(t *testing.T) {
 
 func TestSettingsReportsAnUnreachableAPI(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
-	code, _, errOut := runSettings(t, map[string]string{ctl.EnvAPIURL: url, ctl.EnvAPIKey: apiKey}, "get", "sending.daily_quota")
+	code, _, errOut := runSettings(t, map[string]string{ctl.EnvAPIURL: testnet.DeadURL(t), ctl.EnvAPIKey: apiKey}, "get", "sending.daily_quota")
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, errOut, "cannot be reached")
 	assert.NotContains(t, errOut, apiKey)
