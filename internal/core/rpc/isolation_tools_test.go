@@ -108,12 +108,17 @@ func toolCases() map[string]toolCase {
 		"domains.apply_dns":            domainTool(map[string]any{"dry_run": false, "confirm": true}),
 		"domains.get_dns_plan":         domainTool(nil),
 		"domains.rotate_dkim":          domainTool(confirmed),
-		"domains.get":                  domainTool(nil),
-		"domains.update_settings":      domainTool(map[string]any{"tracking_enabled": true, "confirm": true}),
-		"domains.verify_dns":           domainTool(nil),
-		"inbox.list_aliases":           domainTool(nil),
-		"inbox.list_inbound_routes":    domainTool(nil),
-		"inbox.list_mailboxes":         domainTool(nil),
+		"domains.dispute_open": {outcome: outcomeScoped, inputs: func(caller, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"name": victim.domainName, "contact": "dns admin of " + caller.label, "confirm": true,
+			})}}
+		}},
+		"domains.get":               domainTool(nil),
+		"domains.update_settings":   domainTool(map[string]any{"tracking_enabled": true, "confirm": true}),
+		"domains.verify_dns":        domainTool(nil),
+		"inbox.list_aliases":        domainTool(nil),
+		"inbox.list_inbound_routes": domainTool(nil),
+		"inbox.list_mailboxes":      domainTool(nil),
 		"inbox.create_mailbox": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{"domain": victim.domainID, "local_part": "mallory"})}}
 		}},

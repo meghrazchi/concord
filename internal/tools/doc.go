@@ -30,7 +30,7 @@
 // Tools available (backed by existing RPCs): send.transactional,
 // messages.get_status, messages.lint, domains.get, domains.update_settings,
 // domains.get_dns_plan, domains.verify_dns, domains.apply_dns,
-// domains.rotate_dkim, suppressions.check, usage.get, deliverability.health,
+// domains.rotate_dkim, domains.dispute_open, suppressions.check, usage.get, deliverability.health,
 // templates.validate, contacts.upsert, contacts.get, contacts.list,
 // audiences.list, schedules.create, schedules.list, schedules.cancel,
 // campaigns.create_draft, campaigns.get and campaigns.list (no tool schedules

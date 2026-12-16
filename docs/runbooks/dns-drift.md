@@ -7,6 +7,7 @@
 - Platform SPF, DKIM, DMARC, MTA-STS, TLSA, or PTR does not match the expected value.
 - Customer domains flip to `degraded_dns` in bulk within one reconcile cycle.
 - Outbound deliveries fail on MX lookups.
+- `ConcordDomainReleaseBlocked`: the reconciler cannot release (delete) an unverified domain past the seven-day claim window because it has mailboxes, aliases or inbound routes, which an unverified domain should not have. Find it (`concord_domain_claim_events_total{event="release_skipped"}` has no domain label by design; the core logs the organization and domain IDs of every skip), then delete the dependent resources or the domain through the customer's organization after confirming with them.
 
 ## Impact
 

@@ -60,6 +60,15 @@ const (
 	// AdminServiceSetPlatformSettingProcedure is the fully-qualified name of the AdminService's
 	// SetPlatformSetting RPC.
 	AdminServiceSetPlatformSettingProcedure = "/concord.core.v1.AdminService/SetPlatformSetting"
+	// AdminServiceListDomainDisputesProcedure is the fully-qualified name of the AdminService's
+	// ListDomainDisputes RPC.
+	AdminServiceListDomainDisputesProcedure = "/concord.core.v1.AdminService/ListDomainDisputes"
+	// AdminServiceGetDomainDisputeProcedure is the fully-qualified name of the AdminService's
+	// GetDomainDispute RPC.
+	AdminServiceGetDomainDisputeProcedure = "/concord.core.v1.AdminService/GetDomainDispute"
+	// AdminServiceResolveDomainDisputeProcedure is the fully-qualified name of the AdminService's
+	// ResolveDomainDispute RPC.
+	AdminServiceResolveDomainDisputeProcedure = "/concord.core.v1.AdminService/ResolveDomainDispute"
 )
 
 // AdminServiceClient is a client for the concord.core.v1.AdminService service.
@@ -116,6 +125,22 @@ type AdminServiceClient interface {
 	// over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
 	// SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
 	SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error)
+	// ListDomainDisputes lists the domain disputes of every organization,
+	// oldest first (abuse and admin staff roles). Errors: INVALID_ARGUMENT.
+	ListDomainDisputes(context.Context, *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error)
+	// GetDomainDispute returns one dispute with the domain it is about and
+	// what the verifier finds now for the opener's token and the owner's.
+	// Errors: NOT_FOUND; PERMISSION_DENIED.
+	GetDomainDispute(context.Context, *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error)
+	// ResolveDomainDispute decides an open dispute: TRANSFER moves the name to
+	// the opener (only when the opener's token verifies and the owner's does
+	// not) and REJECT closes it. A reason and a ticket are required. Both
+	// organizations are audited with actor_type staff. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; PERMISSION_DENIED; FAILED_PRECONDITION
+	// (DISPUTE_STATE_CONFLICT) when the dispute is decided already or the
+	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
+	// the domain to take has mailboxes, aliases or inbound routes.
+	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
 }
 
 // NewAdminServiceClient constructs a client for the concord.core.v1.AdminService service. By
@@ -183,6 +208,24 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(adminServiceMethods.ByName("SetPlatformSetting")),
 			connect.WithClientOptions(opts...),
 		),
+		listDomainDisputes: connect.NewClient[v1.ListDomainDisputesRequest, v1.ListDomainDisputesResponse](
+			httpClient,
+			baseURL+AdminServiceListDomainDisputesProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ListDomainDisputes")),
+			connect.WithClientOptions(opts...),
+		),
+		getDomainDispute: connect.NewClient[v1.GetDomainDisputeRequest, v1.GetDomainDisputeResponse](
+			httpClient,
+			baseURL+AdminServiceGetDomainDisputeProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("GetDomainDispute")),
+			connect.WithClientOptions(opts...),
+		),
+		resolveDomainDispute: connect.NewClient[v1.ResolveDomainDisputeRequest, v1.ResolveDomainDisputeResponse](
+			httpClient,
+			baseURL+AdminServiceResolveDomainDisputeProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -197,6 +240,9 @@ type adminServiceClient struct {
 	setSettingOverride           *connect.Client[v1.SetSettingOverrideRequest, v1.SetSettingOverrideResponse]
 	clearSettingOverride         *connect.Client[v1.ClearSettingOverrideRequest, v1.ClearSettingOverrideResponse]
 	setPlatformSetting           *connect.Client[v1.SetPlatformSettingRequest, v1.SetPlatformSettingResponse]
+	listDomainDisputes           *connect.Client[v1.ListDomainDisputesRequest, v1.ListDomainDisputesResponse]
+	getDomainDispute             *connect.Client[v1.GetDomainDisputeRequest, v1.GetDomainDisputeResponse]
+	resolveDomainDispute         *connect.Client[v1.ResolveDomainDisputeRequest, v1.ResolveDomainDisputeResponse]
 }
 
 // SuspendOrganization calls concord.core.v1.AdminService.SuspendOrganization.
@@ -242,6 +288,21 @@ func (c *adminServiceClient) ClearSettingOverride(ctx context.Context, req *conn
 // SetPlatformSetting calls concord.core.v1.AdminService.SetPlatformSetting.
 func (c *adminServiceClient) SetPlatformSetting(ctx context.Context, req *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error) {
 	return c.setPlatformSetting.CallUnary(ctx, req)
+}
+
+// ListDomainDisputes calls concord.core.v1.AdminService.ListDomainDisputes.
+func (c *adminServiceClient) ListDomainDisputes(ctx context.Context, req *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error) {
+	return c.listDomainDisputes.CallUnary(ctx, req)
+}
+
+// GetDomainDispute calls concord.core.v1.AdminService.GetDomainDispute.
+func (c *adminServiceClient) GetDomainDispute(ctx context.Context, req *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error) {
+	return c.getDomainDispute.CallUnary(ctx, req)
+}
+
+// ResolveDomainDispute calls concord.core.v1.AdminService.ResolveDomainDispute.
+func (c *adminServiceClient) ResolveDomainDispute(ctx context.Context, req *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
+	return c.resolveDomainDispute.CallUnary(ctx, req)
 }
 
 // AdminServiceHandler is an implementation of the concord.core.v1.AdminService service.
@@ -298,6 +359,22 @@ type AdminServiceHandler interface {
 	// over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
 	// SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
 	SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error)
+	// ListDomainDisputes lists the domain disputes of every organization,
+	// oldest first (abuse and admin staff roles). Errors: INVALID_ARGUMENT.
+	ListDomainDisputes(context.Context, *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error)
+	// GetDomainDispute returns one dispute with the domain it is about and
+	// what the verifier finds now for the opener's token and the owner's.
+	// Errors: NOT_FOUND; PERMISSION_DENIED.
+	GetDomainDispute(context.Context, *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error)
+	// ResolveDomainDispute decides an open dispute: TRANSFER moves the name to
+	// the opener (only when the opener's token verifies and the owner's does
+	// not) and REJECT closes it. A reason and a ticket are required. Both
+	// organizations are audited with actor_type staff. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; PERMISSION_DENIED; FAILED_PRECONDITION
+	// (DISPUTE_STATE_CONFLICT) when the dispute is decided already or the
+	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
+	// the domain to take has mailboxes, aliases or inbound routes.
+	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
 }
 
 // NewAdminServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -361,6 +438,24 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(adminServiceMethods.ByName("SetPlatformSetting")),
 		connect.WithHandlerOptions(opts...),
 	)
+	adminServiceListDomainDisputesHandler := connect.NewUnaryHandler(
+		AdminServiceListDomainDisputesProcedure,
+		svc.ListDomainDisputes,
+		connect.WithSchema(adminServiceMethods.ByName("ListDomainDisputes")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceGetDomainDisputeHandler := connect.NewUnaryHandler(
+		AdminServiceGetDomainDisputeProcedure,
+		svc.GetDomainDispute,
+		connect.WithSchema(adminServiceMethods.ByName("GetDomainDispute")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceResolveDomainDisputeHandler := connect.NewUnaryHandler(
+		AdminServiceResolveDomainDisputeProcedure,
+		svc.ResolveDomainDispute,
+		connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.AdminService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AdminServiceSuspendOrganizationProcedure:
@@ -381,6 +476,12 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceClearSettingOverrideHandler.ServeHTTP(w, r)
 		case AdminServiceSetPlatformSettingProcedure:
 			adminServiceSetPlatformSettingHandler.ServeHTTP(w, r)
+		case AdminServiceListDomainDisputesProcedure:
+			adminServiceListDomainDisputesHandler.ServeHTTP(w, r)
+		case AdminServiceGetDomainDisputeProcedure:
+			adminServiceGetDomainDisputeHandler.ServeHTTP(w, r)
+		case AdminServiceResolveDomainDisputeProcedure:
+			adminServiceResolveDomainDisputeHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -424,4 +525,16 @@ func (UnimplementedAdminServiceHandler) ClearSettingOverride(context.Context, *c
 
 func (UnimplementedAdminServiceHandler) SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetPlatformSetting is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ListDomainDisputes(context.Context, *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ListDomainDisputes is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) GetDomainDispute(context.Context, *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.GetDomainDispute is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ResolveDomainDispute is not implemented"))
 }

@@ -92,6 +92,10 @@ var toolRequests = map[string]toolRequest{
 		toolOnly:   map[string]string{"confirm": reasonConfirm},
 		handlerSet: map[string]string{"idempotency_key": reasonGeneratedKey},
 	},
+	"domains.dispute_open": {
+		message:  &corev1.OpenDomainDisputeRequest{},
+		toolOnly: map[string]string{"confirm": reasonConfirm},
+	},
 	"suppressions.check": {message: &corev1.CheckSuppressionRequest{}},
 	"usage.get": {
 		message: &corev1.GetUsageRequest{},

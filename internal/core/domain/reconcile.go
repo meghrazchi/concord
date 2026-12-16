@@ -116,6 +116,9 @@ func (c ReconcileConfig) Validate() error {
 //     to RetryMax, until it is verified (pending domains stop after
 //     PendingExpiry).
 //
+// Each pass also releases the domains that stayed unverified past
+// PendingExpiry and removes lapsed claims (Release).
+//
 // Transitions are audited with the platform as the actor and reported to
 // ports.DomainEvents, in the transaction that writes the schedule. The
 // schedule write is fenced by the claim, so a replica whose lease ran out
@@ -166,6 +169,9 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			r.svc.log.WarnContext(ctx, "dns reconciler claim failed", "error", err)
+		}
+		if _, err := r.Release(ctx); err != nil && ctx.Err() == nil {
+			r.svc.log.WarnContext(ctx, "domain release pass failed", "error", err)
 		}
 		if err == nil && n == r.cfg.Concurrency {
 			continue // more domains are likely due
@@ -226,7 +232,7 @@ func (r *Reconciler) reconcile(ctx context.Context, domain model.Domain) {
 	if err := svc.repairDelegatedKeys(ctx, loaded, keys); err != nil {
 		log.WarnContext(ctx, "dns reconciler could not repair the delegated dkim keys", "error", err)
 	}
-	checks, err := svc.check(ctx, plan, triggerScheduled)
+	checks, err := svc.check(ctx, loaded, plan, triggerScheduled)
 	if err != nil {
 		r.failed(ctx, "check")
 		log.WarnContext(ctx, "dns reconciler check did not finish", "error", err)

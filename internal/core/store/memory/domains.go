@@ -144,6 +144,7 @@ func (s *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id mod
 		return model.Domain{}, err
 	}
 	d.Status = status
+	d.PausedReason = ""
 	if status == model.DomainActive && d.VerifiedAt.IsZero() {
 		d.VerifiedAt = changedAt
 	}

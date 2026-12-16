@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -147,7 +148,23 @@ func addDomainCases(registry map[string]isolationEntry) {
 	}
 	registry[corev1connect.DomainServiceCreateDomainProcedure] = deniedWith(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.domains.CreateDomain, &corev1.CreateDomainRequest{Name: victim.domainName})
-	}, connect.CodeAlreadyExists)
+	}, connect.CodeFailedPrecondition)
+	// Opening a dispute of the victim's name succeeds the same way as for any
+	// name: it answers with the caller's own dispute and token, and reveals
+	// nothing of the victim's domain. The answer carries the name the caller
+	// sent, so the message checked for the victim's data is the answer without
+	// it.
+	registry[corev1connect.DomainServiceOpenDomainDisputeProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		res, err := s.domains.OpenDomainDispute(ctx, identAuthed(caller.key, &corev1.OpenDomainDisputeRequest{Name: victim.domainName, Contact: "dns admin of " + caller.label}))
+		if err != nil {
+			return nil, err
+		}
+		assert.Equal(s.t, victim.domainName, res.Msg.GetDispute().GetName())
+		return &corev1.OpenDomainDisputeResponse{
+			Dispute: &corev1.DomainDispute{Id: res.Msg.GetDispute().GetId(), Status: res.Msg.GetDispute().GetStatus()},
+			Record:  &corev1.DNSRecord{Value: res.Msg.GetRecord().GetValue()},
+		}, nil
+	})
 	registry[corev1connect.DomainServiceGetDomainProcedure] = domainCase(func(ctx context.Context, s *isolationStack, caller isolationOrg, id string) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.domains.GetDomain, &corev1.GetDomainRequest{DomainId: id})
 	})

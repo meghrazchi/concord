@@ -108,6 +108,7 @@ func TestTypedIDs(t *testing.T) {
 		{"ctc", string(NewContactID(uuid)), "ctc_", func(s string) (string, error) { v, e := ParseContactID(s); return string(v), e }, func(s string) (UUID, error) { return ContactID(s).UUID() }},
 		{"aun", string(NewAudienceID(uuid)), "aun_", func(s string) (string, error) { v, e := ParseAudienceID(s); return string(v), e }, func(s string) (UUID, error) { return AudienceID(s).UUID() }},
 		{"cij", string(NewImportJobID(uuid)), "cij_", func(s string) (string, error) { v, e := ParseImportJobID(s); return string(v), e }, func(s string) (UUID, error) { return ImportJobID(s).UUID() }},
+		{"dsp", string(NewDisputeID(uuid)), "dsp_", func(s string) (string, error) { v, e := ParseDisputeID(s); return string(v), e }, func(s string) (UUID, error) { return DisputeID(s).UUID() }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

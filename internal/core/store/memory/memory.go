@@ -104,6 +104,8 @@ type state struct {
 	billing billingTables
 	// settings holds the settings catalog's values (settings.go).
 	settings settingTables
+	// claims holds the domain claims and disputes (claims.go).
+	claims claimTables
 }
 
 type supKey struct {
@@ -155,6 +157,7 @@ func newState() *state {
 		templates:       newTemplateTables(),
 		billing:         newBillingTables(),
 		settings:        newSettingTables(),
+		claims:          newClaimTables(),
 	}
 }
 
@@ -238,7 +241,7 @@ func (s *view) stores() ports.Stores {
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
 		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, Campaigns: s, OrganizationPurge: s,
-		Billing: s, Settings: s,
+		Billing: s, Settings: s, Disputes: s,
 	}
 }
 

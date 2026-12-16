@@ -157,6 +157,7 @@ func restCases() []restCase {
 		// Domains and DNS.
 		restRoute("POST", "/v1/domains", noArgs, denied).answering(http.StatusConflict).withBody(`{"name":"{victim_domain}"}`),
 		restRoute("GET", "/v1/domains", noArgs, scoped),
+		restRoute("POST", "/v1/domain-disputes", noArgs, scoped).withBody(`{"name":"{victim_domain}","contact":"dns admin of {caller}"}`),
 		restRoute("GET", "/v1/domains/{id}", domainArgs, denied),
 		restRoute("PATCH", "/v1/domains/{id}", domainArgs, denied).withBody(`{"paused":true}`),
 		restRoute("DELETE", "/v1/domains/{id}", domainArgs, denied),

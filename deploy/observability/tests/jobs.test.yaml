@@ -44,6 +44,25 @@ tests:
               summary: Publishing delegated DKIM keys to the platform _dk zone keeps failing (source drift).
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delegated-dkim.md
 
+  - name: a domain that cannot be released warns once the skips last an hour
+    interval: 10m
+    input_series:
+      - series: 'concord_domain_claim_events_total{event="release_skipped"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10 11 12 13 14'
+      - series: 'concord_domain_claim_events_total{event="released"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10 11 12 13 14'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordDomainReleaseBlocked
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: ConcordDomainReleaseBlocked
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: An unverified domain past the claim window cannot be released because it is in use.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
+
   - name: rate limiter errors warn after five minutes
     interval: 1m
     input_series:

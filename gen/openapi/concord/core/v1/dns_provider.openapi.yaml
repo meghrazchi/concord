@@ -668,6 +668,19 @@ components:
           title: bimi_certificate_url
           description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
             is set.
+        ownershipInherited:
+          type: boolean
+          title: ownership_inherited
+          description: |-
+            Whether the ownership record is satisfied by a verified parent domain of
+             the same organization (setting domains.inherit_parent_ownership).
+        pausedReason:
+          type: string
+          title: paused_reason
+          description: |-
+            Why a PAUSED domain was paused by the platform: "ownership_lost" when
+             the ownership record was missing for 72 hours; empty when the customer
+             paused it. Resume with UpdateDomain (paused false).
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.

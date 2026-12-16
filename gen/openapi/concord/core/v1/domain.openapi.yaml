@@ -190,6 +190,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListDomainsResponse'
+  /concord.core.v1.DomainService/OpenDomainDispute:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: OpenDomainDispute
+      description: |-
+        OpenDomainDispute opens a dispute of a domain name the caller says
+         belongs to its organization although another organization registered it
+         (dns:write, a key not bound to a domain). It returns the dispute and the
+         ownership record (a fresh token) to publish as evidence; platform staff
+         decide (docs/OPERATIONS.md). The answer is the same for a verified, an
+         unverified and an unknown name, so it cannot be used to probe who owns a
+         name. Repeating it for a name with an open dispute returns that dispute.
+         Errors: INVALID_ARGUMENT (name, contact, or a name that is already the
+         caller's domain, or ten open disputes).
+      operationId: concord.core.v1.DomainService.OpenDomainDispute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.OpenDomainDisputeRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.OpenDomainDisputeResponse'
   /concord.core.v1.DomainService/RotateDKIM:
     post:
       tags:
@@ -567,9 +612,57 @@ components:
           title: bimi_certificate_url
           description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
             is set.
+        ownershipInherited:
+          type: boolean
+          title: ownership_inherited
+          description: |-
+            Whether the ownership record is satisfied by a verified parent domain of
+             the same organization (setting domains.inherit_parent_ownership).
+        pausedReason:
+          type: string
+          title: paused_reason
+          description: |-
+            Why a PAUSED domain was paused by the platform: "ownership_lost" when
+             the ownership record was missing for 72 hours; empty when the customer
+             paused it. Resume with UpdateDomain (paused false).
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.
+    concord.core.v1.DomainDispute:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Dispute ID ("dsp_...").
+        name:
+          type: string
+          title: name
+          description: The disputed domain name.
+        status:
+          title: status
+          description: Status.
+          $ref: '#/components/schemas/concord.core.v1.DomainDisputeStatus'
+        createTime:
+          title: create_time
+          description: When it was opened.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        resolveTime:
+          title: resolve_time
+          description: When staff decided; unset while open.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: DomainDispute
+      additionalProperties: false
+      description: DomainDispute is an organization's dispute of a domain name.
+    concord.core.v1.DomainDisputeStatus:
+      type: string
+      title: DomainDisputeStatus
+      enum:
+        - DOMAIN_DISPUTE_STATUS_UNSPECIFIED
+        - DOMAIN_DISPUTE_STATUS_OPEN
+        - DOMAIN_DISPUTE_STATUS_TRANSFERRED
+        - DOMAIN_DISPUTE_STATUS_REJECTED
+      description: DomainDisputeStatus is the state of a domain dispute.
     concord.core.v1.DomainStatus:
       type: string
       title: DomainStatus
@@ -659,6 +752,40 @@ components:
       title: ListDomainsResponse
       additionalProperties: false
       description: ListDomainsResponse is one page of domains.
+    concord.core.v1.OpenDomainDisputeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+          description: The disputed domain name.
+        contact:
+          type: string
+          title: contact
+          description: |-
+            How platform staff reach the organization (free text, at most 1000
+             bytes).
+      title: OpenDomainDisputeRequest
+      additionalProperties: false
+      description: OpenDomainDisputeRequest names the domain and how to reach the
+        caller.
+    concord.core.v1.OpenDomainDisputeResponse:
+      type: object
+      properties:
+        dispute:
+          title: dispute
+          description: The dispute.
+          $ref: '#/components/schemas/concord.core.v1.DomainDispute'
+        record:
+          title: record
+          description: |-
+            The ownership record to publish at _concord.<name> (TXT; the CNAME form
+             of docs/DNS.md works as well).
+          $ref: '#/components/schemas/concord.core.v1.DNSRecord'
+      title: OpenDomainDisputeResponse
+      additionalProperties: false
+      description: OpenDomainDisputeResponse returns the dispute and the evidence
+        to publish.
     concord.core.v1.PageRequest:
       type: object
       properties:

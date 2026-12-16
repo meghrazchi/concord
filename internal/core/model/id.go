@@ -145,6 +145,7 @@ const (
 	PrefixAudience    = "aun"
 	PrefixImportJob   = "cij"
 	PrefixCampaign    = "cmp"
+	PrefixDispute     = "dsp"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }

@@ -124,6 +124,18 @@ function environment(name, env) {
   records = records.concat(addresses(under("autoconfig", label), env.ingress, CF_PROXY_OFF));
   records = records.concat(addresses(under("track", label), env.ingress, CF_PROXY_OFF));
 
+  // Ownership-by-CNAME zone (CONCORD_DNS_OWNERSHIP_ZONE, docs/DNS.md "Domain
+  // claiming"): a customer may publish _concord.<domain> CNAME
+  // <token>.verify.<zone> instead of the TXT record, for DNS hosts that
+  // cannot add a TXT at that name. The core compares only the CNAME target
+  // the customer's own zone returns, but a recursive resolver follows it, and
+  // an unanswered target would turn a correct record into SERVFAIL or
+  // NXDOMAIN. This wildcard answers every <token>.verify.<zone> with the
+  // ingress addresses (A/AAAA, never a CNAME, so the resolver's canonical
+  // name keeps the token). It is DNS-only and the ingress serves no site for
+  // these names.
+  records = records.concat(addresses(under("*.verify", label), env.ingress, CF_PROXY_OFF));
+
   // Mail-client discovery for the environment's own mail domain (RFC 6186,
   // implicit TLS per RFC 8314), the same records the DNS plan gives an inbox
   // customer domain (internal/core/domain mailclient.go). _imap and _pop3

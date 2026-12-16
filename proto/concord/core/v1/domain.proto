@@ -49,6 +49,16 @@ service DomainService {
   // (DOMAIN_NOT_VERIFIED) for a pending or suspended domain; UNAVAILABLE when
   // rotation is not running.
   rpc RotateDKIM(RotateDKIMRequest) returns (RotateDKIMResponse) {}
+  // OpenDomainDispute opens a dispute of a domain name the caller says
+  // belongs to its organization although another organization registered it
+  // (dns:write, a key not bound to a domain). It returns the dispute and the
+  // ownership record (a fresh token) to publish as evidence; platform staff
+  // decide (docs/OPERATIONS.md). The answer is the same for a verified, an
+  // unverified and an unknown name, so it cannot be used to probe who owns a
+  // name. Repeating it for a name with an open dispute returns that dispute.
+  // Errors: INVALID_ARGUMENT (name, contact, or a name that is already the
+  // caller's domain, or ten open disputes).
+  rpc OpenDomainDispute(OpenDomainDisputeRequest) returns (OpenDomainDisputeResponse) {}
 }
 
 // DKIMKeyStatus is the rotation state of a DKIM key.
@@ -166,6 +176,57 @@ message Domain {
   string bimi_logo_url = 9;
   // HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set.
   string bimi_certificate_url = 10;
+  // Whether the ownership record is satisfied by a verified parent domain of
+  // the same organization (setting domains.inherit_parent_ownership).
+  bool ownership_inherited = 11;
+  // Why a PAUSED domain was paused by the platform: "ownership_lost" when
+  // the ownership record was missing for 72 hours; empty when the customer
+  // paused it. Resume with UpdateDomain (paused false).
+  string paused_reason = 12;
+}
+
+// DomainDisputeStatus is the state of a domain dispute.
+enum DomainDisputeStatus {
+  // Not set.
+  DOMAIN_DISPUTE_STATUS_UNSPECIFIED = 0;
+  // Waiting for a staff decision.
+  DOMAIN_DISPUTE_STATUS_OPEN = 1;
+  // Staff moved the domain to the organization that opened the dispute.
+  DOMAIN_DISPUTE_STATUS_TRANSFERRED = 2;
+  // Staff rejected the dispute.
+  DOMAIN_DISPUTE_STATUS_REJECTED = 3;
+}
+
+// DomainDispute is an organization's dispute of a domain name.
+message DomainDispute {
+  // Dispute ID ("dsp_...").
+  string id = 1;
+  // The disputed domain name.
+  string name = 2;
+  // Status.
+  DomainDisputeStatus status = 3;
+  // When it was opened.
+  google.protobuf.Timestamp create_time = 4;
+  // When staff decided; unset while open.
+  google.protobuf.Timestamp resolve_time = 5;
+}
+
+// OpenDomainDisputeRequest names the domain and how to reach the caller.
+message OpenDomainDisputeRequest {
+  // The disputed domain name.
+  string name = 1;
+  // How platform staff reach the organization (free text, at most 1000
+  // bytes).
+  string contact = 2;
+}
+
+// OpenDomainDisputeResponse returns the dispute and the evidence to publish.
+message OpenDomainDisputeResponse {
+  // The dispute.
+  DomainDispute dispute = 1;
+  // The ownership record to publish at _concord.<name> (TXT; the CNAME form
+  // of docs/DNS.md works as well).
+  DNSRecord record = 2;
 }
 
 // DKIMMode says where a domain's DKIM key records are published.

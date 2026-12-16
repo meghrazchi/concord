@@ -253,6 +253,9 @@ type Domain struct {
 	TrackingCertificateReady bool
 	BimiLogoUrl              string
 	BimiCertificateUrl       string
+	OwnershipInherited       bool
+	OwnershipMissingSince    *time.Time
+	PausedReason             string
 }
 
 type DomainCertificate struct {
@@ -271,6 +274,29 @@ type DomainCertificate struct {
 	NextAttemptAt *time.Time
 	LastFailure   *string
 	CreatedAt     time.Time
+}
+
+type DomainClaim struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	Name      string
+	Token     string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+type DomainDispute struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	Name             string
+	Contact          string
+	Token            string
+	Status           string
+	CreatedAt        time.Time
+	ResolvedAt       *time.Time
+	ResolvedBy       string
+	ResolutionReason string
+	ResolutionTicket string
 }
 
 type EgressIp struct {

@@ -231,6 +231,7 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/domains/{id}/tls-reports", a.getTLSReportSummary},
 		{"POST", "/v1/domains/{id}/verify", a.verifyDomain},
 		{"POST", "/v1/domains/{id}/dkim/rotate", a.rotateDKIM},
+		{"POST", "/v1/domain-disputes", a.openDomainDispute},
 		{"POST", "/v1/domains/{id}/dns-connection", a.connectDNSProvider},
 		{"GET", "/v1/domains/{id}/dns-connection", a.getDNSConnection},
 		{"DELETE", "/v1/domains/{id}/dns-connection", a.deleteDNSConnection},

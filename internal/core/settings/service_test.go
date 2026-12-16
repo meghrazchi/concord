@@ -599,3 +599,32 @@ func TestStaffValidation(t *testing.T) {
 	_, err = fix.svc.StaffSettings(t.Context(), settings.Staff{ID: "a b", Role: settings.StaffAdmin}, fix.org.ID, "")
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
+
+func TestBoolResolvesTheOrganizationsBoolSetting(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	ctx := t.Context()
+
+	got, err := fix.svc.Bool(ctx, fix.org.ID, settings.KeyInheritParentOwnership)
+	require.NoError(t, err)
+	assert.True(t, got, "inheritance is on by default")
+
+	_, err = fix.svc.Update(ctx, fix.ownerWithSettings(), settings.UpdateInput{Key: settings.KeyInheritParentOwnership, Value: false})
+	require.NoError(t, err)
+	got, err = fix.svc.Bool(ctx, fix.org.ID, settings.KeyInheritParentOwnership)
+	require.NoError(t, err)
+	assert.False(t, got)
+	other, err := fix.svc.Bool(ctx, fix.other.ID, settings.KeyInheritParentOwnership)
+	require.NoError(t, err)
+	assert.True(t, other, "another organization keeps the default")
+
+	_, err = fix.svc.Bool(ctx, fix.org.ID, settings.KeyDailyQuota)
+	require.ErrorIs(t, err, model.ErrInvalid, "an int setting is not a bool")
+	_, err = fix.svc.Bool(ctx, fix.org.ID, "no.such_key")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = fix.svc.Bool(ctx, model.NewOrgID(uuid7(t)), settings.KeyInheritParentOwnership)
+	require.ErrorIs(t, err, model.ErrNotFound, "an unknown organization")
+}
+
+// ownerWithSettings is the principal of fix.org with the settings scopes.
+func (fix *fixture) ownerWithSettings() model.Principal { return fix.owner(fix.org) }

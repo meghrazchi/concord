@@ -54,6 +54,26 @@ var switchWords = []string{
 	"unsubscribe", "suppression", "suppress", "complaint", "hard_bounce", "tenant_isolation", "rls", "policy", "compliance", "scan",
 }
 
+// namesWord reports whether key contains word as whole parts: bounded by
+// the start or end of the key, a dot or an underscore. The category
+// "domains" does not name the gate "domain".
+func namesWord(key, word string) bool {
+	for start := 0; ; {
+		index := strings.Index(key[start:], word)
+		if index < 0 {
+			return false
+		}
+		index += start
+		end := index + len(word)
+		boundedBefore := index == 0 || key[index-1] == '.' || key[index-1] == '_'
+		boundedAfter := end == len(key) || key[end] == '.' || key[end] == '_'
+		if boundedBefore && boundedAfter {
+			return true
+		}
+		start = index + 1
+	}
+}
+
 // gateViolations returns what makes a setting able to disable a gate: a
 // setting whose key names a gate or a hard rule must be a numeric threshold
 // with a floor above zero and a finite ceiling, never a bool, an enum or text.
@@ -61,7 +81,7 @@ func gateViolations(registry *settings.Registry, gates []string) []string {
 	var violations []string
 	for _, setting := range registry.All() {
 		named := slices.ContainsFunc(append(slices.Clone(gates), switchWords...), func(word string) bool {
-			return strings.Contains(setting.Key, word)
+			return namesWord(setting.Key, word)
 		})
 		if !named {
 			continue
@@ -97,7 +117,7 @@ func TestNoSettingCanDisableAPolicyGate(t *testing.T) {
 	for _, setting := range registry.All() {
 		if setting.Type == settings.TypeBool {
 			for _, word := range append(slices.Clone(gates), switchWords...) {
-				assert.NotContains(t, setting.Key, word, "a bool setting must not name a policy gate or a hard rule")
+				assert.False(t, namesWord(setting.Key, word), "a bool setting must not name a policy gate or a hard rule: %s", setting.Key)
 			}
 		}
 	}

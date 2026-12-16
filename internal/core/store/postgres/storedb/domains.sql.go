@@ -81,19 +81,20 @@ func (q *Queries) ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksPa
 }
 
 const createDomain = `-- name: CreateDomain :exec
-INSERT INTO domains (id, org_id, name, status, verify_token, dkim_selector, dkim_mode, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO domains (id, org_id, name, status, verify_token, dkim_selector, dkim_mode, ownership_inherited, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type CreateDomainParams struct {
-	ID           uuid.UUID
-	OrgID        uuid.UUID
-	Name         string
-	Status       string
-	VerifyToken  string
-	DkimSelector string
-	DkimMode     string
-	CreatedAt    time.Time
+	ID                 uuid.UUID
+	OrgID              uuid.UUID
+	Name               string
+	Status             string
+	VerifyToken        string
+	DkimSelector       string
+	DkimMode           string
+	OwnershipInherited bool
+	CreatedAt          time.Time
 }
 
 func (q *Queries) CreateDomain(ctx context.Context, arg CreateDomainParams) error {
@@ -105,6 +106,7 @@ func (q *Queries) CreateDomain(ctx context.Context, arg CreateDomainParams) erro
 		arg.VerifyToken,
 		arg.DkimSelector,
 		arg.DkimMode,
+		arg.OwnershipInherited,
 		arg.CreatedAt,
 	)
 	return err
@@ -160,7 +162,8 @@ func (q *Queries) DomainExists(ctx context.Context, arg DomainExistsParams) (boo
 
 const getDomain = `-- name: GetDomain :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = $1 AND id = $2
 `
@@ -190,13 +193,17 @@ func (q *Queries) GetDomain(ctx context.Context, arg GetDomainParams) (Domain, e
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
 
 const getDomainByName = `-- name: GetDomainByName :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = $1 AND name = $2::citext
 `
@@ -226,6 +233,9 @@ func (q *Queries) GetDomainByName(ctx context.Context, arg GetDomainByNameParams
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
@@ -384,7 +394,8 @@ func (q *Queries) ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([
 
 const listDomains = `-- name: ListDomains :many
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = $1
   AND (created_at, id) < ($2::timestamptz, $3::uuid)
@@ -430,7 +441,47 @@ func (q *Queries) ListDomains(ctx context.Context, arg ListDomainsParams) ([]Dom
 			&i.TrackingCertificateReady,
 			&i.BimiLogoUrl,
 			&i.BimiCertificateUrl,
+			&i.OwnershipInherited,
+			&i.OwnershipMissingSince,
+			&i.PausedReason,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnverifiedDomains = `-- name: ListUnverifiedDomains :many
+SELECT u.org_id::uuid AS org_id, u.id::uuid AS id
+FROM concord_unverified_domains($1::timestamptz, $2::bigint) AS u
+LIMIT $2::bigint
+`
+
+type ListUnverifiedDomainsParams struct {
+	Cutoff   time.Time
+	RowLimit int64
+}
+
+type ListUnverifiedDomainsRow struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+// Cross-tenant through the SECURITY DEFINER function (the release job).
+func (q *Queries) ListUnverifiedDomains(ctx context.Context, arg ListUnverifiedDomainsParams) ([]ListUnverifiedDomainsRow, error) {
+	rows, err := q.db.Query(ctx, listUnverifiedDomains, arg.Cutoff, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnverifiedDomainsRow{}
+	for rows.Next() {
+		var i ListUnverifiedDomainsRow
+		if err := rows.Scan(&i.OrgID, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -443,7 +494,8 @@ func (q *Queries) ListDomains(ctx context.Context, arg ListDomainsParams) ([]Dom
 
 const lockDomain = `-- name: LockDomain :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = $1 AND id = $2
 FOR NO KEY UPDATE
@@ -476,6 +528,9 @@ func (q *Queries) LockDomain(ctx context.Context, arg LockDomainParams) (Domain,
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
@@ -516,6 +571,48 @@ func (q *Queries) LookupDomainByName(ctx context.Context, name string) (LookupDo
 		&i.NextCheckAt,
 		&i.LastCheckedAt,
 		&i.CheckFailures,
+	)
+	return i, err
+}
+
+const pauseDomain = `-- name: PauseDomain :one
+UPDATE domains
+SET status = 'paused', paused_reason = $1::text
+WHERE org_id = $2 AND id = $3
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+          ownership_inherited, ownership_missing_since, paused_reason
+`
+
+type PauseDomainParams struct {
+	PausedReason string
+	OrgID        uuid.UUID
+	ID           uuid.UUID
+}
+
+func (q *Queries) PauseDomain(ctx context.Context, arg PauseDomainParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, pauseDomain, arg.PausedReason, arg.OrgID, arg.ID)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
+		&i.BimiLogoUrl,
+		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
@@ -609,7 +706,8 @@ SET bimi_logo_url = $1::text,
     bimi_certificate_url = $2::text
 WHERE org_id = $3 AND id = $4
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 `
 
 type SetDomainBIMIParams struct {
@@ -644,6 +742,9 @@ func (q *Queries) SetDomainBIMI(ctx context.Context, arg SetDomainBIMIParams) (D
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
@@ -653,7 +754,8 @@ UPDATE domains
 SET dkim_mode = $1::text
 WHERE org_id = $2 AND id = $3
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 `
 
 type SetDomainDKIMModeParams struct {
@@ -682,6 +784,9 @@ func (q *Queries) SetDomainDKIMMode(ctx context.Context, arg SetDomainDKIMModePa
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
@@ -691,7 +796,8 @@ UPDATE domains
 SET tracking_certificate_ready = $1::boolean
 WHERE org_id = $2 AND id = $3
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 `
 
 type SetDomainTrackingCertificateReadyParams struct {
@@ -720,6 +826,9 @@ func (q *Queries) SetDomainTrackingCertificateReady(ctx context.Context, arg Set
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
@@ -729,7 +838,8 @@ UPDATE domains
 SET tracking_enabled = $1::boolean
 WHERE org_id = $2 AND id = $3
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 `
 
 type SetDomainTrackingEnabledParams struct {
@@ -758,6 +868,51 @@ func (q *Queries) SetDomainTrackingEnabled(ctx context.Context, arg SetDomainTra
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
+	)
+	return i, err
+}
+
+const setOwnershipMissingSince = `-- name: SetOwnershipMissingSince :one
+UPDATE domains
+SET ownership_missing_since = $1::timestamptz
+WHERE org_id = $2 AND id = $3
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+          ownership_inherited, ownership_missing_since, paused_reason
+`
+
+type SetOwnershipMissingSinceParams struct {
+	MissingSince *time.Time
+	OrgID        uuid.UUID
+	ID           uuid.UUID
+}
+
+func (q *Queries) SetOwnershipMissingSince(ctx context.Context, arg SetOwnershipMissingSinceParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, setOwnershipMissingSince, arg.MissingSince, arg.OrgID, arg.ID)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
+		&i.BimiLogoUrl,
+		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }
@@ -765,10 +920,12 @@ func (q *Queries) SetDomainTrackingEnabled(ctx context.Context, arg SetDomainTra
 const updateDomainStatus = `-- name: UpdateDomainStatus :one
 UPDATE domains
 SET status = $1::text,
+    paused_reason = CASE WHEN $1::text = 'paused' THEN paused_reason ELSE '' END,
     verified_at = CASE WHEN $1::text = 'active' AND verified_at IS NULL THEN $2::timestamptz ELSE verified_at END
 WHERE org_id = $3 AND id = $4
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 `
 
 type UpdateDomainStatusParams struct {
@@ -803,6 +960,9 @@ func (q *Queries) UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatus
 		&i.TrackingCertificateReady,
 		&i.BimiLogoUrl,
 		&i.BimiCertificateUrl,
+		&i.OwnershipInherited,
+		&i.OwnershipMissingSince,
+		&i.PausedReason,
 	)
 	return i, err
 }

@@ -22,7 +22,21 @@ import (
 type recordingEvents struct {
 	mu      sync.Mutex
 	changes []model.DomainStatusChange
+	ends    []model.DomainEnd
 	err     error
+}
+
+func (e *recordingEvents) DomainEnded(_ context.Context, tx ports.Stores, end model.DomainEnd) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if tx.Domains == nil {
+		return errors.New("no transaction stores")
+	}
+	if e.err != nil {
+		return e.err
+	}
+	e.ends = append(e.ends, end)
+	return nil
 }
 
 func (e *recordingEvents) DomainStatusChanged(_ context.Context, tx ports.Stores, c model.DomainStatusChange) error {

@@ -33,7 +33,7 @@ Authorization: Bearer concord_live_8f92a1…
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |
 | Versioning | `/v1` changes only for breaking changes. Deprecated endpoints send `Deprecation` and `Sunset` headers for at least 12 months |
-| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` already does (a new code needs no entry) |
+| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` and the webhook event type already do (a new code or event type needs no entry) |
 | Limits | 1 MB JSON body; 50 recipients per send call; 40 MB per attachment upload; 25 MB total message size by default |
 
 ### Errors
@@ -56,7 +56,7 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
 | 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE`, `SETTING_NOT_EDITABLE` (the catalog does not let organizations change the setting, or a staff override is in force) | No |
 | 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
-| 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `CAMPAIGN_STATE_CONFLICT` (an edit, schedule, pause, resume or cancel the campaign's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
+| 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `DOMAIN_ALREADY_VERIFIED` (the name is already a verified domain of an organization; it never says whose, and the answer is identical for every organization: open a dispute), `DISPUTE_STATE_CONFLICT` (staff only: the dispute is decided already or its evidence does not allow the decision), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `CAMPAIGN_STATE_CONFLICT` (an edit, schedule, pause, resume or cancel the campaign's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
 | 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SETTING_OUT_OF_RANGE` (a setting value outside the plan's allowed range), `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
@@ -154,6 +154,12 @@ curl -s https://api.concord.example/v1/schedules \
 3. Verification runs automatically; `POST /v1/domains/{id}/verify` forces a check. The domain becomes `active` when ownership, SPF, DKIM, DMARC, and the return path verify.
 
 Details and the full record list are in [DNS.md](./DNS.md).
+
+A name that another organization has already **verified** is refused: `POST /v1/domains` answers `409 DOMAIN_ALREADY_VERIFIED`, identically whoever has it. A name another organization added but **never verified** is accepted: you get a pending domain of your own with its own token, and when its ownership record verifies the name is yours and the first organization is told ([DNS.md, Domain claiming](./DNS.md#domain-claiming-as-built)). A domain that never becomes `active` within seven days is released (deleted; the owner gets the `domain.released` webhook). The domain object carries `ownership_inherited` (a verified parent domain of your organization satisfies the ownership record) and `paused_reason` (`ownership_lost` when Concord paused the domain because its ownership record was missing for 72 hours; resume it with `PATCH` and `{"paused": false}`).
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/domain-disputes` | `dns:write`, key not bound to a domain | `{"name":"acme.com","contact":"how staff reach you"}`; `201` with `{"id":"dsp_…","name","status":"open","created_at","resolved_at","record"}`. `record` is the ownership record (TXT at `_concord.<name>` with a fresh token; the CNAME form works too) to publish as evidence. Concord staff decide ([OPERATIONS.md](./OPERATIONS.md#resolving-a-domain-dispute-as-built)); `status` becomes `transferred` or `rejected`. The answer is the same for a verified, an unverified and an unknown name. Repeating it for a name with an open dispute returns that dispute; `400 INVALID_ARGUMENT` for a bad name or contact, a name that is already your domain, or ten open disputes. Go SDK `OpenDomainDispute`, `concordctl domains dispute`, tool `domains.dispute_open` |
 
 Pause, resume, switch the DKIM mode of, and delete a domain:
 
@@ -292,6 +298,7 @@ Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, using the whole `whse
 | `email.opened`, `email.clicked` | Tracking events of a domain that turned tracking on. `data.detail` is `class=human`, `class=likely_bot` or `class=prefetch` (and, for a click, `link=<n>`, the position of the link): a `likely_bot` or `prefetch` open is a machine open, such as Apple Mail Privacy Protection or a link scanner, so do not read it as a person reading the message. The same events are in `GET /v1/messages/{id}/events`. No address of the client, no User-Agent and no URL is in them |
 | `email.inbound_parsed` | An inbound route matched ([INBOX.md](./INBOX.md)) |
 | `domain.verified`, `domain.dns_degraded` | A domain became active (first verification or recovery from drift); a required DNS record stopped matching. `data` has `domain_id`, `domain`, `status` and `previous_status` |
+| `domain.released`, `domain.taken_over`, `domain.ownership_lost` | A domain that never became active was released (deleted) after seven days; another organization proved ownership of the name and took it over, or staff moved it by deciding a dispute; an active domain was paused because its ownership record was missing for 72 hours. `data` has `domain_id` and `domain` and, for the first two, `reason` (`released`, `taken_over` or `transferred`); `domain.ownership_lost` also has `status` and `previous_status` as `domain.verified` does. No event names another organization |
 | `sending.paused`, `sending.resumed` | A circuit breaker opened (sending refused), or left the open state (half-open at a reduced rate, or reset by an operator). `data` has `scope`, `state`, `previous_state`, `cause`, `review_required`, `stream` (not for a volume hold), `domain_id` (domain scope) and, for a pause that ends by itself, `cooldown_until` |
 
 Message events are delivered as soon as the core records them. The tracking, inbound, domain and sending events can be subscribed to now, and are delivered once their producers exist.

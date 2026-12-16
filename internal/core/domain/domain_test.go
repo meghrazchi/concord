@@ -62,8 +62,8 @@ func TestCreate(t *testing.T) {
 	assert.Equal(t, domain, got)
 	assert.Equal(t, plan, gotPlan)
 
-	_, _, err = fixture.svc.Create(ctx, fixture.adminB, CreateInput{Name: "acme.test"})
-	require.ErrorIs(t, err, model.ErrConflict, "names are unique across organizations")
+	_, _, err = fixture.svc.Create(ctx, fixture.adminA, CreateInput{Name: "acme.test"})
+	require.ErrorIs(t, err, model.ErrConflict, "a name is unique; another organization claims an unverified one instead (claims_test.go)")
 }
 
 func TestCreateIdempotent(t *testing.T) {
@@ -287,7 +287,7 @@ func TestVerifyLifecycle(t *testing.T) {
 		assert.NotEmpty(t, c.Fix)
 		assert.Equal(t, epoch, c.CheckedAt)
 	}
-	assert.Equal(t, `Add a TXT record at _concord.acme.test with the value "concord-verify=`+domain.VerifyToken+`".`,
+	assert.Equal(t, `Add a TXT record at _concord.acme.test with the value "concord-verify=`+domain.VerifyToken+`", or a CNAME record at _concord.acme.test with the value "`+domain.VerifyToken+`.verify.concord.example".`,
 		checkOf(t, checks, model.DNSOwnership, model.DNSTypeTXT).Fix)
 	assert.Equal(t, "Add an MX record at acme.test with priority 10 pointing to mx1.concord.example.", checks[6].Fix)
 

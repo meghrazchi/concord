@@ -1602,6 +1602,107 @@
     }
   },
   {
+    "name": "domains.dispute_open",
+    "api_name": "domains_dispute_open",
+    "title": "Dispute a domain name registered by another organization",
+    "description": "Opens a dispute of a domain name that the user owns but another Concord organization registered (creating the domain failed with DOMAIN_ALREADY_VERIFIED, or the name is taken). It returns the dispute and an ownership record with a fresh token: tell the user to publish that record at _concord.\u003cname\u003e as evidence and wait for Concord staff, who decide. The answer is the same for every name, so the dispute reveals nothing about who has the name, and you must not guess or report who that is. It sends no mail and needs the user's confirmation and a contact for staff. Repeating it for a name with an open dispute returns that dispute. Fails with INVALID_ARGUMENT for a name that is already the user's domain or when ten disputes are open.",
+    "scope": "dns:write",
+    "risk": "write",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "contact"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "description": "The disputed domain name (for example acme.com), which the user says belongs to their organization although another organization registered it."
+        },
+        "contact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "How Concord staff reach the organization about the dispute (a person and an address or phone number); ask the user, never invent it."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "Set true only after the user explicitly confirmed opening a dispute of this domain name."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "dispute",
+        "record"
+      ],
+      "properties": {
+        "dispute": {
+          "type": "object",
+          "description": "The dispute.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Dispute ID (dsp_...)."
+            },
+            "name": {
+              "type": "string",
+              "description": "The disputed domain name."
+            },
+            "status": {
+              "type": "string",
+              "description": "open until Concord staff decide, then transferred or rejected."
+            },
+            "created_at": {
+              "type": "string",
+              "description": "When the dispute was opened (RFC 3339)."
+            }
+          }
+        },
+        "record": {
+          "type": "object",
+          "description": "The ownership record the user publishes as evidence; staff compare it with the registered owner's record. Tell the user to publish it and wait for staff.",
+          "properties": {
+            "purpose": {
+              "type": "string",
+              "description": "ownership."
+            },
+            "type": {
+              "type": "string",
+              "description": "TXT (a CNAME to \u003ctoken\u003e.\u003cplatform verify zone\u003e works as well)."
+            },
+            "name": {
+              "type": "string",
+              "description": "Fully qualified record name (_concord.\u003cdomain\u003e)."
+            },
+            "value": {
+              "type": "string",
+              "description": "Expected value."
+            },
+            "priority": {
+              "type": "integer",
+              "description": "0."
+            },
+            "ttl": {
+              "type": "integer",
+              "description": "Suggested TTL in seconds."
+            },
+            "required": {
+              "type": "boolean",
+              "description": "Always true for the ownership record."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "domains.get",
     "api_name": "domains_get",
     "title": "Get a domain and its settings",

@@ -26,6 +26,7 @@ const adminUsage = `Usage: concordctl admin org <suspend|resume|restore> [flags]
        concordctl admin org plan --plan <name> <org_id>
        concordctl admin domain tracking-certificate --ready=<true|false> <domain>
        concordctl admin settings <show|override|clear-override|platform-set> [flags] (concordctl admin settings help)
+       concordctl admin domains dispute <list|show|resolve> [flags] (concordctl admin domains help)
 
 Platform staff actions on an organization (ADR-026, docs/OPERATIONS.md).
 Every action is recorded in the organization's audit log and takes effect on
@@ -68,15 +69,25 @@ var suspensionCodes = map[string]corev1.SuspensionCode{
 	"customer_request": corev1.SuspensionCode_SUSPENSION_CODE_CUSTOMER_REQUEST,
 }
 
+// adminSubcommand routes the "admin" commands that are not "admin org
+// suspend|resume|restore"; handled is false for the others.
+func adminSubcommand(ctx context.Context, args []string, sio IO) (code int, handled bool) {
+	switch {
+	case len(args) >= 1 && args[0] == "settings":
+		return runAdminSettings(ctx, args[1:], sio), true
+	case len(args) >= 1 && args[0] == "domains":
+		return runAdminDomains(ctx, args[1:], sio), true
+	case len(args) >= 2 && args[0] == "domain" && args[1] == "tracking-certificate":
+		return runAdminTrackingCertificate(ctx, args[2:], sio), true
+	case len(args) >= 2 && args[0] == "org" && args[1] == "plan":
+		return runAdminSetPlan(ctx, args[2:], sio), true
+	}
+	return 0, false
+}
+
 func runAdmin(ctx context.Context, args []string, sio IO) int {
-	if len(args) >= 1 && args[0] == "settings" {
-		return runAdminSettings(ctx, args[1:], sio)
-	}
-	if len(args) >= 2 && args[0] == "domain" && args[1] == "tracking-certificate" {
-		return runAdminTrackingCertificate(ctx, args[2:], sio)
-	}
-	if len(args) >= 2 && args[0] == "org" && args[1] == "plan" {
-		return runAdminSetPlan(ctx, args[2:], sio)
+	if code, handled := adminSubcommand(ctx, args, sio); handled {
+		return code
 	}
 	if len(args) < 2 || args[0] != "org" {
 		printText(sio.Stderr, adminUsage)

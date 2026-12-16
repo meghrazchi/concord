@@ -26,6 +26,12 @@ type domainJSON struct {
 	// enforced.
 	BIMILogoURL        string `json:"bimi_logo_url"`
 	BIMICertificateURL string `json:"bimi_certificate_url"`
+	// OwnershipInherited is whether a verified parent domain of the
+	// organization satisfies the ownership record; PausedReason is
+	// "ownership_lost" for a domain Concord paused because the ownership
+	// record stayed missing, and empty otherwise.
+	OwnershipInherited bool   `json:"ownership_inherited"`
+	PausedReason       string `json:"paused_reason"`
 }
 
 func toDomain(d *corev1.Domain) domainJSON {
@@ -34,6 +40,7 @@ func toDomain(d *corev1.Domain) domainJSON {
 		DKIMMode: enumName(d.GetDkimMode().String(), "DKIM_MODE_"), CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
 		TrackingEnabled: d.GetTrackingEnabled(), TrackingCertificateReady: d.GetTrackingCertificateReady(),
 		BIMILogoURL: d.GetBimiLogoUrl(), BIMICertificateURL: d.GetBimiCertificateUrl(),
+		OwnershipInherited: d.GetOwnershipInherited(), PausedReason: d.GetPausedReason(),
 	}
 }
 
@@ -291,5 +298,56 @@ func (a *API) rotateDKIM(w http.ResponseWriter, r *http.Request) {
 	}{
 		Domain: toDomain(res.GetDomain()), DKIMKeys: mapSlice(res.GetKeys(), toDKIMKey),
 		Records: mapSlice(res.GetRecords(), toRecord),
+	})
+}
+
+type openDisputeRequest struct {
+	Name    string `json:"name"`
+	Contact string `json:"contact"`
+}
+
+type disputeJSON struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Status     string  `json:"status"`
+	CreatedAt  *string `json:"created_at"`
+	ResolvedAt *string `json:"resolved_at"`
+}
+
+// maxDisputeContact mirrors model.MaxDisputeContactLen.
+const maxDisputeContact = 1000
+
+// openDomainDispute opens a dispute of a domain name and returns the
+// ownership record to publish as evidence.
+func (a *API) openDomainDispute(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	var in openDisputeRequest
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Name == "" || len(in.Name) > maxDomainName || !printableASCII(in.Name) {
+		invalid(w, r, "name", "name must be a domain name such as example.com.")
+		return
+	}
+	if strings.TrimSpace(in.Contact) == "" || len(in.Contact) > maxDisputeContact {
+		invalid(w, r, "contact", "contact is required and at most 1000 bytes: how Concord staff reach your organization.")
+		return
+	}
+	res, ok := call(a, w, r, &corev1.OpenDomainDisputeRequest{Name: in.Name, Contact: in.Contact}, a.domains.OpenDomainDispute)
+	if !ok {
+		return
+	}
+	d := res.GetDispute()
+	writeJSON(w, r, http.StatusCreated, struct {
+		disputeJSON
+		Record dnsRecordJSON `json:"record"`
+	}{
+		disputeJSON: disputeJSON{
+			ID: d.GetId(), Name: d.GetName(), Status: enumName(d.GetStatus().String(), "DOMAIN_DISPUTE_STATUS_"),
+			CreatedAt: rfc3339(d.GetCreateTime()), ResolvedAt: rfc3339(d.GetResolveTime()),
+		},
+		Record: toRecord(res.GetRecord()),
 	})
 }
