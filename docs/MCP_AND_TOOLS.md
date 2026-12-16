@@ -119,6 +119,19 @@ The `inbox.*` tools resolve a domain name through the DNS service, which needs `
 
 Inbound routes can be listed but not created or deleted by an agent. A route posts every matching message, with its full text and attachments, to any public HTTPS URL, so an agent that could create one (for example after reading a prompt-injected email) could forward a domain's mail to an attacker. Deleting a route silently stops delivery to the application that relies on it. Both stay with people: the REST API, the SDK and the console ([API.md §4](./API.md#inbound-routes)).
 
+### Settings and credits tools (design, not built yet)
+
+These tools are not in the registry yet ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6, [API.md §6f](./API.md#6f-settings-design-not-built-yet)). They are for organizations. Staff configuration over MCP is not decided.
+
+| Tool | Scope | Risk | Input (summary) | Output (summary) |
+| :--- | :--- | :--- | :--- | :--- |
+| `settings.list` | `settings:read` | read | `category?`, `limit?`, `cursor?` | the visible settings with `key`, `category`, effective `value`, `source` (`default`, `plan`, `organization` or `override`), `range` and `editable` |
+| `settings.get` | `settings:read` | read | `key` | one setting, as above |
+| `settings.update` | `settings:write` | write | `key`, `value` (`null` returns to the plan or default value), `confirm?` | the setting after the change. A setting that loosens a limit or touches security (marked in the catalog) needs the user's confirmation |
+| `credits.get` | `credits:read` | read | none | `balance`, `currency`, the soonest expiry and the latest ledger entries (amounts in the smallest currency unit) |
+
+A refusal is `SETTING_OUT_OF_RANGE` or `SETTING_NOT_EDITABLE` ([API.md §6f](./API.md#6f-settings-design-not-built-yet)). No tool writes credits. A registry test will keep it so, like `TestNoToolCanSendACampaign`.
+
 ## 4. Safety model
 
 1. **Scopes and bindings:** a token carries `org_id`, scopes, and optional mailbox/domain bindings. Tools outside its scopes are hidden from `tools/list`. Tenant isolation is tested at the tool level: `internal/core/rpc/isolation_tools_test.go` calls every registered tool through MCP and `/v1/tools` as one organization naming another's IDs (both directions, real Mail Core stack) and fails on any success where a refusal is due, any of the other organization's data in any received byte (wrapped untrusted content included), and any state change; a new tool needs a case in `toolCases` or a reasoned exemption.

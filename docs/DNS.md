@@ -107,6 +107,23 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | Client discovery | `_imaps._tcp`, `_pop3s._tcp`, `_submissions._tcp`, `_submission._tcp`, `_imap._tcp`, `_pop3._tcp`, `_autodiscover._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 995 pop.concord.example`, `0 1 465 smtp.concord.example`, `0 1 587 smtp.concord.example`, `0 0 0 .`, `0 0 0 .`, `0 1 443 autoconfig.concord.example` (RFC 6186 / 8314, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
 | BIMI | `default._bimi.acme.com` | TXT | `v=BIMI1; l=https://…/logo.svg; a=https://…/vmc.pem;` (only while DMARC is enforced, [below](#bimi-as-built)) | optional |
 
+### Domain claiming (design, not built yet)
+
+**What is built today.**
+
+- The ownership record (`_concord.<domain>` TXT `concord-verify=<token>`, the first row of the table above) is required for a domain to become `active`.
+- A domain name is unique across all organizations from the moment it is added (`domains_name_key`). A second organization that adds a name another organization already added is refused, even when the first never verified it.
+- A pending domain is polled for 7 days and is then checked only on demand. It is never released.
+- Once a domain is `active`, a missing ownership record only gives the `domain_dns_degraded` warning on send ([Drift reconciler](#drift-reconciler)); the domain is not degraded or paused for it.
+
+**The decision.** None of the rest is built.
+
+- **An unverified claim blocks no one for long.** A domain that stays unverified past the 7-day polling window is released. A verified claim takes over earlier: another organization that publishes its own ownership token for a name that someone else claimed but did not verify takes the domain over, and the first organization is notified.
+- **A verified domain cannot be claimed by another organization.** Disputes go to staff, in the Domains and disputes menu of the staff console ([ADR-026 addendum](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-the-staff-consoles-menus-overrides-and-domain-disputes)). Each side shows evidence with a fresh token ([OPERATIONS.md](./OPERATIONS.md#resolving-a-domain-dispute-design-not-built-yet)).
+- **Ownership is rechecked.** The existing drift loop keeps checking the ownership record. When the token has been missing for 72 hours, the domain is paused. This matches the planned `degraded_dns → paused` step above, which is not built either.
+- **Subdomains.** The organization that owns a verified domain can add its subdomains without a new token. The setting `domains.inherit_parent_ownership` ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md)) controls it and is on by default. The subdomain stays valid only while the parent is verified.
+- **A CNAME for the ownership record.** Some DNS hosts limit TXT records. As an alternative, `_concord.<domain> CNAME <token>.verify.<platform zone>` proves ownership. The platform zone must answer that name for a live token, and the verifier accepts either form.
+
 ### Click and open tracking (as built)
 
 On a platform with `CONCORD_DNS_TRACKING_HOST` and `CONCORD_TRACKING_SECRETS` set, the DNS plan of every domain gains one optional CNAME, `links.<domain>` to that host (the DNS-only `track.<zone>` record in `deploy/dns`). It is never required for activation, a failing check of it never degrades the domain, and, like MX, it is never published automatically by a provider apply: it decides where the domain's links point, so the customer publishes it. A platform without those variables has no such record.
