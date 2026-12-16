@@ -43,21 +43,22 @@ func (s *Service) registerMetrics(meter metric.Meter) error {
 }
 
 func (s *Service) registerGauges(meter metric.Meter) error {
-	errs := make([]error, 0, 5)
-	for _, gauge := range []struct {
-		name, description, unit string
-		value                   *atomic.Int64
-	}{
-		{"concord_credit_ledger_mismatched_organizations", "Organizations whose last balance_after differs from the sum of their ledger, at the last check.", "{organization}", &s.mismatched},
-		{"concord_credit_staff_entries_without_audit", "Staff gifts and reversals with no row in the organization's audit log, at the last check.", "{entry}", &s.missingAudit},
-		{"concord_credit_ledgers", "Organizations with a credit ledger, at the last check.", "{organization}", &s.ledgersChecked},
-		{"concord_credit_check_last_success_timestamp_seconds", "Unix time of the last consistency check that ended without an error; 0 before the first.", "s", &s.lastCheck},
-		{"concord_credit_expiry_last_success_timestamp_seconds", "Unix time of the last expiry pass that ended without an error; 0 before the first.", "s", &s.lastExpiry},
-	} {
-		_, err := meter.Int64ObservableGauge(gauge.name, metric.WithDescription(gauge.description), metric.WithUnit(gauge.unit), observeValue(gauge.value))
-		errs = append(errs, err)
-	}
-	if err := errors.Join(errs...); err != nil {
+	_, mismatchedErr := meter.Int64ObservableGauge("concord_credit_ledger_mismatched_organizations",
+		metric.WithDescription("Organizations whose last balance_after differs from the sum of their ledger, at the last check."),
+		metric.WithUnit("{organization}"), observeValue(&s.mismatched))
+	_, missingAuditErr := meter.Int64ObservableGauge("concord_credit_staff_entries_without_audit",
+		metric.WithDescription("Staff gifts and reversals with no row in the organization's audit log, at the last check."),
+		metric.WithUnit("{entry}"), observeValue(&s.missingAudit))
+	_, ledgersErr := meter.Int64ObservableGauge("concord_credit_ledgers",
+		metric.WithDescription("Organizations with a credit ledger, at the last check."),
+		metric.WithUnit("{organization}"), observeValue(&s.ledgersChecked))
+	_, lastCheckErr := meter.Int64ObservableGauge("concord_credit_check_last_success_timestamp_seconds",
+		metric.WithDescription("Unix time of the last consistency check that ended without an error; 0 before the first."),
+		metric.WithUnit("s"), observeValue(&s.lastCheck))
+	_, lastExpiryErr := meter.Int64ObservableGauge("concord_credit_expiry_last_success_timestamp_seconds",
+		metric.WithDescription("Unix time of the last expiry pass that ended without an error; 0 before the first."),
+		metric.WithUnit("s"), observeValue(&s.lastExpiry))
+	if err := errors.Join(mismatchedErr, missingAuditErr, ledgersErr, lastCheckErr, lastExpiryErr); err != nil {
 		return fmt.Errorf("credits: metric: %w", err)
 	}
 	return nil

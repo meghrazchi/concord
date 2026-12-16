@@ -79,8 +79,8 @@ func (c Config) WithDefaults() Config {
 
 // Validate checks a configuration after WithDefaults.
 func (c Config) Validate() error {
-	if c.Interval < time.Minute {
-		return model.Invalid("interval", "must be at least 1m")
+	if c.Interval < time.Minute || c.Interval > DefaultInterval {
+		return model.Invalid("interval", "must be between 1m and 5m, so the gauges the alerts read are sampled in time")
 	}
 	return nil
 }

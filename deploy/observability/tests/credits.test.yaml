@@ -1,0 +1,177 @@
+# promtool unit tests for ../rules/alerts/concord-credits.yaml. The credit
+# gauges are exported at every scrape and set at every 5-minute pass, so they
+# are sampled every 5 minutes here: a gauge sampled less often goes stale
+# between samples and resets the rule's "for".
+rule_files:
+  - ../rules/alerts/concord-credits.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a ledger that does not add up is critical after ten minutes
+    interval: 5m
+    input_series:
+      - series: 'concord_credit_ledger_mismatched_organizations{pod="core-0"}'
+        values: '0 0 1x10'
+      - series: 'concord_credit_ledger_mismatched_organizations{pod="core-1"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordCreditLedgerMismatch
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordCreditLedgerMismatch
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: A credit ledger does not add up; an organization's balance may be wrong.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+
+  - name: a ledger that adds up never fires
+    interval: 5m
+    input_series:
+      - series: 'concord_credit_ledger_mismatched_organizations{pod="core-0"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ConcordCreditLedgerMismatch
+        exp_alerts: []
+
+  - name: a staff entry without an audit row is critical after ten minutes
+    interval: 5m
+    input_series:
+      - series: 'concord_credit_staff_entries_without_audit{pod="core-0"}'
+        values: '0 1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordCreditStaffEntryWithoutAudit
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ConcordCreditStaffEntryWithoutAudit
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: A staff credit entry has no matching audit log row.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+
+  - name: a stalled consistency check warns, one that runs does not
+    interval: 5m
+    input_series:
+      # Last success at 3000 s, then never again.
+      - series: 'concord_credit_check_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3000x40'
+      # A second replica that keeps succeeding every 5 minutes.
+      - series: 'concord_credit_check_last_success_timestamp_seconds{pod="core-1"}'
+        values: '300+300x40'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ConcordCreditCheckStalled
+        exp_alerts: []
+
+  - name: a consistency check that stopped everywhere warns
+    interval: 5m
+    input_series:
+      - series: 'concord_credit_check_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3000x40'
+      - series: 'concord_credit_check_last_success_timestamp_seconds{pod="core-1"}'
+        values: '2700x40'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: ConcordCreditCheckStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: No credit ledger consistency check has succeeded for 30 minutes.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+
+  - name: a deployment that never ran the credit passes never fires
+    interval: 5m
+    input_series:
+      - series: 'concord_credit_check_last_success_timestamp_seconds{pod="core-0"}'
+        values: '0x40'
+      - series: 'concord_credit_expiry_last_success_timestamp_seconds{pod="core-0"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ConcordCreditCheckStalled
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: ConcordCreditExpiryStalled
+        exp_alerts: []
+
+  - name: a stalled expiry pass warns after an hour
+    interval: 5m
+    input_series:
+      - series: 'concord_credit_expiry_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3000x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordCreditExpiryStalled
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ConcordCreditExpiryStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: No credit expiry pass has succeeded for an hour; expired gifts stay in balances.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+
+  - name: a purchase in another currency warns after half an hour
+    interval: 1m
+    input_series:
+      - series: 'concord_credit_purchases_total{outcome="currency_mismatch",pod="core-0"}'
+        values: '0 1+0x80'
+      - series: 'concord_credit_purchases_total{outcome="recorded",pod="core-0"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordCreditPurchaseRejected
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: ConcordCreditPurchaseRejected
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: A credit purchase was paid in another currency than the ledger's and was not credited.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+
+  - name: recorded purchases never warn
+    interval: 1m
+    input_series:
+      - series: 'concord_credit_purchases_total{outcome="recorded",pod="core-0"}'
+        values: '0+1x80'
+      - series: 'concord_credit_purchases_total{outcome="duplicate",pod="core-0"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: ConcordCreditPurchaseRejected
+        exp_alerts: []
+
+  - name: passes that keep failing warn after half an hour
+    interval: 1m
+    input_series:
+      - series: 'concord_credit_checks_total{job="consistency",result="error",pod="core-0"}'
+        values: '0+1x80'
+      - series: 'concord_credit_checks_total{job="expiry",result="ok",pod="core-0"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordCreditPassFailing
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: ConcordCreditPassFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: The credit expiry or consistency pass keeps failing.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credits.md
+
+  - name: an occasional failed pass does not warn
+    interval: 1m
+    input_series:
+      - series: 'concord_credit_checks_total{job="consistency",result="error",pod="core-0"}'
+        values: '0 0 0 1+0x77'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: ConcordCreditPassFailing
+        exp_alerts: []

@@ -19,6 +19,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/credential"
+	"github.com/meghrazchi/concord/internal/core/credits"
 	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
@@ -96,6 +97,10 @@ type Core struct {
 	// handles the provider's webhooks; nil when CONCORD_BILLING_DRIVER is
 	// empty.
 	BillingAccount *billingaccount.Service
+	// Credits is the credit ledger service (staff gifts and reversals,
+	// purchases, expiry, the consistency check); nil when the settings
+	// catalog is not wired.
+	Credits *credits.Service
 	// billingProvider is the billing driver (nil when billing is off).
 	billingProvider billing.Provider
 	// billingCloser closes the billing driver (the file driver holds a file).
@@ -728,6 +733,9 @@ func (c *Core) meteringLoops() []loop {
 	}
 	if c.BillingAccount != nil {
 		wired = append(wired, loop{"billing payment grace", c.BillingAccount.Run})
+	}
+	if c.Credits != nil {
+		wired = append(wired, loop{"credit ledger", c.Credits.Run})
 	}
 	if c.Purger != nil {
 		wired = append(wired, loop{"body purge", c.Purger.Run})
