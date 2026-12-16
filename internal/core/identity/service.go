@@ -94,7 +94,7 @@ type Config struct {
 	// Issuer names the service in authenticator apps (default "Concord").
 	Issuer string
 	// ConsoleURL is the console's base URL for links in e-mail (default
-	// "http://localhost:3000").
+	// "http://localhost:5173", where `next dev -p 5173` serves the console).
 	ConsoleURL string
 }
 
@@ -119,7 +119,7 @@ func (c Config) withDefaults() Config {
 		c.Issuer = "Concord"
 	}
 	if c.ConsoleURL == "" {
-		c.ConsoleURL = "http://localhost:3000"
+		c.ConsoleURL = "http://localhost:5173"
 	}
 	c.ConsoleURL = strings.TrimRight(c.ConsoleURL, "/")
 	return c
