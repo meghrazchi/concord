@@ -67,4 +67,6 @@ commit-msg:
 pre-push:
   commands:
     preflight:
-      run: scripts/preflight.sh
+      # Preflight checks the working tree, so the push is refused first when
+      # the tree is not what is being pushed (check-pushed-tree-clean.sh).
+      run: scripts/check-pushed-tree-clean.sh && scripts/preflight.sh
