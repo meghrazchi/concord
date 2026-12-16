@@ -31,6 +31,9 @@ INSERT INTO mailboxes (id, org_id, domain_id, local_part, quota_bytes, owner_use
 VALUES (@id, @org_id, @domain_id, @local_part, @quota_bytes, sqlc.narg('owner_user_id'), @active, @status,
         sqlc.narg('status_reason'), @created_at, @updated_at, @retention_days);
 
+-- name: CountMailboxes :one
+SELECT count(*) FROM mailboxes WHERE org_id = @org_id;
+
 -- name: GetMailbox :one
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
        created_at, updated_at, retention_days

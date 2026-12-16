@@ -267,7 +267,7 @@ func (c *Core) addConsoleServices(cfg Config, d Drivers, services *rpc.Services,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	var err error
-	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans.DefaultName()); err != nil {
+	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans); err != nil {
 		return err
 	}
 	c.OAuth, err = addOAuthService(cfg, d, services, c.identity, limiter, ids, clk, rec, log)

@@ -158,6 +158,23 @@ func (v *view) CreateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 	})
 }
 
+// CountMailboxes implements ports.InboxStore.
+func (v *view) CountMailboxes(ctx context.Context, orgID model.OrgID) (int, error) {
+	org, err := orgParam(orgID)
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	err = v.tenantCall(ctx, "count mailboxes", orgID, false, func(q *storedb.Queries) error {
+		count, err = q.CountMailboxes(ctx, org)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(count), nil
+}
+
 // mailboxKey parses the keys of a mailbox call; a malformed ID is not
 // found.
 func mailboxKey(orgID model.OrgID, domainID model.DomainID, id model.MailboxID) (org, dom, mbx uuid.UUID, err error) {

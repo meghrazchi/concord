@@ -71,6 +71,7 @@ type Querier interface {
 	CountFeedbackReportsInRange(ctx context.Context, arg CountFeedbackReportsInRangeParams) (int64, error)
 	CountInboundRoutes(ctx context.Context, arg CountInboundRoutesParams) (int64, error)
 	CountMailboxShares(ctx context.Context, arg CountMailboxSharesParams) (int64, error)
+	CountMailboxes(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
 	CountPasskeys(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)

@@ -189,6 +189,22 @@ func (s *view) CreateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 	return nil
 }
 
+// CountMailboxes implements ports.InboxStore.
+func (s *view) CountMailboxes(ctx context.Context, orgID model.OrgID) (int, error) {
+	if err := s.begin(ctx, orgID); err != nil {
+		return 0, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	count := 0
+	for id := range s.inbox.mailboxes {
+		if s.inbox.mailboxes[id].OrgID == orgID {
+			count++
+		}
+	}
+	return count, nil
+}
+
 // mailbox must be called with s.mu held.
 func (s *view) mailbox(orgID model.OrgID, domainID model.DomainID, id model.MailboxID) (model.Mailbox, error) {
 	m, ok := s.inbox.mailboxes[id]

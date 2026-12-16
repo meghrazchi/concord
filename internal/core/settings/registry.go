@@ -28,6 +28,11 @@ const (
 	// Reported by the plan limits; the organization's own retention column
 	// is not read through the catalog yet.
 	KeyBodyRetentionMaxDays = "retention.max_body_days"
+	// KeyMFARequired is whether the organization requires a second factor of
+	// its members. Registered and applied to every new organization (default
+	// true); nothing enforces it yet, because a second factor belongs to a
+	// user and not to an organization (see ADR-032).
+	KeyMFARequired = "security.mfa_required"
 )
 
 // Registry is an immutable set of settings, ordered by key.
@@ -113,6 +118,11 @@ func Default() (*Registry, error) {
 			Key: KeyBodyRetentionMaxDays, Category: "retention", Type: TypeInt, Default: int64(30), Min: int64(0), Max: int64(model.MaxBodyRetentionDays),
 			Description: "Longest transactional body retention, in days, the plan allows (reported; the hard ceiling of 90 days stays).",
 			Scope:       ScopePlan, PlanLimit: func(l plan.Limits) int64 { return int64(l.MaxBodyRetentionDays) }, StaffRoles: staff, VisibleToOrg: true,
+		},
+		Setting{
+			Key: KeyMFARequired, Category: "security", Type: TypeBool, Default: true,
+			Description: "Members must use a second factor (recorded for every new organization; no login or session check enforces it yet).",
+			Scope:       ScopeOrganization, StaffRoles: staff, OrgRoles: []model.Role{model.RoleOwner, model.RoleAdmin}, VisibleToOrg: true, Sensitive: true,
 		},
 	)
 }

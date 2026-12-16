@@ -257,6 +257,14 @@ func inboxMailboxes(t *testing.T, newDriver TxFactory) {
 	// The same local part on another domain is free.
 	require.NoError(t, stores.Inbox.CreateMailbox(ctx, org.ID, newMailbox(t, d2, "ana", 5)))
 
+	// The count is of the organization, across its domains, and no other's.
+	count, err := stores.Inbox.CountMailboxes(ctx, org.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+	count, err = stores.Inbox.CountMailboxes(ctx, other.ID)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+
 	checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
 		return stores.Inbox.CreateMailbox(ctx, tenant, newMailbox(t, domain, unique("u"), 6))
 	})

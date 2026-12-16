@@ -84,6 +84,17 @@ func (q *Queries) CountInboundRoutes(ctx context.Context, arg CountInboundRoutes
 	return count, err
 }
 
+const countMailboxes = `-- name: CountMailboxes :one
+SELECT count(*) FROM mailboxes WHERE org_id = $1
+`
+
+func (q *Queries) CountMailboxes(ctx context.Context, orgID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countMailboxes, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAlias = `-- name: CreateAlias :exec
 INSERT INTO aliases (id, org_id, domain_id, local_part, targets, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)

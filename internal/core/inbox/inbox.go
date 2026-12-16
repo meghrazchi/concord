@@ -43,6 +43,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/provision"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 	"github.com/meghrazchi/concord/internal/search"
@@ -99,6 +100,10 @@ type Deps struct {
 	// Policy decides which route URLs are accepted (https is required
 	// regardless).
 	Policy webhook.URLPolicy
+	// Limits resolves the mailbox settings of the catalog (the default quota
+	// and mailboxes.max_count, ADR-032). Optional: without it a mailbox gets
+	// model.DefaultMailboxQuota and the count is not limited.
+	Limits provision.Limits
 	// Shard is the Stalwart shard new inbound domains are assigned to
 	// (default model.DefaultShard).
 	Shard string
@@ -282,7 +287,8 @@ type CreateMailboxInput struct {
 	DomainID string
 	// LocalPart is the local part (canonicalized).
 	LocalPart string
-	// QuotaBytes is the quota; 0 means model.DefaultMailboxQuota.
+	// QuotaBytes is the quota; 0 means the plan's mailboxes.storage_bytes
+	// (model.DefaultMailboxQuota without a plan).
 	QuotaBytes int64
 	// OwnerUserID is the optional owning console user.
 	OwnerUserID string
@@ -290,9 +296,10 @@ type CreateMailboxInput struct {
 	IdempotencyKey string
 }
 
-func quota(q int64) (int64, error) {
+// quota validates a requested quota; 0 yields fallback.
+func quota(q, fallback int64) (int64, error) {
 	if q == 0 {
-		return model.DefaultMailboxQuota, nil
+		return fallback, nil
 	}
 	if q < model.MinMailboxQuota || q > model.MaxMailboxQuota {
 		return 0, model.Invalid("quota_bytes", "must be between 1 MiB and 1 TiB")
@@ -328,7 +335,11 @@ func (s *Service) CreateMailbox(ctx context.Context, principal model.Principal, 
 	if err != nil {
 		return MailboxView{}, err //nolint:wrapcheck // a validation error
 	}
-	quotaBytes, err := quota(in.QuotaBytes)
+	limits, err := s.mailboxLimits(ctx, principal.OrgID)
+	if err != nil {
+		return MailboxView{}, err
+	}
+	quotaBytes, err := quota(in.QuotaBytes, limits.DefaultQuota())
 	if err != nil {
 		return MailboxView{}, err
 	}
@@ -338,25 +349,11 @@ func (s *Service) CreateMailbox(ctx context.Context, principal model.Principal, 
 	}
 	var created model.Mailbox
 	out, err := s.once.Run(ctx, principal.OrgID, OperationCreateMbx, in.IdempotencyKey,
-		audit.RequestHash(principal.ActorID(), string(domain.ID), local, strconv.FormatInt(quotaBytes, 10), string(own)),
+		audit.RequestHash(principal.ActorID(), string(domain.ID), local, strconv.FormatInt(in.QuotaBytes, 10), string(own)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			if err := requireEnabled(ctx, tx, principal.OrgID, domain.ID); err != nil {
+			var err error
+			if created, err = s.insertMailbox(ctx, tx, principal, domain, model.Mailbox{LocalPart: local, QuotaBytes: quotaBytes, OwnerUserID: own}, limits); err != nil {
 				return "", nil, err
-			}
-			u, err := s.d.IDs.NewUUID()
-			if err != nil {
-				return "", nil, fmt.Errorf("inbox: new id: %w", err)
-			}
-			now := s.now()
-			created = model.Mailbox{
-				ID: model.NewMailboxID(u), OrgID: principal.OrgID, DomainID: domain.ID, LocalPart: local, QuotaBytes: quotaBytes,
-				OwnerUserID: own, Active: true, Status: model.MailboxProvisioning, CreatedAt: now, UpdatedAt: now,
-			}
-			if err := tx.Inbox.CreateMailbox(ctx, principal.OrgID, created); err != nil {
-				return "", nil, addressTaken(fmt.Errorf("inbox: create mailbox: %w", err))
-			}
-			if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionMailboxCreate}); err != nil {
-				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
 			return string(created.ID), nil, nil
 		})
@@ -371,6 +368,57 @@ func (s *Service) CreateMailbox(ctx context.Context, principal model.Principal, 
 		created = m
 	}
 	return MailboxView{Mailbox: created, Address: address(created.LocalPart, domain.Name)}, nil
+}
+
+// insertMailbox stores the new mailbox (its LocalPart, QuotaBytes and
+// OwnerUserID are set in want) in provisioning state, refused when the
+// organization is at its mailbox limit, with its audit event.
+func (s *Service) insertMailbox(ctx context.Context, tx ports.Stores, principal model.Principal, domain model.Domain,
+	want model.Mailbox, limits provision.MailboxLimits,
+) (model.Mailbox, error) {
+	if err := requireEnabled(ctx, tx, principal.OrgID, domain.ID); err != nil {
+		return model.Mailbox{}, err
+	}
+	existing, err := tx.Inbox.CountMailboxes(ctx, principal.OrgID)
+	if err != nil {
+		return model.Mailbox{}, fmt.Errorf("inbox: count mailboxes: %w", err)
+	}
+	if err := limits.CheckMailboxCount(existing); err != nil {
+		return model.Mailbox{}, err //nolint:wrapcheck // a rejection is returned unchanged
+	}
+	u, err := s.d.IDs.NewUUID()
+	if err != nil {
+		return model.Mailbox{}, fmt.Errorf("inbox: new id: %w", err)
+	}
+	now := s.now()
+	created := model.Mailbox{
+		ID: model.NewMailboxID(u), OrgID: principal.OrgID, DomainID: domain.ID, LocalPart: want.LocalPart, QuotaBytes: want.QuotaBytes,
+		OwnerUserID: want.OwnerUserID, Active: true, Status: model.MailboxProvisioning, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := tx.Inbox.CreateMailbox(ctx, principal.OrgID, created); err != nil {
+		return model.Mailbox{}, addressTaken(fmt.Errorf("inbox: create mailbox: %w", err))
+	}
+	if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionMailboxCreate}); err != nil {
+		return model.Mailbox{}, err //nolint:wrapcheck // audit errors are already wrapped
+	}
+	return created, nil
+}
+
+// mailboxLimits resolves the mailbox settings of the organization; without
+// Limits there are none (no limit, the platform's default quota).
+func (s *Service) mailboxLimits(ctx context.Context, orgID model.OrgID) (provision.MailboxLimits, error) {
+	if s.d.Limits == nil {
+		return provision.MailboxLimits{}, nil
+	}
+	org, err := s.d.Organizations.GetOrganization(ctx, orgID)
+	if err != nil {
+		return provision.MailboxLimits{}, fmt.Errorf("inbox: organization: %w", err)
+	}
+	limits, err := provision.ResolveMailboxLimits(ctx, s.d.Limits, org)
+	if err != nil {
+		return provision.MailboxLimits{}, fmt.Errorf("inbox: %w", err)
+	}
+	return limits, nil
 }
 
 // addressTaken turns a store conflict into a clear message.
@@ -512,7 +560,7 @@ func newMailboxChange(in UpdateMailboxInput) (mailboxChange, error) {
 		change.hash = append(change.hash, "r", strconv.Itoa(*in.RetentionDays))
 	}
 	if in.QuotaBytes != nil {
-		q, err := quota(*in.QuotaBytes)
+		q, err := quota(*in.QuotaBytes, model.DefaultMailboxQuota)
 		if err != nil || *in.QuotaBytes == 0 {
 			return mailboxChange{}, model.Invalid("quota_bytes", "must be between 1 MiB and 1 TiB")
 		}
