@@ -1,10 +1,11 @@
 -- name: CreateDomain :exec
-INSERT INTO domains (id, org_id, name, status, verify_token, dkim_selector, dkim_mode, created_at)
-VALUES (@id, @org_id, @name, @status, @verify_token, @dkim_selector, @dkim_mode, @created_at);
+INSERT INTO domains (id, org_id, name, status, verify_token, dkim_selector, dkim_mode, ownership_inherited, created_at)
+VALUES (@id, @org_id, @name, @status, @verify_token, @dkim_selector, @dkim_mode, @ownership_inherited, @created_at);
 
 -- name: GetDomain :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = @org_id AND id = @id;
 
@@ -12,14 +13,16 @@ WHERE org_id = @org_id AND id = @id;
 -- FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
 -- but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = @org_id AND id = @id
 FOR NO KEY UPDATE;
 
 -- name: GetDomainByName :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = @org_id AND name = @name::citext;
 
@@ -34,7 +37,8 @@ SELECT EXISTS (SELECT 1 FROM domains WHERE org_id = @org_id AND id = @id);
 
 -- name: ListDomains :many
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason
 FROM domains
 WHERE org_id = @org_id
   AND (created_at, id) < (@before_created_at::timestamptz, @before_id::uuid)
@@ -44,24 +48,28 @@ LIMIT @row_limit;
 -- name: UpdateDomainStatus :one
 UPDATE domains
 SET status = @status::text,
+    paused_reason = CASE WHEN @status::text = 'paused' THEN paused_reason ELSE '' END,
     verified_at = CASE WHEN @status::text = 'active' AND verified_at IS NULL THEN @changed_at::timestamptz ELSE verified_at END
 WHERE org_id = @org_id AND id = @id
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url;
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason;
 
 -- name: SetDomainDKIMMode :one
 UPDATE domains
 SET dkim_mode = @dkim_mode::text
 WHERE org_id = @org_id AND id = @id
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url;
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason;
 
 -- name: SetDomainTrackingEnabled :one
 UPDATE domains
 SET tracking_enabled = @tracking_enabled::boolean
 WHERE org_id = @org_id AND id = @id
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url;
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason;
 
 -- name: SetDomainBIMI :one
 UPDATE domains
@@ -69,14 +77,16 @@ SET bimi_logo_url = @bimi_logo_url::text,
     bimi_certificate_url = @bimi_certificate_url::text
 WHERE org_id = @org_id AND id = @id
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url;
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason;
 
 -- name: SetDomainTrackingCertificateReady :one
 UPDATE domains
 SET tracking_certificate_ready = @tracking_certificate_ready::boolean
 WHERE org_id = @org_id AND id = @id
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url;
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+       ownership_inherited, ownership_missing_since, paused_reason;
 
 -- name: DeleteDNSChecks :exec
 DELETE FROM dns_checks WHERE org_id = @org_id AND domain_id = @domain_id;
@@ -148,3 +158,25 @@ WHERE org_id = @org_id AND id = @id AND next_check_at = @claim::timestamptz;
 -- name: DeleteDomain :execrows
 -- Child rows go with it through ON DELETE CASCADE.
 DELETE FROM domains WHERE org_id = @org_id AND id = @id;
+
+-- name: SetOwnershipMissingSince :one
+UPDATE domains
+SET ownership_missing_since = sqlc.narg('missing_since')::timestamptz
+WHERE org_id = @org_id AND id = @id
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+          ownership_inherited, ownership_missing_since, paused_reason;
+
+-- name: PauseDomain :one
+UPDATE domains
+SET status = 'paused', paused_reason = @paused_reason::text
+WHERE org_id = @org_id AND id = @id
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready, bimi_logo_url, bimi_certificate_url,
+          ownership_inherited, ownership_missing_since, paused_reason;
+
+-- name: ListUnverifiedDomains :many
+-- Cross-tenant through the SECURITY DEFINER function (the release job).
+SELECT u.org_id::uuid AS org_id, u.id::uuid AS id
+FROM concord_unverified_domains(@cutoff::timestamptz, @row_limit::bigint) AS u
+LIMIT @row_limit::bigint;

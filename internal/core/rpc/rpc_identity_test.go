@@ -278,6 +278,10 @@ func (s *identStack) calls(fixture identFixtureA) []identRPCCall {
 			_, err := s.domains.RotateDKIM(ctx, identAuthed(k, &corev1.RotateDKIMRequest{DomainId: fixture.domainID}))
 			return err
 		}},
+		{"OpenDomainDispute", "dns:write", func(ctx context.Context, k string) error {
+			_, err := s.domains.OpenDomainDispute(ctx, identAuthed(k, &corev1.OpenDomainDisputeRequest{Name: "claimed.example.net", Contact: "ops@example.net"}))
+			return err
+		}},
 		{"CheckSuppression", "suppression:read", func(ctx context.Context, k string) error {
 			_, err := s.suppressions.CheckSuppression(ctx, identAuthed(k, &corev1.CheckSuppressionRequest{Email: fixture.email}))
 			return err

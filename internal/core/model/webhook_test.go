@@ -12,7 +12,7 @@ import (
 func TestWebhookEventTypes(t *testing.T) {
 	t.Parallel()
 	all := WebhookEventTypes()
-	require.Len(t, all, 14)
+	require.Len(t, all, 17)
 	for _, e := range all {
 		assert.True(t, e.Valid(), e)
 	}

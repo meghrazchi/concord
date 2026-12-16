@@ -49,6 +49,7 @@ func Catalog(core Core) []Tool {
 		domainsVerifyDNS(core.Domains),
 		domainsApplyDNS(core.Domains, core.DNSProviders),
 		domainsRotateDKIM(core.Domains),
+		domainsDisputeOpen(core.Domains),
 		suppressionsCheck(core.Suppressions),
 		usageGet(core.Usage),
 		deliverabilityHealth(core.Reputation),

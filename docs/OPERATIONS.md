@@ -433,14 +433,19 @@ The settings catalog and the staff console are not built; this is the intended p
 
 Overrides never remove a hard rule, so a request to switch off policy gates, unsubscribe handling or suppression is refused, not escalated.
 
-### Resolving a domain dispute (design, not built yet)
+### Resolving a domain dispute (as built)
 
-Rules: [DNS.md, Domain claiming](./DNS.md#domain-claiming-design-not-built-yet). Staff with the `abuse` or `admin` role work disputes in the Domains and disputes menu.
+Rules: [DNS.md, Domain claiming](./DNS.md#domain-claiming-as-built). Staff with the `abuse` or `admin` role work disputes with `concordctl admin domains dispute`; the Domains and disputes menu of the staff console is not built. Until the `platform_staff` table of ADR-026 exists, the admin service token acts as the `admin` role and `--staff` names the person for the audit trail.
 
-1. Record the ticket and ask both organizations for evidence. For each side, issue a fresh ownership token and ask them to publish it at `_concord.<domain>` (TXT, or the CNAME form).
-2. Check the records through the normal verifier. The side whose token verifies on the zone's authoritative nameservers owns the domain. If both verify, or neither does, ask for more evidence; do not guess.
-3. Record the decision in the console with the ticket. The core moves the domain, pauses the loser's domain if it was verified, and writes an audit row for both organizations. Mailboxes, aliases and inbound routes on the lost domain stop working until the organization removes them ([DNS.md](./DNS.md#2-customer-domain-lifecycle-mail-core-reconciler-and-provider-writes)).
-4. Tell both organizations. Keep the evidence reference with the case for the retention of abuse case evidence ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)).
+1. **Find it.** `concordctl admin domains dispute list --staff <id> --status open` lists disputes oldest first (pass the `next:` ID as `--after` for the next page). `show --staff <id> <dispute_id>` prints the organization that opened it, how to reach it (`contact`), the domain registered under the name (its organization, status and whether it was ever verified) and what the verifier finds now at `_concord.<name>` for the opener's token and for the owner's own token: `verified`, `missing` or `unavailable` (a lookup failed; ask again). The owner is never told about the dispute.
+2. **Record the ticket and ask for evidence.** The opener already has its fresh token from `POST /v1/domain-disputes` and was told to publish it (TXT, or the CNAME form). Ask the registered owner, through the contact on its organization, to show that it controls the name: its own ownership token, which `show` reads at the same name, is the evidence. Do not tell the owner who disputed.
+3. **Decide on the evidence.** The side whose token verifies at the zone's authoritative nameservers owns the domain. If both verify, or neither does, ask for more evidence; do not guess.
+4. **Resolve.** `concordctl admin domains dispute resolve --staff <id> --decision transfer|reject --reason <text> --ticket <id> <dispute_id>`. The reason and the ticket are required and stay with the dispute.
+   - `reject` closes the dispute and changes nothing else. Both organizations get the audit row `domain.dispute.rejected` with actor type `staff`.
+   - `transfer` moves the name to the opener, and the core refuses it with `DISPUTE_STATE_CONFLICT` unless the opener's token verifies now and the owner's does not. It deletes the loser's domain with the rules of `DELETE /v1/domains/{id}` (keys bound to it are revoked, its DKIM keys go) and creates a pending domain for the opener that carries the token it already published, so the opener only publishes the rest of the DNS plan. It does not pause the loser's domain: it is refused with `DOMAIN_IN_USE` while the domain to take has mailboxes, aliases or inbound routes, and staff ask that organization to remove them (or, with its consent, delete the domain) first. The loser gets the `domain.taken_over` webhook and the audit row `domain.dispute.transferred_away`; the opener gets `domain.dispute.transferred_in`; both with actor type `staff`. The two steps run in separate transactions and are safe to repeat: if the call fails half way, run the same `resolve` again.
+5. **Tell both organizations.** Keep the evidence reference (the ticket) with the case for the retention of abuse case evidence ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)). A dispute is not deleted when resolved. A name with an open dispute is not reserved: until it is decided, the registered owner keeps it.
+
+Other signals of the claim rules: an unverified domain released after seven days (`domain.released`, actor `system`), a takeover by proof (`domain.taken_over`) and an ownership pause after 72 hours (`domain.ownership_lost`) need no staff action. `ConcordDomainReleaseBlocked` ([dns-drift runbook](./runbooks/dns-drift.md)) means an unverified domain could not be released.
 
 ### Granting and correcting credits (design, not built yet)
 

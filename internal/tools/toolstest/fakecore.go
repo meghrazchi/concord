@@ -133,6 +133,7 @@ type Core struct {
 	sends           []*corev1.SendMessageRequest
 	applyRequests   []*corev1.ApplyDNSPlanRequest
 	rotations       []*corev1.RotateDKIMRequest
+	disputes        []*corev1.OpenDomainDisputeRequest
 	domainUpdates   []*corev1.UpdateDomainRequest
 	inboxWrites     []proto.Message
 	scheduleCreates []*corev1.CreateScheduleRequest
@@ -604,6 +605,46 @@ func (c *Core) RotateDKIM(_ context.Context, req *connect.Request[corev1.RotateD
 			Purpose: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM, Type: corev1.DNSRecordType_DNS_RECORD_TYPE_TXT,
 			Name: "c20261208._domainkey." + domain.GetName(), Value: "v=DKIM1; k=rsa; p=AAAA", Ttl: 3600,
 		}},
+	}), nil
+}
+
+// Disputes returns copies of the recorded OpenDomainDispute requests.
+func (c *Core) Disputes() []*corev1.OpenDomainDisputeRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*corev1.OpenDomainDisputeRequest, len(c.disputes))
+	for i, r := range c.disputes {
+		out[i] = proto.CloneOf(r)
+	}
+	return out
+}
+
+// OpenDomainDispute implements DomainService: it requires dns:write, refuses
+// a name that is already one of the caller's domains (INVALID_ARGUMENT) and
+// answers the same for any other name.
+func (c *Core) OpenDomainDispute(_ context.Context, req *connect.Request[corev1.OpenDomainDisputeRequest]) (*connect.Response[corev1.OpenDomainDisputeResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "dns:write"); err != nil {
+		return nil, err
+	}
+	if req.Msg.GetName() == "" || req.Msg.GetContact() == "" {
+		return nil, reason.Errorf(reason.InvalidArgument, "name and contact are required")
+	}
+	for _, d := range c.Domains {
+		if d.GetName() == req.Msg.GetName() {
+			return nil, reason.Errorf(reason.InvalidArgument, "the name is already your domain")
+		}
+	}
+	c.disputes = append(c.disputes, proto.CloneOf(req.Msg))
+	return connect.NewResponse(&corev1.OpenDomainDisputeResponse{
+		Dispute: &corev1.DomainDispute{
+			Id: "dsp_1", Name: req.Msg.GetName(), Status: corev1.DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_OPEN, CreateTime: timestamppb.New(mustTime()),
+		},
+		Record: &corev1.DNSRecord{
+			Purpose: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_OWNERSHIP, Type: corev1.DNSRecordType_DNS_RECORD_TYPE_TXT,
+			Name: "_concord." + req.Msg.GetName(), Value: "concord-verify=disputetoken", Ttl: 300, Required: true,
+		},
 	}), nil
 }
 

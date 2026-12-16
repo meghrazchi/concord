@@ -130,6 +130,20 @@ func TestHappyPaths(t *testing.T) {
 			},
 		},
 		{
+			name: "open domain dispute", status: 201, method: "OpenDomainDispute",
+			spec: reqSpec{method: "POST", path: "/v1/domain-disputes", body: `{"name":"example.com","contact":"dns admin, ada@example.com"}`},
+			check: func(t *testing.T, m map[string]any, f *fakeCore) {
+				t.Helper()
+				req := f.last().msg.(*corev1.OpenDomainDisputeRequest)
+				assert.Equal(t, "example.com", req.GetName())
+				assert.Equal(t, "dns admin, ada@example.com", req.GetContact())
+				assert.Equal(t, "dsp_1", m["id"])
+				assert.Equal(t, "open", m["status"])
+				assert.Nil(t, m["resolved_at"])
+				assert.Equal(t, "s._domainkey.example.com", m["record"].(map[string]any)["name"])
+			},
+		},
+		{
 			name: "list domains", status: 200, method: "ListDomains",
 			spec: reqSpec{method: "GET", path: "/v1/domains"},
 			check: func(t *testing.T, m map[string]any, f *fakeCore) {
@@ -545,6 +559,10 @@ func TestValidationErrors(t *testing.T) {
 		{"webhooks bad cursor", reqSpec{method: "GET", path: "/v1/webhooks?cursor=" + strings.Repeat("a", 1025)}, "cursor"},
 		{"webhook bad idempotency on delete", reqSpec{method: "DELETE", path: "/v1/webhooks/whk_1", headers: map[string]string{"Idempotency-Key": "a b"}}, "Idempotency-Key"},
 		{"bad idempotency on delete", reqSpec{method: "DELETE", path: "/v1/credentials/c", headers: map[string]string{"Idempotency-Key": "a b"}}, "Idempotency-Key"},
+		{"dispute without name", reqSpec{method: "POST", path: "/v1/domain-disputes", body: `{"contact":"x"}`}, "name"},
+		{"dispute with a long name", reqSpec{method: "POST", path: "/v1/domain-disputes", body: `{"name":"` + strings.Repeat("a", 254) + `","contact":"x"}`}, "name"},
+		{"dispute without contact", reqSpec{method: "POST", path: "/v1/domain-disputes", body: `{"name":"example.com","contact":"  "}`}, "contact"},
+		{"dispute with a long contact", reqSpec{method: "POST", path: "/v1/domain-disputes", body: `{"name":"example.com","contact":"` + strings.Repeat("a", 1001) + `"}`}, "contact"},
 		{"rotate dkim without idempotency key", reqSpec{method: "POST", path: "/v1/domains/dom_1/dkim/rotate"}, "Idempotency-Key"},
 		{"rotate dkim bad id", reqSpec{method: "POST", path: "/v1/domains/" + strings.Repeat("a", 129) + "/dkim/rotate", headers: idem}, "id"},
 	}

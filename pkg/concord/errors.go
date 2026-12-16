@@ -87,6 +87,8 @@ var (
 	ErrDomainNotVerified       = &Error{Reason: "DOMAIN_NOT_VERIFIED"}       // ErrDomainNotVerified: sender domain not active.
 	ErrDomainNotAligned        = &Error{Reason: "DOMAIN_NOT_ALIGNED"}        // ErrDomainNotAligned: From does not align.
 	ErrDomainInUse             = &Error{Reason: "DOMAIN_IN_USE"}             // ErrDomainInUse: domain still has mailboxes, aliases or routes.
+	ErrDomainAlreadyVerified   = &Error{Reason: "DOMAIN_ALREADY_VERIFIED"}   // ErrDomainAlreadyVerified: another organization verified the name; open a dispute.
+	ErrDisputeState            = &Error{Reason: "DISPUTE_STATE_CONFLICT"}    // ErrDisputeState: the dispute's state or evidence does not allow the decision.
 	ErrLeaseStale              = &Error{Reason: "LEASE_STALE"}               // ErrLeaseStale: the lease of a scheduled run was replaced.
 	ErrScheduleState           = &Error{Reason: "SCHEDULE_STATE_CONFLICT"}   // ErrScheduleState: the schedule status does not allow the change.
 	ErrCampaignState           = &Error{Reason: "CAMPAIGN_STATE_CONFLICT"}   // ErrCampaignState: the campaign status does not allow the change.

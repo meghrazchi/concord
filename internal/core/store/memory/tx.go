@@ -81,6 +81,7 @@ func (st *state) clone() *state {
 		templates:       st.templates.clone(),
 		billing:         st.billing.clone(),
 		settings:        st.settings.clone(),
+		claims:          st.claims.clone(),
 	}
 	for k := range st.dnsConns {
 		snapshot.dnsConns[k] = cloneDNSConnection(st.dnsConns[k])

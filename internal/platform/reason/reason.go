@@ -36,10 +36,14 @@ const (
 	DomainNotVerified   Reason = "DOMAIN_NOT_VERIFIED"
 	DomainNotAligned    Reason = "DOMAIN_NOT_ALIGNED"
 	DomainInUse         Reason = "DOMAIN_IN_USE"
-	LeaseStale          Reason = "LEASE_STALE"
-	ScheduleState       Reason = "SCHEDULE_STATE_CONFLICT"
-	CampaignState       Reason = "CAMPAIGN_STATE_CONFLICT"
-	TrackingNotReady    Reason = "TRACKING_NOT_READY"
+	// DomainAlreadyVerified: another organization already verified the name.
+	DomainAlreadyVerified Reason = "DOMAIN_ALREADY_VERIFIED"
+	// DisputeState: the dispute's state or evidence does not allow the decision.
+	DisputeState     Reason = "DISPUTE_STATE_CONFLICT"
+	LeaseStale       Reason = "LEASE_STALE"
+	ScheduleState    Reason = "SCHEDULE_STATE_CONFLICT"
+	CampaignState    Reason = "CAMPAIGN_STATE_CONFLICT"
+	TrackingNotReady Reason = "TRACKING_NOT_READY"
 	// SettingOutOfRange: a settings value is outside the range the plan allows.
 	SettingOutOfRange Reason = "SETTING_OUT_OF_RANGE"
 	// SettingNotEditable: the catalog does not let the caller change this setting.
@@ -151,6 +155,17 @@ var table = []Info{
 		DomainInUse, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther,
 		false,
 		"Delete the domain's mailboxes, aliases and inbound routes first, then delete the domain.",
+	},
+	{
+		// 409 like DomainInUse: the request is fine, the state of the name
+		// refuses it. The answer is the same whichever organization owns the
+		// name, so it is not an oracle for who that is.
+		DomainAlreadyVerified, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The name already belongs to a verified domain. Add a domain you own, or open a dispute (POST /v1/domain-disputes) and publish the token it returns.",
+	},
+	{
+		DisputeState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The dispute is already resolved, or the published tokens do not decide it: read the dispute, ask for more evidence and decide again.",
 	},
 	{
 		// Aborted, not FailedPrecondition: the caller (concord-scheduler)

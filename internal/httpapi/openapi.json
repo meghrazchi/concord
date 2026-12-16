@@ -157,6 +157,17 @@
         }
       }
     },
+    "/v1/domain-disputes": {
+      "post": {
+        "operationId": "openDomainDispute", "summary": "Dispute a domain name that is registered by another organization (dns:write)",
+        "description": "Use it when a name you own is registered by someone else. It returns a fresh token and the ownership record to publish at `_concord.<name>` as evidence (a TXT record, or the CNAME form of the DNS guide); Concord staff compare it with the registered owner's record and decide. The answer is the same for a verified, an unverified and an unknown name, so a dispute reveals nothing about who has the name. Repeating the call for a name with an open dispute returns that dispute. 400 for a malformed name or contact, a name that is already your domain, or ten open disputes. A key bound to one domain is refused (403).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpenDomainDisputeRequest" } } } },
+        "responses": {
+          "201": { "description": "Dispute opened", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DomainDispute" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/domains/{id}/dns-connection": {
       "post": {
         "operationId": "connectDNSProvider", "summary": "Connect the domain's DNS provider (dns:write)",
@@ -1154,7 +1165,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "CAMPAIGN_STATE_CONFLICT", "SETTING_OUT_OF_RANGE", "SETTING_NOT_EDITABLE", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "DOMAIN_ALREADY_VERIFIED", "DISPUTE_STATE_CONFLICT", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "CAMPAIGN_STATE_CONFLICT", "SETTING_OUT_OF_RANGE", "SETTING_NOT_EDITABLE", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -1273,7 +1284,26 @@
           "tracking_enabled": { "type": "boolean", "description": "Whether click and open tracking is on for the domain. Off by default; see `PATCH /v1/domains/{id}`." },
           "tracking_certificate_ready": { "type": "boolean", "description": "Whether the certificate of `links.<domain>` is installed. Concord sets it; tracking can be turned on only while it is true." },
           "bimi_logo_url": { "type": "string", "description": "HTTPS URL of the domain's BIMI logo (SVG Tiny PS); empty when none is set. The DNS plan carries the `default._bimi.<domain>` record only while DMARC is enforced." },
-          "bimi_certificate_url": { "type": "string", "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set." }
+          "bimi_certificate_url": { "type": "string", "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set." },
+          "ownership_inherited": { "type": "boolean", "description": "Whether a verified parent domain of your organization satisfies this domain's ownership record (setting `domains.inherit_parent_ownership`). The other records are still required." },
+          "paused_reason": { "type": "string", "description": "`ownership_lost` when Concord paused the domain because its ownership record was missing for 72 hours; resume it with `PATCH /v1/domains/{id}` (`paused: false`) once the record is back. Empty otherwise." }
+        }
+      },
+      "OpenDomainDisputeRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name", "contact"],
+        "properties": {
+          "name": { "type": "string", "description": "The disputed domain name." },
+          "contact": { "type": "string", "maxLength": 1000, "description": "How Concord staff reach your organization (free text)." }
+        }
+      },
+      "DomainDispute": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["open", "transferred", "rejected"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "resolved_at": { "type": ["string", "null"], "format": "date-time" },
+          "record": { "$ref": "#/components/schemas/DNSRecord", "description": "The ownership record to publish as evidence." }
         }
       },
       "CreatedDomain": {
@@ -1642,7 +1672,7 @@
       },
       "WebhookEventType": {
         "type": "string",
-        "enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "sending.paused", "sending.resumed"]
+        "enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "domain.released", "domain.taken_over", "domain.ownership_lost", "sending.paused", "sending.resumed"]
       },
       "InboundSettings": {
         "type": "object", "required": ["domain_id", "enabled"],

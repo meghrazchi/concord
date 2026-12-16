@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "contact"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "description": "The disputed domain name (for example acme.com), which the user says belongs to their organization although another organization registered it."
+    },
+    "contact": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "How Concord staff reach the organization about the dispute (a person and an address or phone number); ask the user, never invent it."
+    },
+    "confirm": {
+      "type": "boolean",
+      "description": "Set true only after the user explicitly confirmed opening a dispute of this domain name."
+    }
+  }
+}

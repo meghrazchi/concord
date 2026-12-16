@@ -56,6 +56,9 @@ const (
 	// DomainServiceRotateDKIMProcedure is the fully-qualified name of the DomainService's RotateDKIM
 	// RPC.
 	DomainServiceRotateDKIMProcedure = "/concord.core.v1.DomainService/RotateDKIM"
+	// DomainServiceOpenDomainDisputeProcedure is the fully-qualified name of the DomainService's
+	// OpenDomainDispute RPC.
+	DomainServiceOpenDomainDisputeProcedure = "/concord.core.v1.DomainService/OpenDomainDispute"
 )
 
 // DomainServiceClient is a client for the concord.core.v1.DomainService service.
@@ -101,6 +104,16 @@ type DomainServiceClient interface {
 	// (DOMAIN_NOT_VERIFIED) for a pending or suspended domain; UNAVAILABLE when
 	// rotation is not running.
 	RotateDKIM(context.Context, *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error)
+	// OpenDomainDispute opens a dispute of a domain name the caller says
+	// belongs to its organization although another organization registered it
+	// (dns:write, a key not bound to a domain). It returns the dispute and the
+	// ownership record (a fresh token) to publish as evidence; platform staff
+	// decide (docs/OPERATIONS.md). The answer is the same for a verified, an
+	// unverified and an unknown name, so it cannot be used to probe who owns a
+	// name. Repeating it for a name with an open dispute returns that dispute.
+	// Errors: INVALID_ARGUMENT (name, contact, or a name that is already the
+	// caller's domain, or ten open disputes).
+	OpenDomainDispute(context.Context, *connect.Request[v1.OpenDomainDisputeRequest]) (*connect.Response[v1.OpenDomainDisputeResponse], error)
 }
 
 // NewDomainServiceClient constructs a client for the concord.core.v1.DomainService service. By
@@ -162,19 +175,26 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(domainServiceMethods.ByName("RotateDKIM")),
 			connect.WithClientOptions(opts...),
 		),
+		openDomainDispute: connect.NewClient[v1.OpenDomainDisputeRequest, v1.OpenDomainDisputeResponse](
+			httpClient,
+			baseURL+DomainServiceOpenDomainDisputeProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("OpenDomainDispute")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // domainServiceClient implements DomainServiceClient.
 type domainServiceClient struct {
-	createDomain *connect.Client[v1.CreateDomainRequest, v1.CreateDomainResponse]
-	getDomain    *connect.Client[v1.GetDomainRequest, v1.GetDomainResponse]
-	listDomains  *connect.Client[v1.ListDomainsRequest, v1.ListDomainsResponse]
-	getDNSPlan   *connect.Client[v1.GetDNSPlanRequest, v1.GetDNSPlanResponse]
-	verifyDomain *connect.Client[v1.VerifyDomainRequest, v1.VerifyDomainResponse]
-	updateDomain *connect.Client[v1.UpdateDomainRequest, v1.UpdateDomainResponse]
-	deleteDomain *connect.Client[v1.DeleteDomainRequest, v1.DeleteDomainResponse]
-	rotateDKIM   *connect.Client[v1.RotateDKIMRequest, v1.RotateDKIMResponse]
+	createDomain      *connect.Client[v1.CreateDomainRequest, v1.CreateDomainResponse]
+	getDomain         *connect.Client[v1.GetDomainRequest, v1.GetDomainResponse]
+	listDomains       *connect.Client[v1.ListDomainsRequest, v1.ListDomainsResponse]
+	getDNSPlan        *connect.Client[v1.GetDNSPlanRequest, v1.GetDNSPlanResponse]
+	verifyDomain      *connect.Client[v1.VerifyDomainRequest, v1.VerifyDomainResponse]
+	updateDomain      *connect.Client[v1.UpdateDomainRequest, v1.UpdateDomainResponse]
+	deleteDomain      *connect.Client[v1.DeleteDomainRequest, v1.DeleteDomainResponse]
+	rotateDKIM        *connect.Client[v1.RotateDKIMRequest, v1.RotateDKIMResponse]
+	openDomainDispute *connect.Client[v1.OpenDomainDisputeRequest, v1.OpenDomainDisputeResponse]
 }
 
 // CreateDomain calls concord.core.v1.DomainService.CreateDomain.
@@ -215,6 +235,11 @@ func (c *domainServiceClient) DeleteDomain(ctx context.Context, req *connect.Req
 // RotateDKIM calls concord.core.v1.DomainService.RotateDKIM.
 func (c *domainServiceClient) RotateDKIM(ctx context.Context, req *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error) {
 	return c.rotateDKIM.CallUnary(ctx, req)
+}
+
+// OpenDomainDispute calls concord.core.v1.DomainService.OpenDomainDispute.
+func (c *domainServiceClient) OpenDomainDispute(ctx context.Context, req *connect.Request[v1.OpenDomainDisputeRequest]) (*connect.Response[v1.OpenDomainDisputeResponse], error) {
+	return c.openDomainDispute.CallUnary(ctx, req)
 }
 
 // DomainServiceHandler is an implementation of the concord.core.v1.DomainService service.
@@ -260,6 +285,16 @@ type DomainServiceHandler interface {
 	// (DOMAIN_NOT_VERIFIED) for a pending or suspended domain; UNAVAILABLE when
 	// rotation is not running.
 	RotateDKIM(context.Context, *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error)
+	// OpenDomainDispute opens a dispute of a domain name the caller says
+	// belongs to its organization although another organization registered it
+	// (dns:write, a key not bound to a domain). It returns the dispute and the
+	// ownership record (a fresh token) to publish as evidence; platform staff
+	// decide (docs/OPERATIONS.md). The answer is the same for a verified, an
+	// unverified and an unknown name, so it cannot be used to probe who owns a
+	// name. Repeating it for a name with an open dispute returns that dispute.
+	// Errors: INVALID_ARGUMENT (name, contact, or a name that is already the
+	// caller's domain, or ten open disputes).
+	OpenDomainDispute(context.Context, *connect.Request[v1.OpenDomainDisputeRequest]) (*connect.Response[v1.OpenDomainDisputeResponse], error)
 }
 
 // NewDomainServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -317,6 +352,12 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(domainServiceMethods.ByName("RotateDKIM")),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServiceOpenDomainDisputeHandler := connect.NewUnaryHandler(
+		DomainServiceOpenDomainDisputeProcedure,
+		svc.OpenDomainDispute,
+		connect.WithSchema(domainServiceMethods.ByName("OpenDomainDispute")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.DomainService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case DomainServiceCreateDomainProcedure:
@@ -335,6 +376,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceDeleteDomainHandler.ServeHTTP(w, r)
 		case DomainServiceRotateDKIMProcedure:
 			domainServiceRotateDKIMHandler.ServeHTTP(w, r)
+		case DomainServiceOpenDomainDisputeProcedure:
+			domainServiceOpenDomainDisputeHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -374,4 +417,8 @@ func (UnimplementedDomainServiceHandler) DeleteDomain(context.Context, *connect.
 
 func (UnimplementedDomainServiceHandler) RotateDKIM(context.Context, *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.DomainService.RotateDKIM is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) OpenDomainDispute(context.Context, *connect.Request[v1.OpenDomainDisputeRequest]) (*connect.Response[v1.OpenDomainDisputeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.DomainService.OpenDomainDispute is not implemented"))
 }

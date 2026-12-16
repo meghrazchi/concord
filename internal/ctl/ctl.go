@@ -38,6 +38,7 @@ Commands:
   mailbox         Mailbox tools (import from another IMAP server)
   admin           Platform staff actions (suspend, resume, restore an organization, settings overrides)
   settings        The organization's settings (list, get, set, reset)
+  domains         The organization's domains (dispute a domain name)
   help            Show this help
 `
 
@@ -67,6 +68,8 @@ func RunIO(ctx context.Context, args []string, sio IO) int {
 		return runAdmin(ctx, args[1:], sio)
 	case "settings":
 		return runSettings(ctx, args[1:], sio)
+	case "domains":
+		return runDomains(ctx, args[1:], sio)
 	case "help", "-h", "-help", "--help":
 		return printUsage(stdout, ExitOK)
 	default:

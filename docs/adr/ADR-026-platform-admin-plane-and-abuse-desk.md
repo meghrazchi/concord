@@ -67,7 +67,7 @@ The isolation suite includes staff identities (no grant → denied; expired gran
 
 **Credits.** The Tenants view has a Credits tab: the balance, the full history, a form to grant a gift credit (reason, ticket reference, optional expiry) and an action to reverse an entry. Only the `admin` role can grant or reverse; the other roles read ([ADR-027 addendum](./ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits)).
 
-**Domain disputes.** A domain name is claimed by one organization at a time ([DNS.md, Domain claiming](../DNS.md#domain-claiming-design-not-built-yet)). When an organization says a verified domain belongs to it, the dispute goes to the Domains and disputes menu, where `abuse` and `admin` staff decide. Each side proves ownership with a fresh token the staff member issues, published at `_concord.<domain>`. The decision, the evidence reference and the ticket are audited in both organizations' audit logs. Operations: [OPERATIONS.md](../OPERATIONS.md#resolving-a-domain-dispute-design-not-built-yet).
+**Domain disputes.** A domain name is claimed by one organization at a time ([DNS.md, Domain claiming](../DNS.md#domain-claiming-as-built)). When an organization says a verified domain belongs to it, the dispute goes to the Domains and disputes menu, where `abuse` and `admin` staff decide. Each side proves ownership with a fresh token the staff member issues, published at `_concord.<domain>`. The decision, the evidence reference and the ticket are audited in both organizations' audit logs. Operations: [OPERATIONS.md](../OPERATIONS.md#resolving-a-domain-dispute-as-built).
 
 ## Addendum (2026-12-16): staff tools over MCP
 

@@ -80,6 +80,7 @@ var tenantTables = []string{
 	"campaigns", "campaign_recipients",
 	"billing_exports", "billing_customers",
 	"organization_settings", "setting_overrides",
+	"domain_claims", "domain_disputes",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -254,6 +255,20 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 		}
 		return tx.Settings.PutSettingOverride(ctx, org.ID, model.SettingOverride{
 			Key: "sending.daily_quota", Value: "900", Reason: "seed", Ticket: "SEED-1", CreatedBy: "seed", CreatedAt: org.CreatedAt,
+		})
+	}))
+	// domain_claims and domain_disputes: one claim on another organization's
+	// name and one dispute of it.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		if err := tx.Domains.CreateDomainClaim(ctx, org.ID, model.DomainClaim{
+			ID: model.NewDomainID(uuid7(t)), OrgID: org.ID, Name: "claim-" + tag + ".example", Token: "claimtoken-" + tag + "-seed",
+			CreatedAt: org.CreatedAt, ExpiresAt: org.CreatedAt.Add(time.Hour),
+		}); err != nil {
+			return err
+		}
+		return tx.Disputes.CreateDomainDispute(ctx, org.ID, model.DomainDispute{
+			ID: model.NewDisputeID(uuid7(t)), OrgID: org.ID, Name: "dispute-" + tag + ".example", Contact: "seed contact",
+			Token: "disputetoken-" + tag + "-seed", CreatedAt: org.CreatedAt,
 		})
 	}))
 	return org.ID, msg, cred

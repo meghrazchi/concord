@@ -746,3 +746,53 @@ func TestParseRetryAfterSaturates(t *testing.T) {
 		assert.Greater(t, d, maxRetryAfter, "never retried")
 	}
 }
+
+func TestOpenDomainDispute(t *testing.T) {
+	t.Parallel()
+	var got map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/domain-disputes", func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		writeJSON(w, 201, map[string]any{
+			"id": "dsp_1", "name": "acme.com", "status": "open", "created_at": "2026-12-16T09:00:00Z", "resolved_at": nil,
+			"record": map[string]any{"purpose": "OWNERSHIP", "type": "TXT", "name": "_concord.acme.com", "value": "concord-verify=tok", "ttl": 300, "required": true},
+		})
+	})
+	client, _ := newClient(t, mux)
+	dispute, err := client.OpenDomainDispute(t.Context(), &OpenDomainDisputeRequest{Name: "acme.com", Contact: "ops@acme.com"})
+	require.NoError(t, err)
+	assert.Equal(t, "dsp_1", dispute.ID)
+	assert.Equal(t, "open", dispute.Status)
+	assert.Nil(t, dispute.ResolvedAt)
+	assert.Equal(t, "concord-verify=tok", dispute.Record.Value)
+	assert.Equal(t, map[string]any{"name": "acme.com", "contact": "ops@acme.com"}, got)
+
+	_, err = client.OpenDomainDispute(t.Context(), nil)
+	require.Error(t, err)
+	_, err = client.OpenDomainDispute(t.Context(), &OpenDomainDisputeRequest{Contact: "x"})
+	require.Error(t, err)
+}
+
+func TestDomainFieldsOfOwnership(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/domains/dom_1", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, map[string]any{"id": "dom_1", "name": "a.acme.com", "status": "paused", "ownership_inherited": true, "paused_reason": "ownership_lost"})
+	})
+	client, _ := newClient(t, mux)
+	d, err := client.GetDomain(t.Context(), "dom_1")
+	require.NoError(t, err)
+	assert.True(t, d.OwnershipInherited)
+	assert.Equal(t, "ownership_lost", d.PausedReason)
+}
+
+func TestDomainAlreadyVerifiedProblem(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/domains", func(w http.ResponseWriter, _ *http.Request) {
+		problemJSON(w, 409, "DOMAIN_ALREADY_VERIFIED", "This name already belongs to a verified domain.")
+	})
+	client, _ := newClient(t, mux)
+	_, err := client.CreateDomain(t.Context(), "acme.com")
+	require.ErrorIs(t, err, ErrDomainAlreadyVerified)
+}

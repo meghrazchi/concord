@@ -91,7 +91,7 @@ func newFixture(tb testing.TB, opts ...opt) *fixture {
 	resolver := static.New()
 	revoked := &invalidated{}
 	d := Deps{
-		Credentials: revoked, Domains: store.Stores().Domains, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager, Resolver: resolver,
+		Credentials: revoked, Domains: store.Stores().Domains, Disputes: store.Stores().Disputes, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager, Resolver: resolver,
 		IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Logger: slog.New(slog.DiscardHandler),
 		KeyGen: testKeys,
 	}

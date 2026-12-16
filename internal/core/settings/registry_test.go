@@ -31,7 +31,9 @@ func TestDefaultRegistryIsValid(t *testing.T) {
 		require.NoError(t, setting.Validate(), setting.Key)
 		assert.NotNil(t, setting.Default, "%s has a default", setting.Key)
 		assert.NotEmpty(t, setting.StaffRoles, "%s names the staff roles that may change it", setting.Key)
-		assert.NotNil(t, setting.Min, "%s has a range", setting.Key)
+		if setting.Type != settings.TypeBool { // a bool's range is {true, false}
+			assert.NotNil(t, setting.Min, "%s has a range", setting.Key)
+		}
 	}
 }
 

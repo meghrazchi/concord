@@ -163,12 +163,12 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	doms, sups, tokens, certs, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
+	core := &Core{Credentials: creds}
+	sups, tokens, certs, err := core.buildDomainServices(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
 	if err != nil {
 		return nil, err
 	}
-	core := &Core{Credentials: creds, Domains: doms}
-	pol, err := core.buildPolicy(cfg, drivers, reputationEvents(fanout), ids, clk, rec, log)
+	pol, err := core.buildPolicy(cfg, drivers, reputationEvents(fanout), ids, clk, log)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	services := rpc.Services{
 		Authenticator: creds,
 		Credentials:   rpc.NewCredentialHandler(creds, log),
-		Domains:       rpc.NewDomainHandler(doms, log),
+		Domains:       rpc.NewDomainHandler(core.Domains, log),
 		Suppressions:  rpc.NewSuppressionHandler(sups, log),
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      rpc.NewMessageHandler(msgs, log),
@@ -219,7 +219,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := core.addContactsAndEdge(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, msgs, limiter, ids, clk, rec, log); err != nil {
+	if err := core.addContactsAndEdge(cfg, &services, drivers, core.Domains, certs, unsubCodec, trackingSvc, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -227,7 +227,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}
 	core.bootstrap = tenancy.Deps{
 		Organizations: stores.Organizations, Credentials: stores.Credentials, Domains: stores.Domains,
-		Tx: drivers.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
+		Tx: drivers.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: core.Domains, Audit: rec,
 	}
 	return core, nil
 }
@@ -291,16 +291,10 @@ type policyParts struct {
 // that enforces them. Marketing mail without List-Unsubscribe passes only
 // when the platform adds the headers.
 func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationEvents, ids ports.IDGenerator,
-	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+	clk clock.Clock, log *slog.Logger,
 ) (policyParts, error) {
 	var parts policyParts
 	var err error
-	if c.Plans, err = plan.Default(); err != nil {
-		return parts, fmt.Errorf("app: plans: %w", err)
-	}
-	if c.Settings, err = buildSettings(cfg, drivers, c.Plans, clk, rec, log); err != nil {
-		return parts, err
-	}
 	if parts.unsubHeaders, parts.unsubCodec, err = cfg.unsubscribeHeaders(); err != nil {
 		return parts, err
 	}
@@ -771,11 +765,27 @@ func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenanc
 	return res, nil
 }
 
+// buildDomainServices builds the plan catalog and the settings service, which
+// the domain service reads domains.inherit_parent_ownership from, then the
+// domain service itself (c.Domains) and the suppression service.
+func (c *Core) buildDomainServices(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+	events ports.DomainEvents, creds domain.CredentialInvalidator,
+) (sups *suppression.Service, tokens *feedback.Tokens, certs *certificate.Service, err error) {
+	if c.Plans, err = plan.Default(); err != nil {
+		return nil, nil, nil, fmt.Errorf("app: plans: %w", err)
+	}
+	if c.Settings, err = buildSettings(cfg, drivers, c.Plans, clk, rec, log); err != nil {
+		return nil, nil, nil, err
+	}
+	c.Domains, sups, tokens, certs, err = buildDomains(cfg, drivers, ids, clk, rec, log, events, creds, c.Settings)
+	return sups, tokens, certs, err
+}
+
 // buildDomains builds the domain service (its DNS plans naming each
 // domain's own report addresses when CONCORD_REPORT_TOKEN_SECRETS is set)
 // and the suppression service. tokens is nil without secrets.
 func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
-	events ports.DomainEvents, creds domain.CredentialInvalidator,
+	events ports.DomainEvents, creds domain.CredentialInvalidator, catalog *settings.Service,
 ) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, certs *certificate.Service, err error) {
 	if tokens, err = cfg.reportTokens(); err != nil {
 		return nil, nil, nil, nil, err
@@ -785,7 +795,8 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 		TLSRPTRUA: cfg.DNSTLSRPTRUA, MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
 		AutoconfigHost: strings.TrimSpace(cfg.DNSAutoconfigHost), IMAPHost: strings.TrimSpace(cfg.DNSIMAPHost),
 		POP3Host: strings.TrimSpace(cfg.DNSPOP3Host), SubmissionHost: strings.TrimSpace(cfg.DNSSubmissionHost),
-		TrackingHost: strings.TrimSpace(cfg.DNSTrackingHost),
+		TrackingHost:  strings.TrimSpace(cfg.DNSTrackingHost),
+		OwnershipZone: strings.TrimSpace(cfg.DNSOwnershipZone), OwnershipLossAfter: cfg.DNSOwnershipLossAfter,
 	}
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens
@@ -805,6 +816,10 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.
 		Events: events, Meter: drivers.Meter,
+		Disputes: stores.Disputes,
+	}
+	if catalog != nil {
+		deps.Settings = catalog // never a typed nil: the domain service checks the interface
 	}
 	if keyZone != nil {
 		deps.KeyZone = keyZone // never a typed nil: domain.New checks the interface

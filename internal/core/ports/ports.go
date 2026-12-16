@@ -267,6 +267,68 @@ type DomainStore interface {
 	// ErrConflict when the claim no longer holds (another reconciler took
 	// the domain over); ErrInvalid when a time is zero or Failures < 0.
 	ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id model.DomainID, s model.DomainCheckSchedule) error
+	// SetOwnershipMissingSince records when the ownership record of the
+	// domain was first found missing; the zero time clears it. It returns
+	// the domain. Errors: ErrNotFound.
+	SetOwnershipMissingSince(ctx context.Context, orgID model.OrgID, id model.DomainID, since time.Time) (model.Domain, error)
+	// PauseDomain sets the status to paused with reason (for example
+	// model.PausedOwnershipLost) and returns the domain. UpdateDomainStatus
+	// to any other status, or to paused without a reason, clears the reason.
+	// Errors: ErrNotFound; ErrInvalid for an empty or over-long reason.
+	PauseDomain(ctx context.Context, orgID model.OrgID, id model.DomainID, reason string) (model.Domain, error)
+	// ListUnverifiedDomains returns up to limit domains, oldest first, that
+	// never became active (VerifiedAt zero), are not suspended and were
+	// created before cutoff. It only reads, spans every organization
+	// (inside InTenantTx it only sees that organization's domains) and
+	// serves the release job, a platform worker. Errors: ErrInvalid for
+	// limit <= 0 or a zero cutoff.
+	ListUnverifiedDomains(ctx context.Context, cutoff time.Time, limit int) ([]model.DomainRef, error)
+	// CreateDomainClaim stores claim for its organization. Errors:
+	// ErrNotFound when the organization does not exist; ErrConflict when the
+	// organization already has a claim on the name; ErrInvalid for an empty
+	// field, a zero time or ExpiresAt not after CreatedAt.
+	CreateDomainClaim(ctx context.Context, orgID model.OrgID, claim model.DomainClaim) error
+	// GetDomainClaim returns orgID's claim by ID. Errors: ErrNotFound.
+	GetDomainClaim(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.DomainClaim, error)
+	// GetDomainClaimByName returns orgID's claim on the normalized name.
+	// Errors: ErrNotFound.
+	GetDomainClaimByName(ctx context.Context, orgID model.OrgID, name string) (model.DomainClaim, error)
+	// DeleteDomainClaim removes orgID's claim. Errors: ErrNotFound.
+	DeleteDomainClaim(ctx context.Context, orgID model.OrgID, id model.DomainID) error
+	// ExpireDomainClaims deletes up to limit claims whose ExpiresAt is at or
+	// before now, across every organization (inside InTenantTx: that
+	// organization's), and returns how many it deleted. It serves the
+	// release job, a platform worker. Errors: ErrInvalid for limit <= 0 or
+	// a zero now.
+	ExpireDomainClaims(ctx context.Context, now time.Time, limit int) (int, error)
+}
+
+// DomainDisputeStore keeps domain disputes. A dispute lives in the tenant of
+// the organization that opened it; the staff reads (GetDomainDispute,
+// ListDomainDisputes) span every organization and serve the staff console, a
+// platform caller. The contract suite is porttest.RunDomainDisputeStoreSuite.
+type DomainDisputeStore interface {
+	// CreateDomainDispute stores dispute (status open) for its organization.
+	// Errors: ErrNotFound when the organization does not exist; ErrConflict
+	// when the organization already has an open dispute on the name;
+	// ErrInvalid for an empty field, an over-long contact or a zero time.
+	CreateDomainDispute(ctx context.Context, orgID model.OrgID, dispute model.DomainDispute) error
+	// GetOpenDomainDisputeByName returns orgID's open dispute on the
+	// normalized name. Errors: ErrNotFound.
+	GetOpenDomainDisputeByName(ctx context.Context, orgID model.OrgID, name string) (model.DomainDispute, error)
+	// CountOpenDomainDisputes returns how many open disputes orgID has.
+	CountOpenDomainDisputes(ctx context.Context, orgID model.OrgID) (int, error)
+	// ResolveDomainDispute records the decision on orgID's open dispute and
+	// returns it. Errors: ErrNotFound when it does not exist or is already
+	// resolved; ErrInvalid when resolution is incomplete.
+	ResolveDomainDispute(ctx context.Context, orgID model.OrgID, id model.DisputeID, resolution model.DisputeResolution) (model.DomainDispute, error)
+	// GetDomainDispute returns one dispute whichever organization opened it
+	// (inside InTenantTx: that organization's). Errors: ErrNotFound.
+	GetDomainDispute(ctx context.Context, id model.DisputeID) (model.DomainDispute, error)
+	// ListDomainDisputes returns the disputes of q.Status (all when empty)
+	// across every organization, oldest first, after q.After. Errors:
+	// ErrInvalid when q is invalid.
+	ListDomainDisputes(ctx context.Context, q model.DomainDisputeQuery) ([]model.DomainDispute, error)
 }
 
 // DomainEvents receives the status transitions of sending domains (pending
@@ -279,6 +341,10 @@ type DomainStore interface {
 type DomainEvents interface {
 	// DomainStatusChanged reports one transition.
 	DomainStatusChanged(ctx context.Context, tx Stores, change model.DomainStatusChange) error
+	// DomainEnded reports a domain that left its organization without that
+	// organization deleting it (released, taken over or transferred), in the
+	// transaction that removed it.
+	DomainEnded(ctx context.Context, tx Stores, end model.DomainEnd) error
 }
 
 // ReputationEvents receives circuit-breaker transitions
@@ -1047,6 +1113,8 @@ type Stores struct {
 	Billing BillingStore
 	// Settings keeps the values of the settings catalog (ADR-032).
 	Settings SettingsStore
+	// Disputes keeps the domain disputes of the organization.
+	Disputes DomainDisputeStore
 }
 
 // BillingStore is the billing export ledger and the provider customer

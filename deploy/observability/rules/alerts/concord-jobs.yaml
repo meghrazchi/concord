@@ -51,6 +51,19 @@ spec:
           annotations:
             summary: The domain DNS reconciler keeps failing at stage {{ $labels.stage }}.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
+        - alert: ConcordDomainReleaseBlocked
+          # A domain unverified past the claim window is released (deleted) by
+          # the reconciler. A skip means the domain is in use, which an
+          # unverified domain cannot be: the same domain is skipped on every
+          # pass until someone looks, and it holds the oldest-first batch.
+          expr: sum(increase(concord_domain_claim_events_total{event="release_skipped"}[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: An unverified domain past the claim window cannot be released because it is in use.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
         - alert: ConcordDomainsDegradingInBulk
           expr: sum(increase(concord_domain_status_transitions_total{to="degraded_dns"}[1h])) > 20
           labels:

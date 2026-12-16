@@ -30,6 +30,9 @@ func toDomain(row *storedb.Domain) model.Domain {
 		NextCheckAt:   optionalTime(row.NextCheckAt),
 		LastCheckedAt: optionalTime(row.LastCheckedAt),
 		CheckFailures: int(row.CheckFailures),
+
+		OwnershipInherited: row.OwnershipInherited, OwnershipMissingSince: optionalTime(row.OwnershipMissingSince),
+		PausedReason: row.PausedReason,
 	}
 }
 
@@ -78,7 +81,7 @@ func (v *view) CreateDomain(ctx context.Context, orgID model.OrgID, domain model
 	return v.tenantCall(ctx, "create domain", orgID, true, func(q *storedb.Queries) error {
 		return q.CreateDomain(ctx, storedb.CreateDomainParams{
 			ID: id, OrgID: org, Name: domain.Name, Status: string(status), VerifyToken: domain.VerifyToken,
-			DkimSelector: domain.DKIMSelector, DkimMode: string(mode), CreatedAt: domain.CreatedAt,
+			DkimSelector: domain.DKIMSelector, DkimMode: string(mode), OwnershipInherited: domain.OwnershipInherited, CreatedAt: domain.CreatedAt,
 		})
 	})
 }

@@ -61,6 +61,9 @@ var allowList = map[string][]Workload{
 	corev1connect.AdminServiceSetSettingOverrideProcedure:           {Operator},
 	corev1connect.AdminServiceClearSettingOverrideProcedure:         {Operator},
 	corev1connect.AdminServiceSetPlatformSettingProcedure:           {Operator},
+	corev1connect.AdminServiceListDomainDisputesProcedure:           {Operator},
+	corev1connect.AdminServiceGetDomainDisputeProcedure:             {Operator},
+	corev1connect.AdminServiceResolveDomainDisputeProcedure:         {Operator},
 
 	// AuditService
 	corev1connect.AuditServiceRecordEventProcedure: {API, MCP},
@@ -123,6 +126,9 @@ var allowList = map[string][]Workload{
 	corev1connect.DomainServiceUpdateDomainProcedure: {API},
 	corev1connect.DomainServiceDeleteDomainProcedure: {API},
 	corev1connect.DomainServiceRotateDKIMProcedure:   {API, MCP},
+	// OpenDomainDispute: the REST API, concordctl (through the API) and the
+	// domains.dispute_open tool.
+	corev1connect.DomainServiceOpenDomainDisputeProcedure: {API, MCP},
 
 	// EdgeService
 	corev1connect.EdgeServiceCheckUnsubscribeTokenProcedure: {APIEdge},

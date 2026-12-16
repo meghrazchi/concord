@@ -210,6 +210,18 @@ func (f *fakeCore) RotateDKIM(_ context.Context, r *connect.Request[corev1.Rotat
 	}), nil
 }
 
+func (f *fakeCore) OpenDomainDispute(_ context.Context, r *connect.Request[corev1.OpenDomainDisputeRequest]) (*connect.Response[corev1.OpenDomainDisputeResponse], error) {
+	if err := f.record("OpenDomainDispute", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.OpenDomainDisputeResponse{
+		Dispute: &corev1.DomainDispute{
+			Id: "dsp_1", Name: r.Msg.GetName(), Status: corev1.DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_OPEN, CreateTime: timestamppb.New(fixedTime),
+		},
+		Record: testRecord(),
+	}), nil
+}
+
 func (f *fakeCore) CheckSuppression(_ context.Context, r *connect.Request[corev1.CheckSuppressionRequest]) (*connect.Response[corev1.CheckSuppressionResponse], error) {
 	if err := f.record("CheckSuppression", r.Header(), r.Msg); err != nil {
 		return nil, err

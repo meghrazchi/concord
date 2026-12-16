@@ -2,8 +2,10 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -224,6 +226,12 @@ func (s *Service) setPaused(ctx context.Context, tx ports.Stores, principal mode
 	if err != nil {
 		return model.Domain{}, nil, fmt.Errorf("set status: %w", err)
 	}
+	if !updated.OwnershipMissingSince.IsZero() {
+		// A pause or a resume starts the ownership countdown afresh.
+		if updated, err = tx.Domains.SetOwnershipMissingSince(ctx, principal.OrgID, id, time.Time{}); err != nil {
+			return model.Domain{}, nil, fmt.Errorf("clear ownership countdown: %w", err)
+		}
+	}
 	if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: action}); err != nil {
 		return model.Domain{}, nil, err //nolint:wrapcheck // audit errors are already wrapped
 	}
@@ -248,6 +256,11 @@ func (s *Service) Delete(ctx context.Context, principal model.Principal, rawID s
 		return err
 	}
 	target, err := s.getForPrincipal(ctx, principal, rawID)
+	if errors.Is(err, model.ErrNotFound) {
+		if claim, claimErr := s.claimForPrincipal(ctx, principal, rawID); claimErr == nil {
+			return s.deleteClaim(ctx, principal, claim)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -260,17 +273,7 @@ func (s *Service) Delete(ctx context.Context, principal model.Principal, rawID s
 	if err != nil {
 		return fmt.Errorf("domain: delete: %w", err)
 	}
-	for _, id := range revoked {
-		s.credentials.InvalidateCredential(ctx, principal.OrgID, id)
-	}
-	if target.DKIMMode.Effective() == model.DKIMModeDelegated {
-		// The records are harmless without a domain (no key signs for them),
-		// but they should not stay in the zone.
-		if err := s.withdrawDelegatedKeys(ctx, target, sourceSwitch); err != nil {
-			s.log.WarnContext(ctx, "deleted domain's delegated dkim keys are still in the _dk zone",
-				"org_id", string(principal.OrgID), "domain_id", string(target.ID), "error", err)
-		}
-	}
+	s.afterRemoval(ctx, target, revoked)
 	s.log.InfoContext(ctx, "domain deleted", "org_id", string(principal.OrgID),
 		"domain_id", string(target.ID), "credentials_revoked", len(revoked))
 	return nil
@@ -281,24 +284,54 @@ func (s *Service) deleteLocked(ctx context.Context, tx ports.Stores, principal m
 	if err != nil {
 		return nil, err
 	}
-	counts, err := tx.Inbox.CountDomainInboxObjects(ctx, principal.OrgID, locked.ID)
+	revoked, err := s.removeLocked(ctx, tx, locked)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionDelete}); err != nil {
+		return nil, err //nolint:wrapcheck // audit errors are already wrapped
+	}
+	return revoked, nil
+}
+
+// removeLocked removes the domain locked in tx with everything that hangs
+// off it and revokes the credentials bound to it. It is refused with
+// DOMAIN_IN_USE while the domain has mailboxes, aliases or inbound routes.
+// Every removal (a customer's delete, a release, a takeover, a transfer)
+// goes through it, so none can leave an orphan behind.
+func (s *Service) removeLocked(ctx context.Context, tx ports.Stores, locked model.Domain) ([]model.CredentialID, error) {
+	counts, err := tx.Inbox.CountDomainInboxObjects(ctx, locked.OrgID, locked.ID)
 	if err != nil {
 		return nil, fmt.Errorf("count inbox objects: %w", err)
 	}
 	if counts.InUse() {
 		return nil, model.Reject(reason.DomainInUse, inUseMessage(counts)) //nolint:wrapcheck // a rejection carries its own reason code.
 	}
-	revoked, err := tx.Credentials.RevokeDomainCredentials(ctx, principal.OrgID, locked.ID, s.clock.Now())
+	revoked, err := tx.Credentials.RevokeDomainCredentials(ctx, locked.OrgID, locked.ID, s.clock.Now())
 	if err != nil {
 		return nil, fmt.Errorf("revoke credentials: %w", err)
 	}
-	if err := tx.Domains.DeleteDomain(ctx, principal.OrgID, locked.ID); err != nil {
+	if err := tx.Domains.DeleteDomain(ctx, locked.OrgID, locked.ID); err != nil {
 		return nil, fmt.Errorf("delete: %w", err)
 	}
-	if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionDelete}); err != nil {
-		return nil, err //nolint:wrapcheck // audit errors are already wrapped
-	}
 	return revoked, nil
+}
+
+// afterRemoval does what a removed domain needs once its transaction
+// committed: it ends the cached authentications of the revoked credentials
+// and withdraws the delegated DKIM keys from the platform's _dk zone.
+func (s *Service) afterRemoval(ctx context.Context, removed model.Domain, revoked []model.CredentialID) {
+	for _, id := range revoked {
+		s.credentials.InvalidateCredential(ctx, removed.OrgID, id)
+	}
+	if removed.DKIMMode.Effective() == model.DKIMModeDelegated {
+		// The records are harmless without a domain (no key signs for them),
+		// but they should not stay in the zone.
+		if err := s.withdrawDelegatedKeys(ctx, removed, sourceSwitch); err != nil {
+			s.log.WarnContext(ctx, "removed domain's delegated dkim keys are still in the _dk zone",
+				"org_id", string(removed.OrgID), "domain_id", string(removed.ID), "error", err)
+		}
+	}
 }
 
 // inUseMessage tells the caller what to delete first.

@@ -103,6 +103,25 @@ func (s *Service) Effective(ctx context.Context, org model.Organization, key str
 	return s.resolve(setting, org, snapshot, platform), nil
 }
 
+// Bool resolves the bool setting key for organization orgID. Errors:
+// ErrNotFound for an unregistered key or organization, ErrInvalid when the
+// setting is not a bool, ErrUnavailable when the stores fail.
+func (s *Service) Bool(ctx context.Context, orgID model.OrgID, key string) (bool, error) {
+	org, err := s.d.Orgs.GetOrganization(ctx, orgID)
+	if err != nil {
+		return false, fmt.Errorf("settings: get organization: %w", err)
+	}
+	effective, err := s.Effective(ctx, org, key)
+	if err != nil {
+		return false, err
+	}
+	value, ok := effective.Value.(bool)
+	if !ok {
+		return false, fmt.Errorf("settings: %q is not a bool: %w", key, model.ErrInvalid)
+	}
+	return value, nil
+}
+
 // inputs returns the stored layers of org and the platform values.
 func (s *Service) inputs(ctx context.Context, orgID model.OrgID) (orgSnapshot, platformSnapshot, error) {
 	now := s.d.Clock.Now()

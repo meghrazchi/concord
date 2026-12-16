@@ -212,6 +212,13 @@ env:
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
   # CONCORD_DNS_SPF_INCLUDE: _spf.example.com
   # CONCORD_DNS_RETURN_PATH_HOST: bounces.example.com
+  # The zone of the CNAME form of the ownership record (docs/DNS.md, "Domain
+  # claiming"): _concord.<domain> CNAME <token>.<this zone>. deploy/dns must
+  # answer *.<this zone> with address records.
+  # CONCORD_DNS_OWNERSHIP_ZONE: verify.example.com
+  # How long an active domain's ownership record may be missing before the
+  # domain is paused (default 72h).
+  # CONCORD_DNS_OWNERSHIP_LOSS_AFTER: 72h
   # Mail-client autoconfig (docs/DNS.md): the CNAME target and the servers named.
   # CONCORD_DNS_AUTOCONFIG_HOST: autoconfig.example.com
   # CONCORD_DNS_IMAP_HOST: imap.example.com

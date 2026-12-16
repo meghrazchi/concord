@@ -146,6 +146,7 @@ type AdminHandler struct {
 	uc       OrganizationUseCases
 	tracking TrackingCertificateUseCases
 	settings StaffSettingsUseCases
+	disputes StaffDisputeUseCases
 	log      *slog.Logger
 }
 

@@ -412,6 +412,15 @@ type Config struct {
 	DNSReconcileRetryMin time.Duration `env:"DNS_RECONCILE_RETRY_MIN"`
 	// DNSReconcileRetryMax caps the wait between failed checks.
 	DNSReconcileRetryMax time.Duration `env:"DNS_RECONCILE_RETRY_MAX"`
+	// DNSOwnershipZone is the zone below which the CNAME form of the
+	// ownership record points, <token>.<zone> (CONCORD_DNS_OWNERSHIP_ZONE,
+	// docs/DNS.md "Domain claiming"); it needs a wildcard of address records
+	// in deploy/dns. Empty uses verify.concord.example.
+	DNSOwnershipZone string `env:"DNS_OWNERSHIP_ZONE"`
+	// DNSOwnershipLossAfter is how long the ownership record may be missing
+	// from an active domain before the domain is paused
+	// (CONCORD_DNS_OWNERSHIP_LOSS_AFTER); 0 uses the default (72h).
+	DNSOwnershipLossAfter time.Duration `env:"DNS_OWNERSHIP_LOSS_AFTER"`
 	// DNSReconcilePendingExpiry stops scheduled checks of a pending domain
 	// this long after it was added (CONCORD_DNS_RECONCILE_PENDING_EXPIRY);
 	// 0 uses the default (168h).
@@ -786,6 +795,21 @@ func (c *Config) validateReconcile() []error {
 	return errs
 }
 
+// validateOwnership checks CONCORD_DNS_OWNERSHIP_ZONE and
+// CONCORD_DNS_OWNERSHIP_LOSS_AFTER.
+func (c *Config) validateOwnership() []error {
+	var errs []error
+	if zone := strings.TrimSpace(c.DNSOwnershipZone); zone != "" {
+		if name, err := domain.NormalizeName(strings.TrimSuffix(zone, ".")); err != nil || !strings.Contains(name, ".") {
+			errs = append(errs, config.Invalid("DNS_OWNERSHIP_ZONE", "must be a zone name such as verify.example.com"))
+		}
+	}
+	if c.DNSOwnershipLossAfter < 0 {
+		errs = append(errs, config.Invalid("DNS_OWNERSHIP_LOSS_AFTER", "must not be negative (0 uses the default, 72h)"))
+	}
+	return errs
+}
+
 // maxDatabaseConns caps CONCORD_DATABASE_MAX_CONNS.
 const maxDatabaseConns = 1000
 
@@ -919,6 +943,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateS3()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
+	errs = append(errs, c.validateOwnership()...)
 	errs = append(errs, c.validateConsole()...)
 	errs = append(errs, c.validateUsage()...)
 	errs = append(errs, c.validateBilling()...)

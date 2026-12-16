@@ -379,6 +379,40 @@
   {
     "type": "function",
     "function": {
+      "name": "domains_dispute_open",
+      "description": "Opens a dispute of a domain name that the user owns but another Concord organization registered (creating the domain failed with DOMAIN_ALREADY_VERIFIED, or the name is taken). It returns the dispute and an ownership record with a fresh token: tell the user to publish that record at _concord.\u003cname\u003e as evidence and wait for Concord staff, who decide. The answer is the same for every name, so the dispute reveals nothing about who has the name, and you must not guess or report who that is. It sends no mail and needs the user's confirmation and a contact for staff. Repeating it for a name with an open dispute returns that dispute. Fails with INVALID_ARGUMENT for a name that is already the user's domain or when ten disputes are open.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "contact"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "The disputed domain name (for example acme.com), which the user says belongs to their organization although another organization registered it."
+          },
+          "contact": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "How Concord staff reach the organization about the dispute (a person and an address or phone number); ask the user, never invent it."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Set true only after the user explicitly confirmed opening a dispute of this domain name."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "domains_get",
       "description": "Returns one sending domain of your organization: its status, how its DKIM keys are published (dkim_mode direct: the customer publishes each key as a TXT record; delegated: the customer publishes one CNAME per selector once and Concord publishes and rotates the keys), whether click and open tracking is on (tracking_enabled) and whether the links.\u003cdomain\u003e certificate tracking needs is installed (tracking_certificate_ready), and its BIMI logo and certificate URLs. Use it before changing a setting with domains.update_settings. It changes nothing. Fails with NOT_FOUND for an unknown domain.",
       "parameters": {

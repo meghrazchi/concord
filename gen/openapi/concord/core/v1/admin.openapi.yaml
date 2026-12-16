@@ -42,6 +42,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ClearSettingOverrideResponse'
+  /concord.core.v1.AdminService/GetDomainDispute:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: GetDomainDispute
+      description: |-
+        GetDomainDispute returns one dispute with the domain it is about and
+         what the verifier finds now for the opener's token and the owner's.
+         Errors: NOT_FOUND; PERMISSION_DENIED.
+      operationId: concord.core.v1.AdminService.GetDomainDispute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetDomainDisputeRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetDomainDisputeResponse'
   /concord.core.v1.AdminService/GetOrganizationSettings:
     post:
       tags:
@@ -82,6 +121,88 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.GetOrganizationSettingsResponse'
+  /concord.core.v1.AdminService/ListDomainDisputes:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ListDomainDisputes
+      description: |-
+        ListDomainDisputes lists the domain disputes of every organization,
+         oldest first (abuse and admin staff roles). Errors: INVALID_ARGUMENT.
+      operationId: concord.core.v1.AdminService.ListDomainDisputes
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListDomainDisputesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListDomainDisputesResponse'
+  /concord.core.v1.AdminService/ResolveDomainDispute:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ResolveDomainDispute
+      description: |-
+        ResolveDomainDispute decides an open dispute: TRANSFER moves the name to
+         the opener (only when the opener's token verifies and the owner's does
+         not) and REJECT closes it. A reason and a ticket are required. Both
+         organizations are audited with actor_type staff. Errors: NOT_FOUND;
+         INVALID_ARGUMENT; PERMISSION_DENIED; FAILED_PRECONDITION
+         (DISPUTE_STATE_CONFLICT) when the dispute is decided already or the
+         evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
+         the domain to take has mailboxes, aliases or inbound routes.
+      operationId: concord.core.v1.AdminService.ResolveDomainDispute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ResolveDomainDisputeRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ResolveDomainDisputeResponse'
   /concord.core.v1.AdminService/RestoreOrganization:
     post:
       tags:
@@ -419,6 +540,24 @@ components:
         - DKIM_MODE_DIRECT
         - DKIM_MODE_DELEGATED
       description: DKIMMode says where a domain's DKIM key records are published.
+    concord.core.v1.DisputeDecision:
+      type: string
+      title: DisputeDecision
+      enum:
+        - DISPUTE_DECISION_UNSPECIFIED
+        - DISPUTE_DECISION_TRANSFER
+        - DISPUTE_DECISION_REJECT
+      description: DisputeDecision is how staff close a dispute.
+    concord.core.v1.DisputeEvidence:
+      type: string
+      title: DisputeEvidence
+      enum:
+        - DISPUTE_EVIDENCE_UNSPECIFIED
+        - DISPUTE_EVIDENCE_VERIFIED
+        - DISPUTE_EVIDENCE_MISSING
+        - DISPUTE_EVIDENCE_UNAVAILABLE
+      description: DisputeEvidence is what the verifier finds at _concord.<name> for
+        a token.
     concord.core.v1.Domain:
       type: object
       properties:
@@ -468,9 +607,57 @@ components:
           title: bimi_certificate_url
           description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
             is set.
+        ownershipInherited:
+          type: boolean
+          title: ownership_inherited
+          description: |-
+            Whether the ownership record is satisfied by a verified parent domain of
+             the same organization (setting domains.inherit_parent_ownership).
+        pausedReason:
+          type: string
+          title: paused_reason
+          description: |-
+            Why a PAUSED domain was paused by the platform: "ownership_lost" when
+             the ownership record was missing for 72 hours; empty when the customer
+             paused it. Resume with UpdateDomain (paused false).
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.
+    concord.core.v1.DomainDispute:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Dispute ID ("dsp_...").
+        name:
+          type: string
+          title: name
+          description: The disputed domain name.
+        status:
+          title: status
+          description: Status.
+          $ref: '#/components/schemas/concord.core.v1.DomainDisputeStatus'
+        createTime:
+          title: create_time
+          description: When it was opened.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        resolveTime:
+          title: resolve_time
+          description: When staff decided; unset while open.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: DomainDispute
+      additionalProperties: false
+      description: DomainDispute is an organization's dispute of a domain name.
+    concord.core.v1.DomainDisputeStatus:
+      type: string
+      title: DomainDisputeStatus
+      enum:
+        - DOMAIN_DISPUTE_STATUS_UNSPECIFIED
+        - DOMAIN_DISPUTE_STATUS_OPEN
+        - DOMAIN_DISPUTE_STATUS_TRANSFERRED
+        - DOMAIN_DISPUTE_STATUS_REJECTED
+      description: DomainDisputeStatus is the state of a domain dispute.
     concord.core.v1.DomainStatus:
       type: string
       title: DomainStatus
@@ -482,6 +669,53 @@ components:
         - DOMAIN_STATUS_PAUSED
         - DOMAIN_STATUS_SUSPENDED
       description: DomainStatus is the lifecycle state of a domain.
+    concord.core.v1.GetDomainDisputeRequest:
+      type: object
+      properties:
+        disputeId:
+          type: string
+          title: dispute_id
+          description: Dispute ID ("dsp_...").
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier.
+      title: GetDomainDisputeRequest
+      additionalProperties: false
+      description: GetDomainDisputeRequest names a dispute.
+    concord.core.v1.GetDomainDisputeResponse:
+      type: object
+      properties:
+        dispute:
+          title: dispute
+          description: The dispute.
+          $ref: '#/components/schemas/concord.core.v1.StaffDomainDispute'
+        domainExists:
+          type: boolean
+          title: domain_exists
+          description: Whether a domain is registered under the name now.
+        domainStatus:
+          title: domain_status
+          description: Its status and whether it ever reached ACTIVE.
+          $ref: '#/components/schemas/concord.core.v1.DomainStatus'
+        domainVerified:
+          type: boolean
+          title: domain_verified
+        ownerOrgId:
+          type: string
+          title: owner_org_id
+          description: The organization that has the name; empty when none.
+        openerEvidence:
+          title: opener_evidence
+          description: The opener's token as the verifier finds it now.
+          $ref: '#/components/schemas/concord.core.v1.DisputeEvidence'
+        ownerEvidence:
+          title: owner_evidence
+          description: The owner's own ownership token as the verifier finds it now.
+          $ref: '#/components/schemas/concord.core.v1.DisputeEvidence'
+      title: GetDomainDisputeResponse
+      additionalProperties: false
+      description: GetDomainDisputeResponse is the dispute with its evidence.
     concord.core.v1.GetOrganizationSettingsRequest:
       type: object
       properties:
@@ -512,6 +746,45 @@ components:
       title: GetOrganizationSettingsResponse
       additionalProperties: false
       description: GetOrganizationSettingsResponse returns the settings.
+    concord.core.v1.ListDomainDisputesRequest:
+      type: object
+      properties:
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the audit trail.
+        status:
+          title: status
+          description: Only disputes with this status; unset lists all.
+          $ref: '#/components/schemas/concord.core.v1.DomainDisputeStatus'
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: At most this many (1 to 99).
+        pageToken:
+          type: string
+          title: page_token
+          description: The next_page_token of the previous page.
+      title: ListDomainDisputesRequest
+      additionalProperties: false
+      description: ListDomainDisputesRequest filters and pages the disputes.
+    concord.core.v1.ListDomainDisputesResponse:
+      type: object
+      properties:
+        disputes:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.StaffDomainDispute'
+          title: disputes
+          description: The disputes, oldest first.
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Pass it as page_token for the next page; empty at the end.
+      title: ListDomainDisputesResponse
+      additionalProperties: false
+      description: ListDomainDisputesResponse is one page.
     concord.core.v1.Organization:
       type: object
       properties:
@@ -550,6 +823,42 @@ components:
       title: Organization
       additionalProperties: false
       description: Organization is an organization as its members see it.
+    concord.core.v1.ResolveDomainDisputeRequest:
+      type: object
+      properties:
+        disputeId:
+          type: string
+          title: dispute_id
+          description: Dispute ID ("dsp_...").
+        decision:
+          title: decision
+          description: The decision.
+          $ref: '#/components/schemas/concord.core.v1.DisputeDecision'
+        reason:
+          type: string
+          title: reason
+          description: Why; required.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+      title: ResolveDomainDisputeRequest
+      additionalProperties: false
+      description: ResolveDomainDisputeRequest is a staff decision.
+    concord.core.v1.ResolveDomainDisputeResponse:
+      type: object
+      properties:
+        dispute:
+          title: dispute
+          description: The dispute.
+          $ref: '#/components/schemas/concord.core.v1.StaffDomainDispute'
+      title: ResolveDomainDisputeResponse
+      additionalProperties: false
+      description: ResolveDomainDisputeResponse returns the decided dispute.
     concord.core.v1.RestoreOrganizationRequest:
       type: object
       properties:
@@ -877,6 +1186,36 @@ components:
         - SETTING_TYPE_ENUM
         - SETTING_TYPE_STRING
       description: SettingType is the type of a setting's value.
+    concord.core.v1.StaffDomainDispute:
+      type: object
+      properties:
+        dispute:
+          title: dispute
+          description: The dispute.
+          $ref: '#/components/schemas/concord.core.v1.DomainDispute'
+        orgId:
+          type: string
+          title: org_id
+          description: The organization that opened it.
+        contact:
+          type: string
+          title: contact
+          description: How to reach the opener.
+        resolvedBy:
+          type: string
+          title: resolved_by
+          description: Who decided and why; empty while open.
+        reason:
+          type: string
+          title: reason
+          description: The reason given with the decision.
+        ticket:
+          type: string
+          title: ticket
+          description: The ticket given with the decision.
+      title: StaffDomainDispute
+      additionalProperties: false
+      description: StaffDomainDispute is a dispute as platform staff see it.
     concord.core.v1.StaffSetting:
       type: object
       properties:

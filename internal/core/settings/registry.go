@@ -28,6 +28,12 @@ const (
 	// Reported by the plan limits; the organization's own retention column
 	// is not read through the catalog yet.
 	KeyBodyRetentionMaxDays = "retention.max_body_days"
+	// KeyInheritParentOwnership lets an organization add a subdomain of a
+	// verified domain of its own without a new ownership token (docs/DNS.md,
+	// "Domain claiming"). It is registered at organization scope: the domain
+	// scope of ADR-032 is not built, so the choice is per organization, not
+	// per domain.
+	KeyInheritParentOwnership = "domains.inherit_parent_ownership"
 )
 
 // Registry is an immutable set of settings, ordered by key.
@@ -98,6 +104,11 @@ func Default() (*Registry, error) {
 			Description: "Recipients one MCP credential (an AI agent) may send to per hour.",
 			Scope:       ScopeOrganization, PlanLimit: func(l plan.Limits) int64 { return int64(l.MCPHourlyBudget) },
 			StaffRoles: staff, OrgRoles: []model.Role{model.RoleOwner, model.RoleAdmin}, VisibleToOrg: true, Sensitive: true,
+		},
+		Setting{
+			Key: KeyInheritParentOwnership, Category: "domains", Type: TypeBool, Default: true,
+			Description: "Whether a subdomain of a verified domain of the organization needs no ownership token of its own while the parent stays verified.",
+			Scope:       ScopeOrganization, StaffRoles: staff, OrgRoles: []model.Role{model.RoleOwner, model.RoleAdmin}, VisibleToOrg: true, Sensitive: true,
 		},
 		Setting{
 			Key: KeyMailboxCount, Category: "mailboxes", Type: TypeInt, Default: int64(1), Min: int64(1), Max: int64(100_000),
