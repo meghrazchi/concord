@@ -199,6 +199,11 @@ web-check:
 	cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && pnpm exec playwright install chromium && pnpm e2e
 	@if [ -n "$${CHROME_PATH:-}" ]; then cd web && pnpm lighthouse; else echo "web-check: CHROME_PATH not set, Lighthouse skipped (CI runs it)"; fi
 
+## web-staff-check: the staff console (web-staff/): the same checks as web-check, with its own bundle budget
+web-staff-check:
+	cd web-staff && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && pnpm exec playwright install chromium && pnpm e2e
+	@if [ -n "$${CHROME_PATH:-}" ]; then cd web-staff && pnpm lighthouse; else echo "web-staff-check: CHROME_PATH not set, Lighthouse skipped (CI runs it)"; fi
+
 ## policy-test: Kyverno policy unit tests
 policy-test:
 	kyverno test deploy/policies
@@ -239,5 +244,5 @@ dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
 .PHONY: help setup hooks preflight e2e-local generate docs-site observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
-	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring web-check policy-test verify-images \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring web-check web-staff-check policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

@@ -40,6 +40,10 @@ web/dist/
 web/.next/
 web/out/
 web/csp/
+web-staff/node_modules/
+web-staff/.next/
+web-staff/out/
+web-staff/csp/
 .claude/settings.local.json
 
 # Python bytecode (examples)

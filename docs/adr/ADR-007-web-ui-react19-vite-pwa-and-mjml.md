@@ -38,7 +38,7 @@ The visual drag-and-drop editor of the web console is not built; this addendum c
 
 ## Addendum (2026-12-16): the organization console's menus
 
-**Built (2026-12-16, `web/`) as far as the API goes; the rest is design.** The menus, the role table and the settings pages below are implemented (`web/src/lib/menu.ts`, tested against this table). Pages for areas without an API (senders, the audit log, credits, SSO, the IP allowlist, DMARC reports) show "not available yet". The staff console is not built. This is the decision for the console's menus. They follow the categories of common email admin consoles (Google Workspace, Microsoft 365, Mailgun):
+**Built (2026-12-16, `web/`) as far as the API goes; the rest is design.** The menus, the role table and the settings pages below are implemented (`web/src/lib/menu.ts`, tested against this table). Pages for areas without an API (senders, the audit log, credits, SSO, the IP allowlist, DMARC reports) show "not available yet". The staff console is a separate app (`web-staff/`, see the addendum below). This is the decision for the console's menus. They follow the categories of common email admin consoles (Google Workspace, Microsoft 365, Mailgun):
 
 | Menu | What it holds |
 | :--- | :--- |
@@ -87,7 +87,7 @@ The `owner` sees every menu. The `admin` sees every menu and can do everything e
 
 ## Addendum (2026-12-16): the consoles use Next.js as a static export
 
-**Built (2026-12-16); the console session calls the `/v1` API on the console host ([API.md](../API.md#the-console-session)).** `web/` is a Next.js 16 static export (`next build --webpack`, no middleware, server actions, API routes, ISR or image optimizer). CSP with script hashes and Trusted Types, Subresource Integrity, the sandboxed message viewer, the service worker for static assets only, axe in CI and Lighthouse are in place; the staff console is not built. This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
+**Built (2026-12-16); the console session calls the `/v1` API on the console host ([API.md](../API.md#the-console-session)).** `web/` is a Next.js 16 static export (`next build --webpack`, no middleware, server actions, API routes, ISR or image optimizer). CSP with script hashes and Trusted Types, Subresource Integrity, the sandboxed message viewer, the service worker for static assets only, axe in CI and Lighthouse are in place. The staff console is built the same way as a second app, `web-staff/` (2026-12-17): its own static export, so its code never ships in the customer bundle and it can be served from its own origin behind Zero Trust, with the same CSP, Trusted Types and Subresource Integrity, its own CI job (`web-staff`) and its own size budget and baseline (`web-staff/size-baseline.json`, 150 KB gzipped for the largest page, measured about 149 KB; Lighthouse performance 100). This addendum **replaces Vite as the build tool** of the Decision above. The React 19, Tailwind, PWA and MJML parts stand.
 
 **Decision.** The organization console with webmail and the staff console ([ADR-026](./ADR-026-platform-admin-plane-and-abuse-desk.md)) are built with Next.js (App Router) and React 19 with `output: 'export'`. The build produces plain files that the edge serves. Every data call goes to the Go API. There is no Node server in production.
 

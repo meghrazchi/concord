@@ -432,7 +432,7 @@ Methods that confirm later (SEPA, ACH, bank transfer, net terms) show as pending
 
 ### Setting overrides (design, not built yet)
 
-The settings catalog and the staff console are not built; this is the intended procedure ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md), [ADR-026 addendum](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-the-staff-consoles-menus-overrides-and-domain-disputes)).
+The staff console's Tenants menu is built (`web-staff/`); the catalog's list of platform values is not served to it yet. This is the procedure ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md), [ADR-026 addendum](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-the-staff-consoles-menus-overrides-and-domain-disputes)).
 
 1. Open the organization in the Tenants menu of the staff console and pick the setting. Only a role that the catalog allows for that key can change it (the `admin` role for all).
 2. Enter the value, the reason, the ticket reference and, where it should end, an expiry. An override with no reason or ticket is refused. Prefer an expiry: an override without one stays until staff clear it.
@@ -444,7 +444,7 @@ Overrides never remove a hard rule, so a request to switch off policy gates, uns
 
 ### Resolving a domain dispute (as built)
 
-Rules: [DNS.md, Domain claiming](./DNS.md#domain-claiming-as-built). Staff with the `abuse` or `admin` role work disputes with `concordctl admin domains dispute`; the Domains and disputes menu of the staff console is not built. Until the `platform_staff` table of ADR-026 exists, the admin service token acts as the `admin` role and `--staff` names the person for the audit trail.
+Rules: [DNS.md, Domain claiming](./DNS.md#domain-claiming-as-built). Staff with the `abuse` or `admin` role work disputes with `concordctl admin domains dispute`; the Domains and disputes menu of the staff console (`web-staff/`) does the same through the staff API. Until the `platform_staff` table of ADR-026 exists, the admin service token acts as the `admin` role and `--staff` names the person for the audit trail.
 
 1. **Find it.** `concordctl admin domains dispute list --staff <id> --status open` lists disputes oldest first (pass the `next:` ID as `--after` for the next page). `show --staff <id> <dispute_id>` prints the organization that opened it, how to reach it (`contact`), the domain registered under the name (its organization, status and whether it was ever verified) and what the verifier finds now at `_concord.<name>` for the opener's token and for the owner's own token: `verified`, `missing` or `unavailable` (a lookup failed; ask again). The owner is never told about the dispute.
 2. **Record the ticket and ask for evidence.** The opener already has its fresh token from `POST /v1/domain-disputes` and was told to publish it (TXT, or the CNAME form). Ask the registered owner, through the contact on its organization, to show that it controls the name: its own ownership token, which `show` reads at the same name, is the evidence. Do not tell the owner who disputed.

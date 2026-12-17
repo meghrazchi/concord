@@ -1,0 +1,7 @@
+{
+  "note": "Measured, not a limit. ADR-007 (addendum 2026-12-16) sets 150 KB gzipped for the entry JavaScript of the largest page. This baseline stops the number from growing unnoticed below that budget; lower it when the entry shrinks.",
+  "measuredOn": "2026-12-17",
+  "page": "/tenants/ (the largest page)",
+  "entryGzipBytes": 152229,
+  "growthAllowanceBytes": 3072
+}

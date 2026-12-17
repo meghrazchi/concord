@@ -205,6 +205,10 @@ if touches '^web/|^\.github/workflows/ci\.yml$'; then
   # The same checks as CI's web job (Lighthouse only when CHROME_PATH is set).
   step "web console (lint, types, unit tests, build, size, e2e + axe)" make -C "$root" web-check
 fi
+if touches '^web-staff/|^internal/staffapi/routes\.go$|^internal/staff/role\.go$|^\.github/workflows/ci\.yml$'; then
+  # The same checks as CI's web-staff job (its tests read the backend's menu and permission tables).
+  step "staff console (lint, types, unit tests, build, size, e2e + axe)" make -C "$root" web-staff-check
+fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi

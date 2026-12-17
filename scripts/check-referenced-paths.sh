@@ -17,7 +17,7 @@ cd "$root"
 allow="scripts/referenced-paths-allowlist.txt"
 found="$(mktemp)"; trap 'rm -f "$found"' EXIT
 sources=(Makefile .testcoverage.yml .github/workflows/*.yml deploy/compose/*.yaml)
-prefixes='scripts|deploy|test|internal|cmd|proto|pkg|web'
+prefixes='scripts|deploy|test|internal|cmd|proto|pkg|web|web-staff'
 status=0
 for src in "${sources[@]}"; do
   [[ -e "$src" ]] || continue
