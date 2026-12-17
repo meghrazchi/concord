@@ -31,6 +31,16 @@ type AccessTokenAuthenticator interface {
 	AuthenticateAccessToken(ctx context.Context, token, audience string) (model.Principal, error)
 }
 
+// SessionAuthenticator resolves a console session to the principal it acts as
+// in one organization (implemented by *identity.Service).
+type SessionAuthenticator interface {
+	// SessionPrincipal returns the principal of the session token in org
+	// (empty: the user's only organization). Errors: model.ErrUnauthenticated
+	// for an unknown, revoked or expired session; model.ErrNotFound when the
+	// user is not a member of org; model.ErrInvalid when org is needed.
+	SessionPrincipal(ctx context.Context, token string, org model.OrgID) (model.Principal, error)
+}
+
 type principalKey struct{}
 
 // WithPrincipal returns a context carrying p.

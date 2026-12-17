@@ -409,7 +409,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     defaults:
@@ -418,11 +418,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: web/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: lts/*, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint && pnpm typecheck && pnpm test -- --coverage
-      - run: pnpm build && pnpm size-limit   # entry chunk budget < 90 KB gz
+      - run: pnpm lint && pnpm typecheck && pnpm test --coverage
+      # The static export, its Content-Security-Policy and Subresource Integrity hashes.
+      - run: pnpm build
+      # Entry JavaScript against ADR-007 (150 KB gzipped): fails over the
+      # budget and on growth past web/size-baseline.json.
+      - run: pnpm size
+      # Every page under axe (WCAG 2.2 AA), the CSP and Trusted Types, against
+      # a fake origin that serves out/ with the generated headers.
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e
+      # ADR-007 exit criterion: Lighthouse performance of the first page.
+      - run: CHROME_PATH="$(command -v google-chrome)" pnpm lighthouse
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: web-playwright-report, path: "web/playwright-report\nweb/test-results", retention-days: 7 }
 
   # Single status for branch protection (stable name even when jobs are skipped by path filters)
   # Release rehearsal: the steps that only run after a merge to main (CLI

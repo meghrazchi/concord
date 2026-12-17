@@ -101,7 +101,7 @@ func (b *Base) Validate() error {
 	if err := checkAddr(b.AdminAddr); err != nil {
 		errs = append(errs, Invalid("ADMIN_ADDR", err.Error()))
 	}
-	if b.HTTPAddr == b.AdminAddr {
+	if b.HTTPAddr == b.AdminAddr && !isAnyPort(b.HTTPAddr) {
 		errs = append(errs, Invalid("ADMIN_ADDR", "must differ from CONCORD_HTTP_ADDR"))
 	}
 	errs = append(errs, b.validateOTLP())
@@ -140,4 +140,12 @@ func checkAddr(addr string) error {
 		return errors.New("must be host:port or :port")
 	}
 	return nil
+}
+
+// isAnyPort reports whether addr asks the kernel for a free port (port 0):
+// two such listeners never collide, so the same address is allowed twice
+// (tests listen on 127.0.0.1:0 without a DNS lookup of localhost).
+func isAnyPort(addr string) bool {
+	_, port, err := net.SplitHostPort(addr)
+	return err == nil && port == "0"
 }

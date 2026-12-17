@@ -42,7 +42,7 @@ Not in the local stack yet: Unbound, PowerDNS, Grafana and a demo organization w
 | `http://localhost:8080` | `concord-api` |
 | `http://localhost:8081/mcp` | `concord-mcp` |
 | `localhost:4650` / `localhost:5870` | `concord-smtp` (465 / 587 equivalents, self-signed certificate) |
-| `http://localhost:5173` | Console and webmail (Next.js dev server, started with `next dev -p 5173` so it does not take Grafana's port 3000; not built yet, Phase 6) |
+| `http://localhost:5173` | Console and webmail (Next.js dev server, started with `next dev -p 5173` so it does not take Grafana's port 3000; see [Running the console](#running-the-console)) |
 | `http://localhost:8025` | Mailpit: every outbound message lands here. Nothing leaves your machine |
 | `http://localhost:3000` | Grafana with local traces, logs, and metrics (not in the local stack yet) |
 
@@ -54,6 +54,24 @@ go run ./cmd/concordctl send --api http://localhost:8080 --key "$DEMO_KEY" \
 ```
 
 For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the same services in a local kind cluster.
+
+### Running the console
+
+The organization console and webmail are a Next.js static export in [`web/`](../web) ([ADR-007 addenda](./adr/ADR-007-web-ui-react19-vite-pwa-and-mjml.md#addendum-2026-12-16-the-consoles-use-nextjs-as-a-static-export)). Node 24 and pnpm 10 are needed.
+
+```bash
+cd web
+pnpm install
+pnpm dev          # http://localhost:5173 (next dev -p 5173)
+```
+
+The dev server proxies `/console/v1`, `/v1` and `/jmap` to `CONCORD_API_URL` (default `http://localhost:8080`), so the browser sees one origin, as it does behind the edge: the session cookie is `__Host-` bound and the API sends no CORS headers. For sign-in and passkeys to work, the API must accept that origin and the core must use it as the relying party: start `concord-api` with `CONCORD_CONSOLE_ORIGIN=http://localhost:5173` and `concord-core` with `CONCORD_CONSOLE_URL=http://localhost:5173` (the core's default; the compose file still sets `http://localhost:8080`). Chrome and Firefox accept the `Secure` session cookie on `localhost` over HTTP. Passkeys need a host name, so use `localhost`, not `127.0.0.1`.
+
+Checks, all run by `make web-check` and CI's `web` job: `pnpm lint` (ESLint with typescript-eslint strict and jsx-a11y, Prettier), `pnpm typecheck`, `pnpm test` (Vitest and Testing Library), `pnpm build` (static export plus the CSP and Subresource Integrity step), `pnpm size` (entry JavaScript against the ADR-007 budget) and `pnpm e2e` (Playwright against a fake origin in `web/e2e/mock-server.mjs` that serves `out/` with the generated headers and checks every page with axe for WCAG 2.2 AA). `pnpm lighthouse` runs Lighthouse against the same fake origin and needs Chrome (`CHROME_PATH`). The first `pnpm e2e` needs `pnpm exec playwright install chromium`.
+
+`pnpm build` writes `out/` (what the edge serves) and `csp/` (not served, not committed): `content-security-policy.txt` is the header value for the pages, `viewer-content-security-policy.txt` the one for the message viewer, `headers.json` the same headers as data, and `nginx-headers.conf` a server snippet. The inline-script hashes belong to one build, so serve `out/` and its header together. The static server must also send `Content-Type: text/x-component` for the `.txt` files of the export (Next.js reads them as route payloads; any other type makes it reload the page).
+
+The console calls `/v1/*` with its session cookie. `concord-api` accepts that session on `/v1` only on the console host (`CONCORD_CONSOLE_ORIGIN`), with the CSRF token and the organization in `X-Concord-Org` ([API.md](./API.md#the-console-session)), so run the console and the API behind one host in development.
 
 ### Local stack
 
@@ -233,7 +251,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_DNS_MX_HOSTS` | `mx1.concord.example,mx2.concord.example` | Inbound MX hosts, in preference order: the MX records of the DNS plan and the `mx` lines of MTA-STS policies |
 | `CONCORD_IDENTITY_DATABASE_URL` | empty | Connection string of the identity store, connecting as `concord_identity`, the only role that reaches the platform identity tables (users, sessions, tokens). Required with `CONCORD_STORE_DRIVER=postgres` when `CONCORD_CONSOLE_TOKEN` is set; never logged |
 | `CONCORD_IDENTITY_MAIL_ORG_ID`, `CONCORD_IDENTITY_MAIL_FROM` | empty | Platform organization and sender address of identity e-mail (verification, password reset, invitations, notices). The mail goes through the normal send path, so the policy applies and the sender must be on a verified domain of that organization. Required when `CONCORD_ENV=prod` and the console is on; unset in development, the mail is dropped with a warning. The local stack uses the dev seed organization, so the mail lands in Mailpit |
-| `CONCORD_CONSOLE_URL` | `http://localhost:3000` | Base URL of the console in e-mailed links (the token travels in the URL fragment). https required when `CONCORD_ENV=prod`. It is also the passkey relying party: its host name is the relying party ID and its origin the only accepted origin, so it must be the URL the console is served from, with a DNS host name (not an IP address); changing it makes existing passkeys unusable ([API.md §9](./API.md#passkeys-webauthn)) |
+| `CONCORD_CONSOLE_URL` | `http://localhost:5173` (the `next dev -p 5173` server of [web/](../web), see [Running the console](#running-the-console)) | Base URL of the console in e-mailed links (the token travels in the URL fragment). https required when `CONCORD_ENV=prod`. It is also the passkey relying party: its host name is the relying party ID and its origin the only accepted origin, so it must be the URL the console is served from, with a DNS host name (not an IP address); changing it makes existing passkeys unusable ([API.md §9](./API.md#passkeys-webauthn)) |
 | `CONCORD_OAUTH_RESOURCES` | empty | Protected resources the OAuth 2.1 authorization server issues access tokens for, comma-separated canonical URLs such as `https://mcp.concord.example/mcp` (https required when `CONCORD_ENV=prod`). Set, the core serves `OAuthService` to the console's service token and accepts audience-bound access tokens; requires `CONCORD_CONSOLE_TOKEN`. Empty disables OAuth ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)) |
 | `CONCORD_OAUTH_ACCESS_TTL`, `CONCORD_OAUTH_REFRESH_TTL`, `CONCORD_OAUTH_GRANT_TTL` | `1h`, `720h`, `2160h` | Lifetime of an access token, of a refresh token, and of a consent with every token of it (no token outlives its grant) |
 | `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |

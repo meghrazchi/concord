@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,14 +84,37 @@ func TestRunAdminReportsAConfigurationError(t *testing.T) {
 
 func TestRunAdminStartsAndStopsCleanly(t *testing.T) {
 	t.Parallel()
-	// The server starts, then shuts down when the context ends.
-	ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer stop()
+	// Port 0 on the literal loopback address: no DNS lookup of localhost
+	// (which timed out on a CI runner) and no port picked by hand that a
+	// parallel test could take. The server is stopped once it listens,
+	// never on a timer.
 	env := adminEnv(t, map[string]string{
-		"CONCORD_ENV": "dev", "CONCORD_HTTP_ADDR": "127.0.0.1:0", "CONCORD_ADMIN_ADDR": "localhost:0",
+		"CONCORD_ENV": "dev", "CONCORD_HTTP_ADDR": "127.0.0.1:0", "CONCORD_ADMIN_ADDR": "127.0.0.1:0",
 		"CONCORD_SHUTDOWN_DRAIN_DELAY": "0s",
 	})
-	assert.Equal(t, service.ExitOK, run(ctx, []string{"--role=admin"}, env))
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	listening := make(chan net.Addr, 1)
+	exited := make(chan int, 1)
+	go func() {
+		exited <- runAdmin(ctx, service.Program{
+			Stdout: io.Discard, OnListening: func(_, admin net.Addr) { listening <- admin },
+		}, env)
+	}()
+
+	select {
+	case admin := <-listening:
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+admin.String()+"/livez", http.NoBody)
+		require.NoError(t, err)
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		assert.Equal(t, http.StatusOK, response.StatusCode, "the staff MCP server is live")
+	case code := <-exited:
+		t.Fatalf("the staff MCP server exited with %d before listening", code)
+	}
+	stop()
+	assert.Equal(t, service.ExitOK, <-exited, "it shuts down cleanly")
 }
 
 func TestSetupAdminServesOnlyTheStaffMCPEndpoint(t *testing.T) {

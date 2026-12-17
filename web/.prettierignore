@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+csp
+playwright-report
+test-results
+coverage
+pnpm-lock.yaml
+next-env.d.ts
+public/sw.js
+public/message-viewer.js

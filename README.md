@@ -56,7 +56,7 @@ curl https://api.concord.example/v1/send/transactional \
 ### 📥 Business inboxes
 
 - Full **IMAP, POP3, JMAP, and MX** on custom domains (`you@yourcompany.com`), plus shared team mailboxes, Sieve rules, and aliases.
-- **Fast mobile webmail PWA** (< 90 KB entry) with sub-50 ms full-text search: `from:stripe.com has:attachment type:pdf after:2026-01-01`.
+- **Fast mobile webmail PWA** (< 150 KB entry) with sub-50 ms full-text search: `from:stripe.com has:attachment type:pdf after:2026-01-01`.
 - **Inbound parse routes**: turn `reply+*@tickets.acme.com` into clean JSON webhooks.
 - Even webmail-sent mail goes through the Mail Core policy, so a stolen password can't turn an inbox into a spam cannon.
 

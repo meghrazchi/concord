@@ -49,6 +49,10 @@ type Services struct {
 	// AccessTokens resolves OAuth access tokens on the tenant services;
 	// nil refuses them (OAuth disabled).
 	AccessTokens AccessTokenAuthenticator
+	// Sessions resolves the console sessions the console adapter forwards
+	// to the tenant services (with ConsoleAuthenticator as the proof of
+	// who forwards them); nil refuses sessions there.
+	Sessions SessionAuthenticator
 	// Credentials serves CredentialService.
 	Credentials corev1connect.CredentialServiceHandler
 	// Domains serves DomainService.
@@ -178,6 +182,9 @@ func (s *Services) validate() error {
 	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
 		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
 	}
+	if s.Sessions != nil && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: Sessions require a ConsoleAuthenticator")
+	}
 	if (s.Identity != nil || s.OAuth != nil || s.Organization != nil) && s.ConsoleAuthenticator == nil {
 		return errors.New("rpc: IdentityService, OAuthService and OrganizationService require a ConsoleAuthenticator")
 	}
@@ -235,7 +242,10 @@ func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption)
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(authInterceptor{auth: services.Authenticator, access: services.AccessTokens}))
+		return append(out, connect.WithInterceptors(authInterceptor{
+			auth: services.Authenticator, access: services.AccessTokens,
+			sessions: services.Sessions, console: services.ConsoleAuthenticator,
+		}))
 	}
 	all := withLimit(IdentityReadMaxBytes)
 	mountTenantReads(mux, services, all)

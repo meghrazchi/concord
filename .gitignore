@@ -37,6 +37,9 @@ coverage.out
 # Web
 web/node_modules/
 web/dist/
+web/.next/
+web/out/
+web/csp/
 .claude/settings.local.json
 
 # Python bytecode (examples)

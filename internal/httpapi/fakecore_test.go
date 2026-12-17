@@ -27,6 +27,9 @@ type recorded struct {
 	auth   string
 	reqID  string
 	msg    proto.Message
+	// session and org are the console session and organization the adapter
+	// forwarded (X-Concord-Session, X-Concord-Org).
+	session, org string
 }
 
 // fakeCore implements every core service the REST adapter calls.
@@ -60,7 +63,7 @@ type fakeCore struct {
 func (f *fakeCore) record(method string, h http.Header, msg proto.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, recorded{method, h.Get("Authorization"), h.Get("X-Request-Id"), msg})
+	f.calls = append(f.calls, recorded{method, h.Get("Authorization"), h.Get("X-Request-Id"), msg, h.Get("X-Concord-Session"), h.Get("X-Concord-Org")})
 	return f.fail
 }
 

@@ -300,3 +300,14 @@ func TestIdempotentRun(t *testing.T) {
 		assert.Equal(t, 1, stub.released)
 	})
 }
+
+func TestActorTypeOfPrincipal(t *testing.T) {
+	t.Parallel()
+	for kind, want := range map[model.CredentialKind]model.ActorType{
+		model.CredentialLive:    model.ActorCredential,
+		model.CredentialMCP:     model.ActorMCPToken,
+		model.CredentialSession: model.ActorUser,
+	} {
+		assert.Equal(t, want, audit.ActorType(model.Principal{Kind: kind}), kind)
+	}
+}

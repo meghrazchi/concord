@@ -167,19 +167,22 @@ func (s *Service) applyInvalidation(inv model.CredentialInvalidation) {
 // setSubscriptionHealth is the bus's health callback. While unhealthy the
 // cache serves only DegradedCacheTTL-old entries; when the subscription is
 // (back) live the cache is dropped, because messages may have been missed.
+// subscribed turns true only after that drop: a caller that waits for it
+// must never see a resync still to come that clears what it caches next.
 func (s *Service) setSubscriptionHealth(ctx context.Context, healthy bool) {
 	s.inval.mu.Lock()
 	defer s.inval.mu.Unlock()
-	was := s.inval.subscribed.Swap(healthy)
 	if !healthy {
+		s.inval.subscribed.Store(false)
 		s.cache.setDegraded(true)
 		return
 	}
-	if !was {
+	if !s.inval.subscribed.Load() {
 		s.cache.clear()
 		s.inval.resyncs.Add(ctx, 1)
 	}
 	s.cache.setDegraded(false)
+	s.inval.subscribed.Store(true)
 }
 
 // RunInvalidation subscribes to the invalidation bus and applies what it

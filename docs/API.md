@@ -20,8 +20,27 @@ Authorization: Bearer concord_live_8f92a1…
 
 - A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, `inbox:credential`, …), an optional domain binding, and an optional `allowed_from` address.
 - The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect at once on the replica that handled it and, through the NATS invalidation bus, within milliseconds on the others (at most 30 s if a message is lost; [runbook](./runbooks/credential-invalidation.md)).
-- The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
+- The console signs in with a session cookie ([§9](#9-console-endpoints)) and calls this API with it; see [the console session](#the-console-session) below. Integrations always use keys.
 - `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
+
+### The console session
+
+The organization console (`web/`) calls `/v1` with its `__Host-concord_session` cookie instead of a key. The rules are strict:
+
+- **Console host only.** The cookie is accepted only when the request's `Host` is the console origin (`CONCORD_CONSOLE_ORIGIN`). On any other host it is ignored and the request needs a key. `/v1/tools` and `/console/v1` are not affected.
+- **No mixing.** A request with an `Authorization` header is an API-key request, exactly as before; the cookie, the CSRF token and the `Origin` are then not looked at.
+- **CSRF.** `POST`, `PUT`, `PATCH` and `DELETE` need an `Origin` header equal to the console origin and the `X-CSRF-Token` of the session (the value `GET /console/v1/session` returns). Otherwise: `403` `UNAUTHORIZED_SCOPE` with a `detail` that names the header. `GET` needs neither.
+- **Organization and role.** The organization is one of the user's memberships: the console names it in `X-Concord-Org` (optional for a user with one membership, `400` `INVALID_ARGUMENT` when it is needed and missing, `404` when the user is not a member). It is never taken from the path or body. The member's role gives the scopes below; a route whose scope the role lacks is `403` `UNAUTHORIZED_SCOPE`. An expired, revoked or unknown session, and a suspended organization, is `401` `UNAUTHENTICATED`.
+- **Same pipeline as a key.** Rate limits apply per address and per session (the plan's limits per organization apply as for a key); `Idempotency-Key` works the same; every send goes through the same policy. The audit log records the member as the actor (`user`), not a key.
+
+| Role | Scopes the session gets |
+| :--- | :--- |
+| `owner`, `admin` | Every scope |
+| `developer` | `send:tx`, `send:read`, `template:write`, `template:read`, `dns:read`, `dns:write`, `analytics:read`, `suppression:read`, `suppression:write`, `credential:write`, `webhook:read`, `webhook:write`, `member:read`, `usage:read`, `inbox:read`, `inbox:write`, `contact:read`, `contact:write`, `campaign:read`, `campaign:write`, `settings:read` |
+| `marketer` | `send:mkt`, `send:read`, `template:write`, `template:read`, `campaign:draft`, `analytics:read`, `suppression:read`, `suppression:write`, `dns:read`, `member:read`, `usage:read`, `contact:read`, `contact:write`, `campaign:read`, `campaign:write` |
+| `mailbox_user` | `mail:search`, `mail:read`, `mail:draft` |
+
+The table is `roleScopes` in `internal/core/model/identity.go`, the one place that maps roles to scopes (the console's own member endpoints use it too).
 
 ## 2. Conventions
 

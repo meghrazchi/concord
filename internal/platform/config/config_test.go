@@ -178,3 +178,11 @@ func TestValidateWalksPointersAndSkipsUnexported(t *testing.T) {
 	var nilPtr ptrConfig
 	require.NoError(t, config.Load(&nilPtr, config.WithEnvironment(map[string]string{})))
 }
+
+func TestTheSamePortZeroAddressIsAllowedTwice(t *testing.T) {
+	t.Parallel()
+	env := baseEnv()
+	env["CONCORD_HTTP_ADDR"], env["CONCORD_ADMIN_ADDR"] = "127.0.0.1:0", "127.0.0.1:0"
+	var cfg svcConfig
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(env)), "two port-0 listeners never collide")
+}

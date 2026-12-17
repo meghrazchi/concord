@@ -126,6 +126,9 @@ type API struct {
 	campaigns    corev1connect.CampaignServiceClient
 	settings     corev1connect.SettingsServiceClient
 	timeout      time.Duration
+	// consoleToken authenticates the console session forwarded to the core
+	// (empty when the console is off).
+	consoleToken string
 }
 
 // New builds the REST API. It never opens a connection: the core is dialed on
@@ -166,11 +169,13 @@ func New(opts Options) (*API, error) {
 		timeout:      opts.CoreTimeout,
 	}
 	api.routes = api.buildRoutes()
+	consoleOrigin := ""
 	if opts.ConsoleToken != "" {
 		c, err := newConsole(api, httpClient, base, opts.ConsoleToken, opts.ConsoleOrigin, opts.Now)
 		if err != nil {
 			return nil, err
 		}
+		api.consoleToken, consoleOrigin = opts.ConsoleToken, c.origin
 		api.routes = append(api.routes, c.routes()...)
 		if opts.OAuth {
 			c.oauth = corev1connect.NewOAuthServiceClient(httpClient, base)
@@ -193,6 +198,7 @@ func New(opts Options) (*API, error) {
 	var h http.Handler = http.HandlerFunc(api.dispatch)
 	h = bodyLimit(opts.MaxBodyBytes, h)
 	h = rateLimit(opts.RateLimit, opts.Now, h)
+	h = withSessionAuth(consoleOrigin, h)
 	h = recoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
 	h = clientAddress(opts.TrustedProxies, h)
@@ -369,7 +375,7 @@ func call[Req, Resp any](a *API, w http.ResponseWriter, r *http.Request, msg *Re
 	ctx, cancel := context.WithTimeout(r.Context(), a.timeout)
 	defer cancel()
 	req := connect.NewRequest(msg)
-	req.Header().Set(authn.AuthorizationHeader, r.Header.Get(authn.AuthorizationHeader))
+	coreCredentialHeaders(req.Header(), r, a.consoleToken)
 	req.Header().Set(requestIDHeader, requestIDFrom(r.Context()))
 	res, err := rpc(ctx, req)
 	if err != nil {
@@ -379,9 +385,12 @@ func call[Req, Resp any](a *API, w http.ResponseWriter, r *http.Request, msg *Re
 	return res.Msg, true
 }
 
-// authorize rejects a request without a well-formed Bearer header before any
-// core call is made.
+// authorize rejects a request without a well-formed Bearer header (or an
+// accepted console session, see session.go) before any core call is made.
 func authorize(w http.ResponseWriter, r *http.Request) bool {
+	if _, ok := sessionCredentialFrom(r.Context()); ok {
+		return true
+	}
 	if _, err := authn.BearerToken(r.Header); err != nil {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="concord"`)
 		writeProblem(w, r, 0, reason.Unauthenticated, "", "", 0)
