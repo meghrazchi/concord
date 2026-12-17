@@ -73,6 +73,21 @@ Checks, all run by `make web-check` and CI's `web` job: `pnpm lint` (ESLint with
 
 The console calls `/v1/*` with its session cookie. `concord-api` accepts that session on `/v1` only on the console host (`CONCORD_CONSOLE_ORIGIN`), with the CSRF token and the organization in `X-Concord-Org` ([API.md](./API.md#the-console-session)), so run the console and the API behind one host in development.
 
+### Running the staff console
+
+The staff console is a second Next.js static export in [`web-staff/`](../web-staff), a separate app so that its code never ships in the customer console and it is never served from the customer origin ([ADR-007 addenda](./adr/ADR-007-web-ui-react19-vite-pwa-and-mjml.md#addendum-2026-12-16-the-consoles-use-nextjs-as-a-static-export)). It talks only to `concord-api --role=admin` under `/admin/v1` ([API.md §6i](./API.md#6i-staff-console-api)). It has no dev server: the Zero Trust proxy is what gives the backend its identity, so locally `pnpm local` plays that proxy. Start the core and `concord-api --role=admin` as described under [Configuration](#3-configuration) (a roster file with your subject, `CONCORD_ADMIN_ORIGIN=http://localhost:5174`), then:
+
+```bash
+cd web-staff
+pnpm install && pnpm build
+CONCORD_ADMIN_API_URL=http://localhost:8080 \
+CONCORD_ADMIN_DEV_SUBJECT=ada@corp.test \
+CONCORD_ADMIN_INGRESS_TOKEN=<the value the API has> \
+pnpm local        # http://localhost:5174
+```
+
+`pnpm local` serves `out/` with the generated CSP and forwards `/admin/v1` to the API with the subject and ingress headers (override their names with `CONCORD_ADMIN_SUBJECT_HEADER` and `CONCORD_ADMIN_INGRESS_HEADER`). It listens on loopback only and has no authentication of its own. Open the page and use "Start a staff session". The checks are the customer console's: `make web-staff-check` and CI's `web-staff` job (`pnpm lint`, `typecheck`, `test`, `build`, `size`, `e2e` against `web-staff/e2e/mock-server.mjs`, `lighthouse`), with its own size budget in `web-staff/size-baseline.json`. The unit tests read `internal/staffapi/routes.go` and `internal/staff/role.go`, so a menu or permission changed in the backend fails them until the console follows. Menus the core cannot serve show "not available yet".
+
 ### Local stack
 
 The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, Meilisearch, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-scheduler` (runs scheduled sends), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.

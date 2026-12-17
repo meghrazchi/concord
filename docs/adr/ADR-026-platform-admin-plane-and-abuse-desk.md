@@ -35,7 +35,7 @@ The isolation suite includes staff identities (no grant → denied; expired gran
 
 ## Addendum (2026-12-16): the staff console's menus, overrides and domain disputes
 
-**Backend built (2026-12-16), interface not built.** `concord-api --role=admin` serves the staff console's JSON backend over the `AdminService` RPCs that exist ([API.md §6i](../API.md#6i-staff-console-api)); the `web/` interface of the console is not built. Menus without an RPC behind them (Dashboard, Signup review, Abuse cases, IP pools and warmup, Staff and access grants, Audit, the read side of Plans and pricing and Platform defaults, an organization list and detail) are listed in the session response with `backing: none` or `partial`. This is the decision for its layout and for three duties it takes on.
+**Built (2026-12-17), as far as the backend goes.** `concord-api --role=admin` serves the staff console's JSON backend over the `AdminService` RPCs that exist ([API.md §6i](../API.md#6i-staff-console-api)); the interface is `web-staff/`, a separate Next.js static export (pages for settings and overrides, platform defaults, organization suspend, resume, restore and plan, the credits ledger with grant and reversal, domain disputes, and the billing sync; every write asks for a reason and a ticket and a confirmation, destructive ones a typed phrase). Menus without an RPC behind them (Dashboard, Signup review, Abuse cases, IP pools and warmup, Staff and access grants, Audit, the read side of Plans and pricing and Platform defaults, an organization list and detail) are listed in the session response with `backing: none` or `partial`. This is the decision for its layout and for three duties it takes on.
 
 **Menus.** The staff console has these menus:
 
