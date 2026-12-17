@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,14 +84,44 @@ func TestRunAdminReportsAConfigurationError(t *testing.T) {
 
 func TestRunAdminStartsAndStopsCleanly(t *testing.T) {
 	t.Parallel()
-	// The server starts, then shuts down when the context ends.
-	ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer stop()
+	// Literal loopback addresses (no DNS lookup of localhost, which timed out
+	// on a CI runner) and a stop only once the server answers, never on a
+	// timer.
+	publicAddr, adminAddr := freeLoopbackAddr(t), freeLoopbackAddr(t)
 	env := adminEnv(t, map[string]string{
-		"CONCORD_ENV": "dev", "CONCORD_HTTP_ADDR": "127.0.0.1:0", "CONCORD_ADMIN_ADDR": "localhost:0",
+		"CONCORD_ENV": "dev", "CONCORD_HTTP_ADDR": publicAddr, "CONCORD_ADMIN_ADDR": adminAddr,
 		"CONCORD_SHUTDOWN_DRAIN_DELAY": "0s",
 	})
-	assert.Equal(t, service.ExitOK, run(ctx, []string{"--role=admin"}, env))
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	exited := make(chan int, 1)
+	go func() { exited <- run(ctx, []string{"--role=admin"}, env) }()
+
+	require.Eventually(t, func() bool {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+adminAddr+"/livez", http.NoBody)
+		if err != nil {
+			return false
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			return false
+		}
+		_ = response.Body.Close()
+		return response.StatusCode == http.StatusOK
+	}, 10*time.Second, 10*time.Millisecond, "the staff MCP server starts")
+	stop()
+	assert.Equal(t, service.ExitOK, <-exited, "it shuts down cleanly")
+}
+
+// freeLoopbackAddr returns a 127.0.0.1 address with a port that was free a
+// moment ago.
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	return addr
 }
 
 func TestSetupAdminServesOnlyTheStaffMCPEndpoint(t *testing.T) {
