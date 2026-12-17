@@ -63,8 +63,9 @@ func (c *adminConfig) Validate() error {
 }
 
 // runAdmin loads the admin configuration and runs the staff MCP server.
-func runAdmin(ctx context.Context, environ map[string]string) int {
-	prog := service.Program{Name: adminServiceName}
+// prog carries the test hooks (Stdout, OnListening); its name is set here.
+func runAdmin(ctx context.Context, prog service.Program, environ map[string]string) int {
+	prog.Name = adminServiceName
 	var cfg adminConfig
 	opts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": adminServiceName})}
 	if environ != nil {
@@ -77,7 +78,9 @@ func runAdmin(ctx context.Context, environ map[string]string) int {
 	// staff member's confirmation while its response stream is open.
 	srvCfg := server.DefaultConfig()
 	srvCfg.WriteTimeout = 5 * time.Minute
-	if err := service.Run(ctx, service.Options{Config: cfg.Base, ServerConfig: srvCfg, Setup: setupAdmin(cfg)}); err != nil {
+	if err := service.Run(ctx, service.Options{
+		Config: cfg.Base, Logs: prog.Stdout, ServerConfig: srvCfg, Setup: setupAdmin(cfg), OnListening: prog.OnListening,
+	}); err != nil {
 		return service.ExitRuntime
 	}
 	return service.ExitOK

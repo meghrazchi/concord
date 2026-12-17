@@ -113,7 +113,7 @@ func run(ctx context.Context, args []string, environ map[string]string) int {
 		return service.ReportConfigError(service.Program{Name: "concord-mcp"}, err)
 	}
 	if role == roleAdmin {
-		return runAdmin(ctx, environ)
+		return runAdmin(ctx, service.Program{}, environ)
 	}
 	p := service.Program{Name: "concord-mcp"}
 	var cfg Config
