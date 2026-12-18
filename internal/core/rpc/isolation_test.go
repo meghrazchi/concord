@@ -214,6 +214,9 @@ func (s *isolationStack) snapshot(org isolationOrg) string {
 			return invoke(ctx, key, s.inbox.ListMailboxShares, &corev1.ListMailboxSharesRequest{DomainId: domain, MailboxId: mailbox})
 		},
 		func() (any, error) {
+			return invoke(ctx, key, s.credits.ListCreditLedger, &corev1.ListCreditLedgerRequest{})
+		},
+		func() (any, error) {
 			return invoke(ctx, key, s.inbox.ListMailboxDataRequests, &corev1.ListMailboxDataRequestsRequest{DomainId: domain, MailboxId: mailbox})
 		},
 	}
@@ -268,25 +271,27 @@ func newServiceOnlyMux(t *testing.T) *http.ServeMux {
 	}
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
-		Authenticator:        identStubAuth{},
-		ServiceAuthenticator: authenticator(rpc.WorkerService),
-		Delivery:             corev1connect.UnimplementedDeliveryServiceHandler{},
-		DeliveryEvents:       corev1connect.UnimplementedDeliveryEventServiceHandler{},
-		ConsoleAuthenticator: authenticator(rpc.ConsoleService),
-		Identity:             corev1connect.UnimplementedIdentityServiceHandler{},
-		OAuth:                corev1connect.UnimplementedOAuthServiceHandler{},
-		Organization:         corev1connect.UnimplementedOrganizationServiceHandler{},
-		AdminAuthenticator:   authenticator(rpc.AdminService),
-		Admin:                corev1connect.UnimplementedAdminServiceHandler{},
-		EdgeAuthenticator:    authenticator(rpc.EdgeService),
-		Edge:                 corev1connect.UnimplementedEdgeServiceHandler{},
-		Certificate:          corev1connect.UnimplementedCertificateServiceHandler{},
-		ReportsAuthenticator: authenticator(rpc.ReportsService),
-		FeedbackIngest:       corev1connect.UnimplementedFeedbackIngestServiceHandler{},
-		InboxAuthenticator:   authenticator(rpc.InboxService),
-		InboxSync:            corev1connect.UnimplementedInboxSyncServiceHandler{},
-		RelayAuthenticator:   authenticator(rpc.RelayService),
-		Relay:                corev1connect.UnimplementedMailboxRelayServiceHandler{},
+		Authenticator:          identStubAuth{},
+		ServiceAuthenticator:   authenticator(rpc.WorkerService),
+		Delivery:               corev1connect.UnimplementedDeliveryServiceHandler{},
+		DeliveryEvents:         corev1connect.UnimplementedDeliveryEventServiceHandler{},
+		ConsoleAuthenticator:   authenticator(rpc.ConsoleService),
+		Identity:               corev1connect.UnimplementedIdentityServiceHandler{},
+		OAuth:                  corev1connect.UnimplementedOAuthServiceHandler{},
+		Organization:           corev1connect.UnimplementedOrganizationServiceHandler{},
+		AdminAuthenticator:     authenticator(rpc.AdminService),
+		Admin:                  corev1connect.UnimplementedAdminServiceHandler{},
+		EdgeAuthenticator:      authenticator(rpc.EdgeService),
+		Edge:                   corev1connect.UnimplementedEdgeServiceHandler{},
+		Certificate:            corev1connect.UnimplementedCertificateServiceHandler{},
+		ReportsAuthenticator:   authenticator(rpc.ReportsService),
+		FeedbackIngest:         corev1connect.UnimplementedFeedbackIngestServiceHandler{},
+		InboxAuthenticator:     authenticator(rpc.InboxService),
+		InboxSync:              corev1connect.UnimplementedInboxSyncServiceHandler{},
+		RelayAuthenticator:     authenticator(rpc.RelayService),
+		Relay:                  corev1connect.UnimplementedMailboxRelayServiceHandler{},
+		SchedulerAuthenticator: authenticator(rpc.SchedulerService),
+		Scheduler:              corev1connect.UnimplementedSchedulerServiceHandler{},
 	}))
 	return mux
 }

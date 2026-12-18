@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 )
 
@@ -37,6 +38,8 @@ type Deps struct {
 type Service struct {
 	usage ports.UsageStore
 	clock ports.Clock
+	orgs  ports.OrganizationStore
+	plans *plan.Catalog
 }
 
 // New returns the service.
@@ -45,6 +48,48 @@ func New(d Deps) (*Service, error) {
 		return nil, errors.New("usage: Usage and Clock are required")
 	}
 	return &Service{usage: d.Usage, clock: d.Clock}, nil
+}
+
+// WithPlans turns on PlanLimits: orgs reads the organization's plan name and
+// catalog holds the plans. It returns s.
+func (s *Service) WithPlans(orgs ports.OrganizationStore, catalog *plan.Catalog) *Service {
+	s.orgs, s.plans = orgs, catalog
+	return s
+}
+
+// PlanReport is an organization's plan limits and the use so far.
+type PlanReport struct {
+	// Plan is the plan in force; its name is empty for an organization that
+	// predates plans, whose own daily quota applies.
+	Plan plan.Plan
+	// AcceptedToday and AcceptedMonthToDate are the recipients accepted,
+	// as metered so far.
+	AcceptedToday, AcceptedMonthToDate int64
+}
+
+// PlanLimits returns the limits of the principal's organization (scope
+// usage:read). Errors: ErrUnauthenticated, ErrPermissionDenied,
+// ErrUnavailable when plans are not configured.
+func (s *Service) PlanLimits(ctx context.Context, principal model.Principal) (PlanReport, error) {
+	if principal.OrgID == "" {
+		return PlanReport{}, model.ErrUnauthenticated
+	}
+	if !principal.HasScope(model.ScopeUsageRead) {
+		return PlanReport{}, model.ErrPermissionDenied
+	}
+	if s.plans == nil || s.orgs == nil {
+		return PlanReport{}, fmt.Errorf("usage: plans are not configured: %w", model.ErrUnavailable)
+	}
+	org, err := s.orgs.GetOrganization(ctx, principal.OrgID)
+	if err != nil {
+		return PlanReport{}, fmt.Errorf("usage: get organization: %w", err)
+	}
+	totals, err := s.Totals(ctx, principal.OrgID, s.clock.Now())
+	if err != nil {
+		return PlanReport{}, err
+	}
+	resolved, _ := s.plans.For(org)
+	return PlanReport{Plan: resolved, AcceptedToday: totals.Today.Accepted, AcceptedMonthToDate: totals.MonthToDate.Accepted}, nil
 }
 
 // Query selects a usage report. Dates are RFC 3339 full-dates

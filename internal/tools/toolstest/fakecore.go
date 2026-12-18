@@ -27,7 +27,8 @@ import (
 // AllToolScopes are the scopes of every v0.1 tool plus audit:write.
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
-	"inbox:read", "inbox:write", "mail:search",
+	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write", "template:write",
+	"campaign:draft", "campaign:read", "settings:read", "settings:write", "credits:read",
 }
 
 // NewKey returns a new random full key of kind.
@@ -54,6 +55,12 @@ type Core struct {
 	corev1connect.UnimplementedDNSProviderServiceHandler
 	corev1connect.UnimplementedFeedbackServiceHandler
 	corev1connect.UnimplementedInboxServiceHandler
+	corev1connect.UnimplementedScheduleServiceHandler
+	corev1connect.UnimplementedContactServiceHandler
+	corev1connect.UnimplementedTemplateServiceHandler
+	corev1connect.UnimplementedCampaignServiceHandler
+	corev1connect.UnimplementedSettingsServiceHandler
+	corev1connect.UnimplementedCreditServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -80,6 +87,8 @@ type Core struct {
 	Checks  map[string][]*corev1.DNSRecordCheck
 	// Suppressions maps addresses to entries.
 	Suppressions map[string]*corev1.Suppression
+	// Credits backs GetCredits (nil: an empty ledger).
+	Credits *corev1.GetCreditsResponse
 	// Usage backs GetUsage: its days are returned whatever the range, and
 	// its totals are their sum.
 	Usage []*corev1.UsageDay
@@ -102,16 +111,38 @@ type Core struct {
 	// query; SearchQueries records the queries.
 	MailHits      []*corev1.MailHit
 	SearchQueries []string
+	// Schedules back the ScheduleService, newest first.
+	Schedules []*corev1.Schedule
 
-	authCalls     int
-	audits        []*corev1.RecordEventRequest
-	sends         []*corev1.SendMessageRequest
-	applyRequests []*corev1.ApplyDNSPlanRequest
-	rotations     []*corev1.RotateDKIMRequest
-	domainUpdates []*corev1.UpdateDomainRequest
-	inboxWrites   []proto.Message
-	bearers       []string
-	listDomains   int
+	// Contacts and ContactAudiences back the contact tools; ContactUpserts records
+	// the UpsertContact requests.
+	Contacts         []*corev1.Contact
+	ContactAudiences []*corev1.Audience
+	contactUpserts   []proto.Message
+
+	// Campaigns back the CampaignService, newest first; campaignCreates
+	// records the CreateCampaign requests.
+	Campaigns       []*corev1.Campaign
+	campaignCreates []*corev1.CreateCampaignRequest
+
+	// Settings back the SettingsService, by key; settingUpdates and
+	// settingResets record the changes.
+	Settings       map[string]*corev1.Setting
+	settingUpdates []*corev1.UpdateSettingRequest
+	settingResets  []string
+
+	authCalls       int
+	audits          []*corev1.RecordEventRequest
+	sends           []*corev1.SendMessageRequest
+	applyRequests   []*corev1.ApplyDNSPlanRequest
+	rotations       []*corev1.RotateDKIMRequest
+	disputes        []*corev1.OpenDomainDisputeRequest
+	domainUpdates   []*corev1.UpdateDomainRequest
+	inboxWrites     []proto.Message
+	scheduleCreates []*corev1.CreateScheduleRequest
+	bearers         []string
+	validations     []*corev1.ValidateTemplateRequest
+	listDomains     int
 }
 
 // NewCore returns an empty fake core.
@@ -189,6 +220,12 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewDNSProviderServiceHandler(c))
 	mux.Handle(corev1connect.NewFeedbackServiceHandler(c))
 	mux.Handle(corev1connect.NewInboxServiceHandler(c))
+	mux.Handle(corev1connect.NewScheduleServiceHandler(c))
+	mux.Handle(corev1connect.NewContactServiceHandler(c))
+	mux.Handle(corev1connect.NewTemplateServiceHandler(c))
+	mux.Handle(corev1connect.NewCampaignServiceHandler(c))
+	mux.Handle(corev1connect.NewSettingsServiceHandler(c))
+	mux.Handle(corev1connect.NewCreditServiceHandler(c))
 	return mux
 }
 
@@ -575,6 +612,46 @@ func (c *Core) RotateDKIM(_ context.Context, req *connect.Request[corev1.RotateD
 	}), nil
 }
 
+// Disputes returns copies of the recorded OpenDomainDispute requests.
+func (c *Core) Disputes() []*corev1.OpenDomainDisputeRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*corev1.OpenDomainDisputeRequest, len(c.disputes))
+	for i, r := range c.disputes {
+		out[i] = proto.CloneOf(r)
+	}
+	return out
+}
+
+// OpenDomainDispute implements DomainService: it requires dns:write, refuses
+// a name that is already one of the caller's domains (INVALID_ARGUMENT) and
+// answers the same for any other name.
+func (c *Core) OpenDomainDispute(_ context.Context, req *connect.Request[corev1.OpenDomainDisputeRequest]) (*connect.Response[corev1.OpenDomainDisputeResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "dns:write"); err != nil {
+		return nil, err
+	}
+	if req.Msg.GetName() == "" || req.Msg.GetContact() == "" {
+		return nil, reason.Errorf(reason.InvalidArgument, "name and contact are required")
+	}
+	for _, d := range c.Domains {
+		if d.GetName() == req.Msg.GetName() {
+			return nil, reason.Errorf(reason.InvalidArgument, "the name is already your domain")
+		}
+	}
+	c.disputes = append(c.disputes, proto.CloneOf(req.Msg))
+	return connect.NewResponse(&corev1.OpenDomainDisputeResponse{
+		Dispute: &corev1.DomainDispute{
+			Id: "dsp_1", Name: req.Msg.GetName(), Status: corev1.DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_OPEN, CreateTime: timestamppb.New(mustTime()),
+		},
+		Record: &corev1.DNSRecord{
+			Purpose: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_OWNERSHIP, Type: corev1.DNSRecordType_DNS_RECORD_TYPE_TXT,
+			Name: "_concord." + req.Msg.GetName(), Value: "concord-verify=disputetoken", Ttl: 300, Required: true,
+		},
+	}), nil
+}
+
 // ApplyDNSPlans returns copies of the recorded ApplyDNSPlan requests.
 func (c *Core) ApplyDNSPlans() []*corev1.ApplyDNSPlanRequest {
 	c.mu.Lock()
@@ -718,6 +795,7 @@ func (c *Core) GetTLSReportSummary(_ context.Context, req *connect.Request[corev
 func (c *Core) Seed() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.Settings = seedSettings()
 	seededAt := timestamppb.New(mustTime())
 	c.Messages["msg_1"] = &corev1.Message{
 		Id: "msg_1", Stream: corev1.Stream_STREAM_TRANSACTIONAL, From: "app@example.com", Tags: []string{"welcome"},

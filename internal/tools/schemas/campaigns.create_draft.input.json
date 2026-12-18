@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "domain",
+    "audience_id",
+    "template_slug",
+    "from",
+    "idempotency_key"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Campaign name.",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "domain": {
+      "type": "string",
+      "description": "Verified sending domain name or ID.",
+      "minLength": 1,
+      "maxLength": 253
+    },
+    "audience_id": {
+      "type": "string",
+      "description": "Audience ID (aun_...).",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "template_slug": {
+      "type": "string",
+      "description": "Slug of a published marketing template.",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "from": {
+      "type": "string",
+      "description": "From address on the domain.",
+      "minLength": 1,
+      "maxLength": 320
+    },
+    "variables": {
+      "type": "object",
+      "description": "Template variables shared by every recipient; contact attributes win."
+    },
+    "idempotency_key": {
+      "type": "string",
+      "description": "Reuse the same key when retrying.",
+      "minLength": 1,
+      "maxLength": 255
+    }
+  }
+}

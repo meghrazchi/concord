@@ -31,6 +31,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -93,9 +94,15 @@ type Config struct {
 	// Issuer names the service in authenticator apps (default "Concord").
 	Issuer string
 	// ConsoleURL is the console's base URL for links in e-mail (default
-	// "http://localhost:3000").
+	// DefaultConsoleURL).
 	ConsoleURL string
 }
+
+// DefaultConsoleURL is the console's URL when none is configured: the
+// development server (`next dev -p 5173`). It is also the passkey relying
+// party origin, so tests that sign in with a passkey use it instead of a
+// literal.
+const DefaultConsoleURL = "http://localhost:5173"
 
 func (c Config) withDefaults() Config {
 	def := func(d *time.Duration, v time.Duration) {
@@ -118,7 +125,7 @@ func (c Config) withDefaults() Config {
 		c.Issuer = "Concord"
 	}
 	if c.ConsoleURL == "" {
-		c.ConsoleURL = "http://localhost:3000"
+		c.ConsoleURL = DefaultConsoleURL
 	}
 	c.ConsoleURL = strings.TrimRight(c.ConsoleURL, "/")
 	return c
@@ -145,6 +152,9 @@ type Deps struct {
 	Clock ports.Clock
 	// Logger receives operational logs (never addresses, tokens or codes).
 	Logger *slog.Logger
+	// Plans supplies the plan of a new organization (provision.NewOrganization);
+	// nil leaves new organizations without a plan.
+	Plans *plan.Catalog
 	// Rand is the randomness source (default crypto/rand).
 	Rand io.Reader
 	// Spawn runs a background step (token issue and mail of sign-up,

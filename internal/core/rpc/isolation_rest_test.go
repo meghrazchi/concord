@@ -122,6 +122,18 @@ func noArgs(isolationOrg) map[string]string { return nil }
 
 func domainArgs(v isolationOrg) map[string]string { return map[string]string{"id": v.domainID} }
 
+func scheduleArgs(v isolationOrg) map[string]string {
+	return map[string]string{"id": v.scheduleID}
+}
+
+func campaignArgs(v isolationOrg) map[string]string {
+	return map[string]string{"id": v.campaignID}
+}
+
+func settingArgs(isolationOrg) map[string]string {
+	return map[string]string{"key": "sending.daily_quota"}
+}
+
 func mailboxArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.domainID, "mailbox_id": v.mailboxID}
 }
@@ -145,6 +157,7 @@ func restCases() []restCase {
 		// Domains and DNS.
 		restRoute("POST", "/v1/domains", noArgs, denied).answering(http.StatusConflict).withBody(`{"name":"{victim_domain}"}`),
 		restRoute("GET", "/v1/domains", noArgs, scoped),
+		restRoute("POST", "/v1/domain-disputes", noArgs, scoped).withBody(`{"name":"{victim_domain}","contact":"dns admin of {caller}"}`),
 		restRoute("GET", "/v1/domains/{id}", domainArgs, denied),
 		restRoute("PATCH", "/v1/domains/{id}", domainArgs, denied).withBody(`{"paused":true}`),
 		restRoute("DELETE", "/v1/domains/{id}", domainArgs, denied),
@@ -205,10 +218,75 @@ func restCases() []restCase {
 		restRoute("DELETE", "/v1/webhooks/{id}", idArgs(func(v isolationOrg) string { return v.endpointID }), denied),
 		restRoute("GET", "/v1/webhooks/{id}/deliveries", idArgs(func(v isolationOrg) string { return v.endpointID }), denied),
 		restRoute("POST", "/v1/webhooks/deliveries/{id}/replay", idArgs(func(v isolationOrg) string { return v.deliveryID }), denied),
+		// Schedules.
+		restRoute("POST", "/v1/schedules", noArgs, denied).withBody(`{"domain_id":"{victim_domain_id}","kind":"cron","cron_expr":"0 9 * * *","timezone":"UTC","payload":{"from":"ceo@{victim_domain}","recipients":[{"email":"ana@example.org"}],"subject":"x","text":"x"}}`),
+		restRoute("GET", "/v1/schedules", noArgs, scoped),
+		restRoute("GET", "/v1/schedules/{id}", scheduleArgs, denied),
+		restRoute("POST", "/v1/schedules/{id}/pause", scheduleArgs, denied),
+		restRoute("POST", "/v1/schedules/{id}/resume", scheduleArgs, denied),
+		restRoute("DELETE", "/v1/schedules/{id}", scheduleArgs, denied),
+
+		// Campaigns.
+		restRoute("POST", "/v1/campaigns", noArgs, denied).withBody(`{"name":"x","domain_id":"{victim_domain_id}","audience_id":"{victim_audience_id}","template_slug":"{victim_template_slug}","from":"news@{victim_domain}"}`),
+		restRoute("GET", "/v1/campaigns", noArgs, scoped),
+		restRoute("GET", "/v1/campaigns/{id}", campaignArgs, denied),
+		restRoute("PATCH", "/v1/campaigns/{id}", campaignArgs, denied).withBody(`{"name":"hijacked"}`),
+		restRoute("POST", "/v1/campaigns/{id}/schedule", campaignArgs, denied).withBody(`{}`),
+		restRoute("POST", "/v1/campaigns/{id}/pause", campaignArgs, denied),
+		restRoute("POST", "/v1/campaigns/{id}/resume", campaignArgs, denied),
+		restRoute("POST", "/v1/campaigns/{id}/cancel", campaignArgs, denied),
+
+		// Settings: a key names a catalog entry, never another organization's data.
+		restRoute("GET", "/v1/settings", noArgs, scoped),
+		restRoute("GET", "/v1/settings/{key}", settingArgs, scoped),
+		restRoute("PATCH", "/v1/settings/{key}", settingArgs, scoped).withBody(`{"value": 700}`),
 		restRoute("GET", "/v1/usage", noArgs, scoped),
+		restRoute("POST", "/v1/billing/checkout", noArgs, scoped).withBody(`{"plan":"starter"}`),
+		restRoute("POST", "/v1/billing/portal", noArgs, scoped),
+		restRoute("POST", "/v1/billing/credits/checkout", noArgs, scoped).withBody(`{"amount":5000}`),
+		restRoute("GET", "/v1/credits", noArgs, scoped),
+		restRoute("GET", "/v1/credits/ledger", noArgs, scoped),
 		restRoute("GET", "/v1/reputation", noArgs, scoped),
+
+		// Contacts and audiences.
+		restRoute("POST", "/v1/contacts", noArgs, scoped).
+			withBody(`{"email":"new-{caller}@leads.example","provenance":"known","consent":{"source":"signup_form","at":"2026-11-01T10:00:00Z"}}`),
+		restRoute("GET", "/v1/contacts", noArgs, scoped),
+		restRoute("GET", "/v1/contacts/{id}", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
+		restRoute("DELETE", "/v1/contacts/{id}", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
+		restRoute("POST", "/v1/contacts/{id}/confirmation-token", idArgs(func(v isolationOrg) string { return v.contactID }), denied).
+			answering(http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable),
+		restRoute("POST", "/v1/contacts/{id}/confirmation", idArgs(func(v isolationOrg) string { return v.contactID }), denied).
+			withBody(`{"from":"news@{caller}.example"}`).
+			answering(http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable),
+		restRoute("POST", "/v1/contacts/{id}/export", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
+		restRoute("POST", "/v1/contacts/{id}/erase", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
+		restRoute("POST", "/v1/contacts:import", noArgs, scoped).
+			withBody("email,consent_source,consent_at\nnew-{caller}@leads.example,import,2026-11-01\n").withQuery("provenance=known"),
+		restRoute("GET", "/v1/contacts/imports/{id}", idArgs(func(v isolationOrg) string { return v.importID }), denied),
+		restRoute("POST", "/v1/audiences", noArgs, scoped).withBody(`{"name":"new-{caller}","kind":"static"}`),
+		restRoute("GET", "/v1/audiences", noArgs, scoped),
+		restRoute("POST", "/v1/audiences/preview", noArgs, scoped).withBody(`{"filter":{"field":"status","op":"eq","value":"subscribed"}}`),
+		restRoute("GET", "/v1/audiences/{id}", idArgs(func(v isolationOrg) string { return v.audienceID }), denied),
+		restRoute("PATCH", "/v1/audiences/{id}", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"name":"taken-over","kind":"static"}`),
+		restRoute("DELETE", "/v1/audiences/{id}", idArgs(func(v isolationOrg) string { return v.audienceID }), denied),
+		restRoute("POST", "/v1/audiences/{id}/members", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"contact_ids":["{victim_contact_id}"]}`),
+		restRoute("POST", "/v1/audiences/{id}/members/remove", idArgs(func(v isolationOrg) string { return v.audienceID }), denied).withBody(`{"contact_ids":["{victim_contact_id}"]}`),
+		// Templates.
+		restRoute("POST", "/v1/templates", noArgs, scoped).withBody(`{"slug":"new-{caller}","name":"New","subject":"Hi","html":"<p>Hi</p>"}`),
+		restRoute("GET", "/v1/templates", noArgs, scoped),
+		restRoute("POST", "/v1/templates/validate", noArgs, scoped).withBody(`{"subject":"Hi","html":"<p>Hi</p>"}`),
+		restRoute("GET", "/v1/templates/{id}", templateArgs, denied),
+		restRoute("DELETE", "/v1/templates/{id}", templateArgs, denied),
+		restRoute("GET", "/v1/templates/{id}/versions", templateArgs, denied),
+		restRoute("POST", "/v1/templates/{id}/preview", templateArgs, denied).withBody(`{}`),
+		restRoute("POST", "/v1/templates/{id}/versions/{version}/publish", func(v isolationOrg) map[string]string {
+			return map[string]string{"id": v.templateID, "version": "1"}
+		}, denied),
 	}
 }
+
+func templateArgs(v isolationOrg) map[string]string { return map[string]string{"id": v.templateID} }
 
 func shareArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.domainID, "mailbox_id": v.mailboxID, "grantee_mailbox_id": v.granteeID}
@@ -296,7 +374,8 @@ func (c restCase) attack(ctx context.Context, api http.Handler, caller, victim i
 func (c restCase) fill(text string, caller, victim isolationOrg) string {
 	return strings.NewReplacer(
 		"{victim_domain_id}", victim.domainID, "{victim_domain}", victim.domainName,
-		"{victim_email}", victim.email, "{caller}", strings.ToLower(caller.label),
+		"{victim_audience_id}", victim.audienceID, "{victim_template_slug}", victim.promoSlug,
+		"{victim_email}", victim.email, "{victim_contact_id}", victim.contactID, "{caller}", strings.ToLower(caller.label),
 	).Replace(text)
 }
 

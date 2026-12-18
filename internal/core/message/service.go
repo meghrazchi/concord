@@ -70,6 +70,9 @@ type Deps struct {
 	Notify func()
 	// Lint, when set, serves LintMessage (wire the policy engine).
 	Lint ContentLinter
+	// Templates, when set, serves sends by template_slug (wire the
+	// template service). Without it such a send is unavailable.
+	Templates TemplateRenderer
 }
 
 // Service implements the MessageService use cases.
@@ -163,6 +166,11 @@ type canonicalSend struct {
 	Tags     []string `json:"tags"`
 	Stream   string   `json:"stream"`
 	Tracking *bool    `json:"tracking,omitempty"`
+	// Template and Variables stand for the rendered subject and bodies of a
+	// send by template, so replaying a key does not depend on which version
+	// is published when the retry arrives.
+	Template  string         `json:"template,omitempty"`
+	Variables map[string]any `json:"variables,omitempty"`
 }
 
 // SendMessage accepts a structured message. It requires the stream's scope
@@ -176,20 +184,42 @@ func (s *Service) SendMessage(ctx context.Context, req *SendRequest) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	draft, err := compose(req)
+	return s.send(ctx, principal, sourceFor(principal, false), req)
+}
+
+// send composes req and runs the idempotent intake for principal through
+// source. It is the one path of SendMessage and SendScheduled, so both pass
+// every policy gate; a send by template is rendered here first.
+func (s *Service) send(ctx context.Context, principal model.Principal, source model.MessageSource, req *SendRequest) (Result, error) {
+	composing := req
+	if req.TemplateSlug != "" {
+		stream, err := normalizeStream(req.Stream)
+		if err != nil {
+			return Result{}, err
+		}
+		if composing, err = s.renderTemplate(ctx, principal, stream, req); err != nil {
+			return Result{}, err
+		}
+	}
+	draft, err := compose(composing)
 	if err != nil {
 		return Result{}, err
 	}
-	hash, err := hashOf(canonicalSend{
+	canonical := canonicalSend{
 		FromName: draft.fromName, From: draft.from, To: draft.addresses(model.RecipientTo), Cc: draft.addresses(model.RecipientCc),
 		Bcc: draft.addresses(model.RecipientBcc), Subject: draft.subject, Text: draft.text, HTML: draft.html,
 		Headers: draft.headers, Tags: draft.tags, Stream: string(draft.stream), Tracking: draft.tracking,
-	})
+	}
+	if req.TemplateSlug != "" {
+		canonical.Subject, canonical.Text, canonical.HTML = "", "", ""
+		canonical.Template, canonical.Variables = req.TemplateSlug, req.Variables
+	}
+	hash, err := hashOf(canonical)
 	if err != nil {
 		return Result{}, err
 	}
 	in := intake{
-		principal: principal, source: sourceFor(principal, false), stream: draft.stream, key: req.IdempotencyKey, hash: hash,
+		principal: principal, source: source, stream: draft.stream, key: req.IdempotencyKey, hash: hash,
 		from: draft.from, recipients: draft.recipients, subject: draft.subject, tags: draft.tags, tracking: draft.tracking,
 		policy: policy.Input{
 			Principal: principal, Stream: draft.stream, From: draft.from,
@@ -198,6 +228,25 @@ func (s *Service) SendMessage(ctx context.Context, req *SendRequest) (Result, er
 		content: func(id model.MessageID, now time.Time) []byte { return buildMIME(draft, id, now) },
 	}
 	return s.accept(ctx, &in)
+}
+
+// renderTemplate returns req with the subject and bodies of its template
+// rendered. The caller is already authorized for the stream; the result
+// goes through the same validation and policy gates as any other message.
+func (s *Service) renderTemplate(ctx context.Context, principal model.Principal, stream model.Stream, req *SendRequest) (*SendRequest, error) {
+	if s.d.Templates == nil {
+		return nil, fmt.Errorf("message: sending with a template is not configured: %w", model.ErrUnavailable)
+	}
+	if req.Subject != "" || req.Text != "" || req.HTML != "" {
+		return nil, model.Invalid("template_slug", "give template_slug with variables, or subject with text and html, not both")
+	}
+	rendered, err := s.d.Templates.RenderForSend(ctx, principal.OrgID, stream, req.TemplateSlug, req.Variables)
+	if err != nil {
+		return nil, fmt.Errorf("message: template: %w", err)
+	}
+	withContent := *req
+	withContent.Subject, withContent.Text, withContent.HTML = rendered.Subject, rendered.Text, rendered.HTML
+	return &withContent, nil
 }
 
 // GetMessage returns a message of the caller's organization (scope

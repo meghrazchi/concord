@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["dispute", "record"],
+  "properties": {
+    "dispute": {
+      "type": "object",
+      "description": "The dispute.",
+      "properties": {
+        "id": {"type": "string", "description": "Dispute ID (dsp_...)."},
+        "name": {"type": "string", "description": "The disputed domain name."},
+        "status": {"type": "string", "description": "open until Concord staff decide, then transferred or rejected."},
+        "created_at": {"type": "string", "description": "When the dispute was opened (RFC 3339)."}
+      }
+    },
+    "record": {
+      "type": "object",
+      "description": "The ownership record the user publishes as evidence; staff compare it with the registered owner's record. Tell the user to publish it and wait for staff.",
+      "properties": {
+        "purpose": {"type": "string", "description": "ownership."},
+        "type": {"type": "string", "description": "TXT (a CNAME to <token>.<platform verify zone> works as well)."},
+        "name": {"type": "string", "description": "Fully qualified record name (_concord.<domain>)."},
+        "value": {"type": "string", "description": "Expected value."},
+        "priority": {"type": "integer", "description": "0."},
+        "ttl": {"type": "integer", "description": "Suggested TTL in seconds."},
+        "required": {"type": "boolean", "description": "Always true for the ownership record."}
+      }
+    }
+  }
+}

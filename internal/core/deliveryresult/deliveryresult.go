@@ -36,6 +36,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/meghrazchi/concord/internal/core/bounce"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/reputation"
@@ -621,6 +622,9 @@ func (w *writer) flush(ctx context.Context) error {
 	for i := range w.sups {
 		err := w.tx.Suppressions.AddSuppression(ctx, w.org, w.sups[i])
 		if err != nil && !errors.Is(err, model.ErrConflict) {
+			return err //nolint:wrapcheck // wrapped by recordOrg
+		}
+		if err := contact.MoveForSuppression(ctx, w.tx.Contacts, &w.sups[i]); err != nil {
 			return err //nolint:wrapcheck // wrapped by recordOrg
 		}
 	}

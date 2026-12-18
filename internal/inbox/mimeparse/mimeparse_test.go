@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -193,4 +194,26 @@ func TestSanitizeHTML(t *testing.T) {
 		assert.Equal(t, want, mimeparse.SanitizeHTML(in, 1<<20), in)
 	}
 	assert.LessOrEqual(t, len(mimeparse.SanitizeHTML(strings.Repeat("<p>abc</p>", 100), 25)), 25)
+}
+
+// TestSanitizeHTMLIsStable covers inputs the fuzzer found: sanitizing the
+// output again must change nothing, and stray bytes must not shrink it.
+func TestSanitizeHTMLIsStable(t *testing.T) {
+	t.Parallel()
+	for name, in := range map[string]string{
+		"carriage return from a reference": "&#Xd",
+		"carriage return in alt":           "<img alt=\"a&#13;b\" src=\"https://x.example/a.png\">",
+		"invalid UTF-8 past the limit":     strings.Repeat("&", 300) + strings.Repeat("\x80", 4000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out := mimeparse.SanitizeHTML(in, 4096)
+			assert.Equal(t, out, mimeparse.SanitizeHTML(out, 4096), "sanitizing twice changes the output")
+			assert.True(t, utf8.ValidString(out), "the output is valid UTF-8")
+			assert.NotContains(t, out, "\r")
+		})
+	}
+	// Each stray byte becomes U+FFFD (3 bytes), so this output reaches the limit.
+	stray := mimeparse.SanitizeHTML(strings.Repeat("a\x80", 3000), 4096)
+	assert.GreaterOrEqual(t, len(stray), 4096-utf8.UTFMax, "stray bytes must not cut the output far below the limit")
 }

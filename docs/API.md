@@ -20,8 +20,27 @@ Authorization: Bearer concord_live_8f92a1…
 
 - A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, `inbox:credential`, …), an optional domain binding, and an optional `allowed_from` address.
 - The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect at once on the replica that handled it and, through the NATS invalidation bus, within milliseconds on the others (at most 30 s if a message is lost; [runbook](./runbooks/credential-invalidation.md)).
-- The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
+- The console signs in with a session cookie ([§9](#9-console-endpoints)) and calls this API with it; see [the console session](#the-console-session) below. Integrations always use keys.
 - `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
+
+### The console session
+
+The organization console (`web/`) calls `/v1` with its `__Host-concord_session` cookie instead of a key. The rules are strict:
+
+- **Console host only.** The cookie is accepted only when the request's `Host` is the console origin (`CONCORD_CONSOLE_ORIGIN`). On any other host it is ignored and the request needs a key. `/v1/tools` and `/console/v1` are not affected.
+- **No mixing.** A request with an `Authorization` header is an API-key request, exactly as before; the cookie, the CSRF token and the `Origin` are then not looked at.
+- **CSRF.** `POST`, `PUT`, `PATCH` and `DELETE` need an `Origin` header equal to the console origin and the `X-CSRF-Token` of the session (the value `GET /console/v1/session` returns). Otherwise: `403` `UNAUTHORIZED_SCOPE` with a `detail` that names the header. `GET` needs neither.
+- **Organization and role.** The organization is one of the user's memberships: the console names it in `X-Concord-Org` (optional for a user with one membership, `400` `INVALID_ARGUMENT` when it is needed and missing, `404` when the user is not a member). It is never taken from the path or body. The member's role gives the scopes below; a route whose scope the role lacks is `403` `UNAUTHORIZED_SCOPE`. An expired, revoked or unknown session, and a suspended organization, is `401` `UNAUTHENTICATED`.
+- **Same pipeline as a key.** Rate limits apply per address and per session (the plan's limits per organization apply as for a key); `Idempotency-Key` works the same; every send goes through the same policy. The audit log records the member as the actor (`user`), not a key.
+
+| Role | Scopes the session gets |
+| :--- | :--- |
+| `owner`, `admin` | Every scope |
+| `developer` | `send:tx`, `send:read`, `template:write`, `template:read`, `dns:read`, `dns:write`, `analytics:read`, `suppression:read`, `suppression:write`, `credential:write`, `webhook:read`, `webhook:write`, `member:read`, `usage:read`, `inbox:read`, `inbox:write`, `contact:read`, `contact:write`, `campaign:read`, `campaign:write`, `settings:read` |
+| `marketer` | `send:mkt`, `send:read`, `template:write`, `template:read`, `campaign:draft`, `analytics:read`, `suppression:read`, `suppression:write`, `dns:read`, `member:read`, `usage:read`, `contact:read`, `contact:write`, `campaign:read`, `campaign:write` |
+| `mailbox_user` | `mail:search`, `mail:read`, `mail:draft` |
+
+The table is `roleScopes` in `internal/core/model/identity.go`, the one place that maps roles to scopes (the console's own member endpoints use it too).
 
 ## 2. Conventions
 
@@ -33,7 +52,7 @@ Authorization: Bearer concord_live_8f92a1…
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |
 | Versioning | `/v1` changes only for breaking changes. Deprecated endpoints send `Deprecation` and `Sunset` headers for at least 12 months |
-| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` already does (a new code needs no entry) |
+| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` and the webhook event type already do (a new code or event type needs no entry) |
 | Limits | 1 MB JSON body; 50 recipients per send call; 40 MB per attachment upload; 25 MB total message size by default |
 
 ### Errors
@@ -54,10 +73,11 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | HTTP | `reason` (examples) | Retry? |
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
-| 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
-| 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes) | No, change the state first |
+| 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE`, `SETTING_NOT_EDITABLE` (the catalog does not let organizations change the setting, or a staff override is in force) | No |
+| 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
+| 409 | `IDEMPOTENCY_CONFLICT`, `BILLING_BY_INVOICE` (the organization pays by invoice, so there is no Checkout; staff arrange it), `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `DOMAIN_ALREADY_VERIFIED` (the name is already a verified domain of an organization; it never says whose, and the answer is identical for every organization: open a dispute), `DISPUTE_STATE_CONFLICT` (staff only: the dispute is decided already or its evidence does not allow the decision), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `CAMPAIGN_STATE_CONFLICT` (an edit, schedule, pause, resume or cancel the campaign's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
-| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
+| 422 | `BILLING_NOT_ENABLED` (no billing provider or return URL is configured), `PLAN_NOT_PURCHASABLE` (the plan has no price for that interval in `plans.yaml`), `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SETTING_OUT_OF_RANGE` (a setting value outside the plan's allowed range), `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
@@ -105,6 +125,47 @@ curl -s https://api.concord.example/v1/messages/lint \
 
 `verdict` is what the send would get: `pass`, `warn` (sent with a warning) or `reject` (`CONTENT_REJECTED`). `reject_score` depends on the trust tier (5 on probation, 10 otherwise by default). `spam` (Rspamd score, symbols and verdict, possibly `unavailable`) is present only when the external scorer runs for your organization. The same check is `MessageService.LintMessage`, the MCP tool `messages.lint` and `Client.Lint` in `pkg/concord`.
 
+## 3a. Scheduled sends
+
+A schedule sends one message per recipient later, from a verified domain of your organization, on the transactional stream. Each message is sent when its run starts, through the same send path as `POST /v1/send/transactional`: suppression, policy gates, the domain's state and the sending budget all apply **then**, not when the schedule is created. A schedule that was valid when created can therefore be refused later (for example `SUPPRESSED` for a recipient who unsubscribed in between); the refusal is recorded on the schedule, never retried as a different message.
+
+```bash
+curl -s https://api.concord.example/v1/schedules \
+  -H "Authorization: Bearer $CONCORD_API_KEY" \
+  -H "Idempotency-Key: weekly-digest-1" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "domain_id": "dom_01JE…",
+    "kind": "cron",
+    "cron_expr": "0 9 * * 1",
+    "timezone": "Europe/Berlin",
+    "payload": {
+      "from": "news@acme.com",
+      "recipients": [{"email": "ana@example.org"}],
+      "subject": "Your weekly digest",
+      "text": "…"
+    }
+  }'
+# 201 {"id":"sch_01JE…","kind":"cron","status":"active","next_run_at":"2026-12-21T08:00:00Z", …}
+```
+
+| Method and path | Scope | Description |
+|---|---|---|
+| `POST /v1/schedules` | `send:tx` | Create a schedule. `Idempotency-Key` is required; a retry with the same key and body returns the same schedule. |
+| `GET /v1/schedules` | `send:read` | List the organization's schedules, newest first (`limit`, `cursor`; `next_cursor` in the page). Message content is included only by `GET /v1/schedules/{id}`. |
+| `GET /v1/schedules/{id}` | `send:read` | One schedule with its payload and, for `recipient_tz`, its time zone slots. |
+| `POST /v1/schedules/{id}/pause` | `send:tx` | Stop future runs. A run that is in flight is fenced: it stops sending at its next step. Pausing a paused schedule returns it unchanged. |
+| `POST /v1/schedules/{id}/resume` | `send:tx` | Continue. A paused `one_off` or `recipient_tz` schedule more than one hour overdue is refused with `SCHEDULE_STATE_CONFLICT` (sending old mail late is a surprise); create a new one instead. A `cron` schedule resumes at its next slot. |
+| `DELETE /v1/schedules/{id}` | `send:tx` | Cancel. Answers `200` with the schedule (`status: canceled`); canceling a canceled or completed schedule returns it unchanged. |
+
+**Kinds.** `one_off` sends once at `run_at` (an RFC 3339 instant, at most five minutes in the past and at most 366 days ahead). `cron` sends at every match of the five-field `cron_expr` (minute, hour, day of month, month, day of week) evaluated in `timezone`; descriptors such as `@daily` or `@every` and a `TZ=` prefix are refused, because the zone is its own field. `recipient_tz` sends once per recipient time zone when `local_run_at` (`2026-12-20T09:00:00`, no offset) arrives there: each recipient has an optional `timezone` (IANA name) and falls back to the schedule's `timezone` (default `UTC`).
+
+**Time zones.** Wall-clock times are evaluated in the IANA zone, so daylight saving time is handled by fixed rules: a local time that happens twice (clocks go back) runs once, at its first occurrence; a local time that does not exist (clocks go forward) runs at the same distance after the clock change as it was past the missing hour (02:30 on a night that jumps from 02:00 to 03:00 runs at 03:30). A `recipient_tz` schedule has one slot per zone and closes each slot after its run, so a zone is never sent twice. If the local time has already passed in any recipient's zone when you create it (beyond the five-minute grace), the whole schedule is refused with `INVALID_ARGUMENT` on `local_run_at`: no recipient is ever sent at a surprising hour.
+
+**Limits.** At most 100 recipients per schedule, without duplicates, and at most 500 unfinished (`active`, `running` or `paused`) schedules per organization (`INVALID_ARGUMENT` beyond that). `payload` takes `from`, `recipients[]`, `subject` with `text` and/or `html`, `tags` and `tracking` like the send endpoint. `template_slug` with `variables` replaces `subject`, `text` and `html`: the schedule sends the template's published version, rendered by the normal send path when each run starts (so every recipient gets one rendered message through every policy gate, and a template edited and republished before the run is what is sent). `variables` is one object for every recipient (at most 16 KiB); per-recipient variables are not supported. At creation the template must exist, have a published version, be a transactional (or `all`-stream) template and the variables must cover what it needs; otherwise the create is refused with `TEMPLATE_NOT_FOUND`, `TEMPLATE_INVALID` or `TEMPLATE_VARIABLE_MISSING`. A template named in another organization is `TEMPLATE_NOT_FOUND`. If the template is unpublished or deleted before a run, every message of that run is refused: `last_run_outcome` is `failed` with `last_run_reason` `TEMPLATE_NOT_FOUND`, the run is not retried, and a `cron` schedule tries again at its next match.
+
+**Runs and failures.** `status` is `active`, `running` (leased to a scheduler), `paused`, `completed` or `canceled`. After each run `last_run_outcome` is `sent` (every message accepted), `partial`, `failed` (every message refused by a gate; `last_run_reason` names the first reason) or `abandoned`. A run whose send path was unavailable is retried; after five attempts it is `abandoned` and a `cron` schedule moves on to its next slot. A scheduler that crashes or stalls loses its lease after two minutes and another replica continues; the per-recipient idempotency key of a run is derived from the schedule, the due time and the recipient, so a retried run never duplicates a message. `LEASE_STALE` is the internal answer that stops a replaced scheduler; customers never see it.
+
 ## 4. Domains
 
 1. `POST /v1/domains` `{"name":"acme.com"}` → status `pending`.
@@ -112,6 +173,12 @@ curl -s https://api.concord.example/v1/messages/lint \
 3. Verification runs automatically; `POST /v1/domains/{id}/verify` forces a check. The domain becomes `active` when ownership, SPF, DKIM, DMARC, and the return path verify.
 
 Details and the full record list are in [DNS.md](./DNS.md).
+
+A name that another organization has already **verified** is refused: `POST /v1/domains` answers `409 DOMAIN_ALREADY_VERIFIED`, identically whoever has it. A name another organization added but **never verified** is accepted: you get a pending domain of your own with its own token, and when its ownership record verifies the name is yours and the first organization is told ([DNS.md, Domain claiming](./DNS.md#domain-claiming-as-built)). A domain that never becomes `active` within seven days is released (deleted; the owner gets the `domain.released` webhook). The domain object carries `ownership_inherited` (a verified parent domain of your organization satisfies the ownership record) and `paused_reason` (`ownership_lost` when Concord paused the domain because its ownership record was missing for 72 hours; resume it with `PATCH` and `{"paused": false}`).
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/domain-disputes` | `dns:write`, key not bound to a domain | `{"name":"acme.com","contact":"how staff reach you"}`; `201` with `{"id":"dsp_…","name","status":"open","created_at","resolved_at","record"}`. `record` is the ownership record (TXT at `_concord.<name>` with a fresh token; the CNAME form works too) to publish as evidence. Concord staff decide ([OPERATIONS.md](./OPERATIONS.md#resolving-a-domain-dispute-as-built)); `status` becomes `transferred` or `rejected`. The answer is the same for a verified, an unverified and an unknown name. Repeating it for a name with an open dispute returns that dispute; `400 INVALID_ARGUMENT` for a bad name or contact, a name that is already your domain, or ten open disputes. Go SDK `OpenDomainDispute`, `concordctl domains dispute`, tool `domains.dispute_open` |
 
 Pause, resume, switch the DKIM mode of, and delete a domain:
 
@@ -147,7 +214,7 @@ A verified domain can receive mail. Mailboxes, aliases and routes live under the
 | :--- | :--- | :--- |
 | `GET /v1/domains/{id}/inbound` | `inbox:read` | `{"domain_id","enabled","shard","updated_at"}` |
 | `PATCH /v1/domains/{id}/inbound` | `inbox:write` | `{"enabled":true}` turns inbound mail on; `422 DOMAIN_NOT_VERIFIED` unless the domain is verified (`active` or `degraded_dns`). Publish the MX records from the DNS plan before you enable it |
-| `POST /v1/domains/{id}/mailboxes` | `inbox:write` | `{"local_part":"ana","quota_bytes":5368709120,"owner_user_id":"usr_…"}`; `quota_bytes` is 1 MiB to 1 TiB (`0` or absent means 10 GiB), `owner_user_id` is optional. `201`. The mailbox starts with `status` `provisioning` and becomes `active` once the mail server has it, or `failed` with a `status_reason` (retried automatically). `409 ALREADY_EXISTS` when a mailbox or alias already has the address |
+| `POST /v1/domains/{id}/mailboxes` | `inbox:write` | `{"local_part":"ana","quota_bytes":5368709120,"owner_user_id":"usr_…"}`; `quota_bytes` is 1 MiB to 1 TiB (`0` or absent means the plan's `mailboxes.storage_bytes`, 10 GiB for an organization without a plan), `owner_user_id` is optional. `201`. The mailbox starts with `status` `provisioning` and becomes `active` once the mail server has it, or `failed` with a `status_reason` (retried automatically). `409 ALREADY_EXISTS` when a mailbox or alias already has the address; `429 QUOTA_EXCEEDED` (details `key` `mailboxes.max_count` and `limit`) when the organization already has as many mailboxes as its plan allows; an organization without a plan has no limit |
 | `GET /v1/domains/{id}/mailboxes` | `inbox:read` | List mailboxes, newest first (`limit`, `cursor`) |
 | `GET /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:read` | One mailbox |
 | `PATCH /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | Any of `quota_bytes`, `active`, `owner_user_id` (`""` clears the owner), `retention_days` (0 to 3650, `0` keeps mail; concord-inbox deletes older mail from the mail server and the search index); only the fields you send change |
@@ -250,6 +317,7 @@ Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, using the whole `whse
 | `email.opened`, `email.clicked` | Tracking events of a domain that turned tracking on. `data.detail` is `class=human`, `class=likely_bot` or `class=prefetch` (and, for a click, `link=<n>`, the position of the link): a `likely_bot` or `prefetch` open is a machine open, such as Apple Mail Privacy Protection or a link scanner, so do not read it as a person reading the message. The same events are in `GET /v1/messages/{id}/events`. No address of the client, no User-Agent and no URL is in them |
 | `email.inbound_parsed` | An inbound route matched ([INBOX.md](./INBOX.md)) |
 | `domain.verified`, `domain.dns_degraded` | A domain became active (first verification or recovery from drift); a required DNS record stopped matching. `data` has `domain_id`, `domain`, `status` and `previous_status` |
+| `domain.released`, `domain.taken_over`, `domain.ownership_lost` | A domain that never became active was released (deleted) after seven days; another organization proved ownership of the name and took it over, or staff moved it by deciding a dispute; an active domain was paused because its ownership record was missing for 72 hours. `data` has `domain_id` and `domain` and, for the first two, `reason` (`released`, `taken_over` or `transferred`); `domain.ownership_lost` also has `status` and `previous_status` as `domain.verified` does. No event names another organization |
 | `sending.paused`, `sending.resumed` | A circuit breaker opened (sending refused), or left the open state (half-open at a reduced rate, or reset by an operator). `data` has `scope`, `state`, `previous_state`, `cause`, `review_required`, `stream` (not for a volume hold), `domain_id` (domain scope) and, for a pause that ends by itself, `cooldown_until` |
 
 Message events are delivered as soon as the core records them. The tracking, inbound, domain and sending events can be subscribed to now, and are delivered once their producers exist.
@@ -278,6 +346,8 @@ Message events are delivered as soon as the core records them. The tracking, inb
 - `accepted`, `rejected` and `suppressed` count recipients at intake; `accepted` is the unit of the daily send quota. `sent`, `delivered`, `deferred`, `bounced` and `complained` count delivery events, so a recipient deferred twice adds 2 to `deferred`. Intake counts fall on the day the message was accepted, delivery events on the day they happened.
 - Sandbox traffic (`concord_test_` keys, [§7](#7-sandbox)) is not usage: it never appears here and never counts toward quotas or invoices.
 - Days without traffic are omitted. The figures are the durable usage record ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)); they trail live traffic by about one minute.
+
+**Plan and limits.** Every organization has a plan whose limits the quota gate enforces ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md) addendum). A send that would exceed the daily send limit (recipients per UTC day across streams) is refused with `QUOTA_EXCEEDED` (HTTP 429, `Retry-After`; the problem details carry `plan` and `limit`). The ConnectRPC method `UsageService.GetPlanLimits` (scope `usage:read`) returns the plan name, its limits (`daily_sends`, `mailboxes`, `storage_bytes`, `mcp_hourly_budget`, `max_body_retention_days`) and `accepted_today` and `accepted_month_to_date`. Mailbox and storage limits are reported there; they are not enforced yet. A REST route, an SDK method and an MCP tool for it follow the SDK release.
 
 The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
 
@@ -348,6 +418,169 @@ What mailbox providers report about a domain, summed per UTC day, from the DMARC
 `/tls-reports` returns `successful_sessions` and `failed_sessions` in total, and per day the counts by `policy_type` (`sts`, `tlsa`, `no-policy-found`) and `result_type` (`success`, an RFC 8460 failure such as `certificate-expired` or `sts-policy-fetch-error`, or `other`).
 
 The same summaries are `FeedbackService.GetDMARCSummary` / `GetTLSReportSummary` and the MCP tools `deliverability.dmarc_summary` and `deliverability.tls_summary`.
+
+## 6c. Templates
+
+A template is MJML or HTML with [Liquid](https://shopify.github.io/liquid/) placeholders, a stable `slug` and numbered, immutable versions. A send names the slug and gives the values; the Mail Core renders the **published** version and sends the result through the same policy gates as any message. Scopes: `template:read` for the GET endpoints and preview, `template:write` for the rest (developers and marketers have both).
+
+| Method and path | Purpose |
+| :--- | :--- |
+| `POST /v1/templates` | Store the next version of the template with this `slug` (creating it when new). Needs `Idempotency-Key`. `publish: true` also publishes it. `201` with `template`, `version` and `lint`. |
+| `GET /v1/templates` | List templates, newest first (`limit`, `cursor`). |
+| `GET /v1/templates/{id}` | A template with one version: `?version=N`, else the published one, else the newest. |
+| `GET /v1/templates/{id}/versions` | Versions without bodies, newest first. |
+| `POST /v1/templates/{id}/preview` | Render a stored version with `variables` (and `version`). |
+| `POST /v1/templates/validate` | Compile and render a source with sample `variables` and lint it; nothing is stored. |
+| `POST /v1/templates/{id}/versions/{n}/publish` | Make version `n` the one sends use (`Idempotency-Key` required). |
+| `DELETE /v1/templates/{id}` | Delete the template and every version. |
+
+```bash
+curl -s https://api.concord.example/v1/templates \
+  -H "Authorization: Bearer $CONCORD_KEY" -H "Idempotency-Key: tpl-receipt-1" \
+  -d '{"slug":"receipt","name":"Receipt","subject":"Order {{ order_id }}",
+       "html":"<p>Hi {{ name | default: \"there\" }}, your total is {{ total }}.</p>","publish":true}'
+
+curl -s https://api.concord.example/v1/send/transactional \
+  -H "Authorization: Bearer $CONCORD_KEY" -H "Idempotency-Key: order-1042" \
+  -d '{"from":"billing@example.com","to":["ana@example.org"],
+       "template_slug":"receipt","variables":{"order_id":"1042","total":"49.00"}}'
+```
+
+- **Source.** `subject` is required; give exactly one of `mjml` and `html`. MJML is compiled to responsive HTML when the version is stored. `text` is optional and is generated from the HTML when omitted. Each part is at most 256 KiB. At most 500 templates per organization and 1000 versions per template.
+- **Variables.** A version records `required_variables`: the variables it prints or loops over, minus the ones it tests (`{% if x %}`), defaults (`| default:`) or assigns itself. A send that lacks one is refused with `422 TEMPLATE_VARIABLE_MISSING` (the problem names the variables). Values are JSON, at most 16 KiB in total. A preview shows `[name]` for a missing value and lists it in `missing_variables`.
+- **Sandbox.** Liquid runs with no `include`, `render` or file access, a 2 second render timeout, a 1 MiB output cap, loops over at most 500 items nested at most twice, and a cap on filter calls. Anything outside these limits, a syntax error, or MJML that does not compile is `422 TEMPLATE_INVALID` and the detail says where. Values are HTML-escaped in the HTML part (use `| safe` only for markup you trust); `javascript:`, `vbscript:` and `data:` links and `<script>` are refused at render time; the subject is collapsed to one line.
+- **Lint.** Upsert, preview and validate render the content (placeholders for missing values) and score it with the content rules of [DELIVERABILITY.md §3](./DELIVERABILITY.md#3-content-rules-policy-v2). The result has the shape of `POST /v1/messages/lint`. Findings are warnings: they never fail an upsert, and the policy still decides at send time. `lint` is `null` when the scorer is not available.
+- **Publishing.** A new version is a draft. Only the published version is sent; storing a draft never changes what sends do. A send with `template_slug` must leave `subject`, `text` and `html` empty, and a marketing template cannot be used on `/v1/send/transactional`. An unknown slug, or one with nothing published, is `404 TEMPLATE_NOT_FOUND`. The replay of an idempotent send returns the original message even if the template changed or was deleted since; the idempotent request is the slug and the variables, not the rendered content.
+
+The same operations are `TemplateService` in the Mail Core, `Client.UpsertTemplate`, `PreviewTemplate`, `PublishTemplateVersion` and the rest in `pkg/concord`, and the MCP tool `templates.validate`.
+
+## 6d. Contacts and audiences
+
+The contact book holds the people an organization may send marketing mail to. Scopes: `contact:read` (developer and marketer roles) and `contact:write`. Every write is audited and takes an `Idempotency-Key`. Attributes are free-form JSON, at most 16 KB per contact; `timezone` is an IANA name.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/contacts` | `contact:write` | Creates or updates the contact with that `email`. Consent provenance is required: `consent` (`source`, `at`, optional `ip`) and `provenance`, `known` or `unknown`. `known` makes a new contact `subscribed`; `unknown` leaves it `pending` until the person confirms (double opt-in). A suppressed address never becomes subscribed, and a contact that unsubscribed or complained is not resubscribed by an upsert. `200` with the contact, `201` when it is new |
+| `GET /v1/contacts` | `contact:read` | Lists contacts (`status`, `audience_id`, `limit`, `cursor`); a segment audience is evaluated on the fly |
+| `GET /v1/contacts/{id}`, `DELETE /v1/contacts/{id}` | `contact:read`, `contact:write` | Reads or deletes one contact. `404` for another organization's ID |
+| `POST /v1/contacts/{id}/confirmation` | `contact:write` and `send:tx` | Concord sends the double opt-in email of a `pending` contact. Body: `from` (an address on a verified domain of the organization, required) and optionally `template_slug` (a published, non-marketing template, rendered with `confirmation_url` and `confirmation_expires_at`). `Idempotency-Key` is required. It is a transactional message through the normal send path, so the send policy applies and the answer can carry its reasons (`SENDER_NOT_VERIFIED` and others). The email holds `https://<unsubscribe host>/c/<token>` (valid 7 days). At most one email per contact every 10 minutes and five per day: `429 RATE_LIMITED` with `Retry-After`. `202` with `message_id` and `expires_at`; `409` when the contact is not pending, `422 SUPPRESSED` for a suppressed address, `503 UNAVAILABLE` without `CONCORD_UNSUBSCRIBE_SECRETS` and `CONCORD_UNSUBSCRIBE_BASE_URL`. Audited as `contact.confirmation_request` |
+| `POST /v1/contacts/{id}/confirmation-token` | `contact:write` | Returns a signed double opt-in token (valid 7 days) and `expires_at`, for your own confirmation email: put `https://<unsubscribe host>/c/<token>` in it. `503 UNAVAILABLE` when `CONCORD_UNSUBSCRIBE_SECRETS` is not configured |
+| `POST /v1/contacts/{id}/export` | `contact:read` | The access request of a data subject: `{"contact": {...}}` with everything stored about the contact. A `POST` without side effects, because `GET /v1/contacts/{id}/export` would collide with `GET /v1/contacts/imports/{id}` |
+| `POST /v1/contacts/{id}/erase` | `contact:write` | The erasure of a data subject request: deletes the contact and its audience memberships (`204`). The address stays on the suppression list when the person unsubscribed, bounced or complained; a contact in one of those states without a list entry (set through the API) gets one first, so a later import cannot mail the person again. Optional `Idempotency-Key`: a retry with it succeeds, without it a second call is `404`. Audited as `contact.erase` (no address in the audit entry) |
+| `POST /v1/contacts:import` | `contact:write` | The body is the CSV file (`Content-Type: text/csv`, at most 8 MiB), `?provenance=known\|unknown`. Answers `202` with the job and a `Location` header. Header: `email`, `consent_source`, `consent_at` (RFC 3339 or `YYYY-MM-DD`), optional `consent_ip`, `timezone`; other columns become string attributes. The same key and file return the same job |
+| `GET /v1/contacts/imports/{id}` | `contact:write` | Job status: `queued`, `running`, `succeeded`, `failed`, with `total_rows`, `created`, `updated`, `duplicates`, `invalid`, `suppressed`, the first row errors (`row`, `field`, `code`; never the cell value) and `failure_code`. Existing contacts keep their status; suppressed rows are counted, never subscribed |
+| `POST /v1/audiences`, `GET /v1/audiences`, `GET/PATCH/DELETE /v1/audiences/{id}` | `contact:write` / `contact:read` | An audience is `static` (explicit members) or `segment`. A segment stores a `filter`: `{"and":[...]}`, `{"or":[...]}`, `{"not":{...}}` or `{"field","op","value"}` (`in` takes an array). At most depth 5, 50 conditions and 8 KiB |
+| `POST /v1/audiences/{id}/members`, `POST /v1/audiences/{id}/members/remove` | `contact:write` | `{"contact_ids":[...]}` for a static audience |
+| `POST /v1/audiences/preview` | `contact:read` | `{"audience_id"}` or `{"filter"}`: the number of matching contacts and a sample |
+
+The confirmation email is sent on the transactional stream: it answers the person's own sign-up request, carries one link and no promotion, and must reach the inbox even when the marketing stream is paused or throttled ([DELIVERABILITY.md](./DELIVERABILITY.md), [COMPLIANCE.md](./COMPLIANCE.md)). Importing contacts of `unknown` provenance does not send confirmations on its own: call `RequestConfirmation` for each pending contact you want to reach.
+
+Statuses move `pending` to `subscribed`, `unsubscribed`, `bounced` or `complained`; `complained` is final. An unsubscribe (link, one-click or API), a hard bounce and a complaint move the matching contact. Reasons: `INVALID_ARGUMENT` (bad consent, attributes, timezone, filter or CSV header), `NOT_FOUND`, `ALREADY_EXISTS`, `SUPPRESSED` (`409`), `MESSAGE_TOO_LARGE`. The Go SDK has `UpsertContact`, `ImportContacts`, `WaitForImport`, `RequestConfirmation`, `ExportContact` and `EraseContact`; the tools are `contacts.upsert`, `contacts.get`, `contacts.list` and `audiences.list` ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md)).
+
+## 6e. Campaigns
+
+A campaign sends one marketing message, rendered from a published marketing template, to every contact of an audience. Scopes: `campaign:read` (get, list), `campaign:write` (create, update, and with `send:mkt` schedule, pause, resume and cancel) and `campaign:draft` (create and update only: the scope of agent keys, which can prepare a campaign and never send it). The developer, marketer, owner and admin roles hold `campaign:read` and `campaign:write`. Creates take an `Idempotency-Key`.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/campaigns` | `campaign:write` or `campaign:draft` | Creates a `draft`: `name`, `domain_id`, `audience_id`, `template_slug` (a published marketing template, or `all`-stream), `from` (an address on the domain) and optional `variables` (one object for every recipient, at most 16 KiB; a contact's own attributes win). `201`. The domain, audience and template must be the organization's own, otherwise `404` |
+| `GET /v1/campaigns`, `GET /v1/campaigns/{id}` | `campaign:read` | Lists (newest first, `limit`, `cursor`) or reads campaigns with `status`, `failure_reason` and `counts` (`total`, `sent`, `suppressed`, `skipped`) |
+| `PATCH /v1/campaigns/{id}` | `campaign:write` or `campaign:draft` | Changes a draft; absent fields keep their value, `variables` replaces the object. Any other status is `409 CAMPAIGN_STATE_CONFLICT` |
+| `POST /v1/campaigns/{id}/schedule` | `campaign:write` and `send:mkt` | Sends the draft at `send_at` (RFC 3339; absent means now; at most five minutes in the past and one year ahead). The template must still be published and the domain verified: otherwise `TEMPLATE_NOT_FOUND`, `TEMPLATE_INVALID` or `DOMAIN_NOT_VERIFIED`. `scheduled` |
+| `POST /v1/campaigns/{id}/pause`, `/resume`, `/cancel` | `campaign:write` and `send:mkt` | Pause stops before the next batch (a paused campaign keeps its position). Resume continues from it. Cancel is final and recalls nothing already accepted. Repeating the same call succeeds; a finished campaign is `409 CAMPAIGN_STATE_CONFLICT` |
+
+**Statuses.** `draft`, `scheduled` (waiting for its send time), `fanning_out`, `paused` (by a person, or by the campaign itself, see `failure_reason`), `completed`, `canceled` and `failed`.
+
+**How it sends.** The send time is a one-off schedule of the core ([§3a](#3a-scheduled-sends)), so the same fencing token (`lease_epoch`) guarantees one replica works on it at a time. The core reads the audience newest first in batches of 100 and sends one message per contact on the marketing stream through the normal send path, so every policy gate applies to every message: the contact must be `subscribed` with consent (a `pending` contact is counted `skipped`, an unsubscribed, bounced or complained one `suppressed`), the sender domain verified and aligned, and the platform adds the per-recipient RFC 8058 `List-Unsubscribe` headers ([DELIVERABILITY.md §4.6](./DELIVERABILITY.md#46-one-click-unsubscribe-rfc-8058)). A segment audience is evaluated while the campaign runs. The position in the audience and the counters are stored in one transaction per batch and each message's idempotency key is `cmp-<campaign>-<contact>`, so a crash, a pause or a replaced scheduler resumes where it stopped and never sends a contact twice. If the send path answers `QUOTA_EXCEEDED`, `RATE_LIMITED` or `SENDING_PAUSED` the campaign pauses itself with that `failure_reason`; five campaign-wide refusals in a row (template, domain, content, compliance) or a deleted audience (`NOT_FOUND`) fail it. Messages carry the tags `campaign` and `campaign-<id>`.
+
+The same operations are `CampaignService` in the Mail Core, `Client.CreateCampaign`, `UpdateCampaign`, `ScheduleCampaign` and the rest in `pkg/concord`, and the tools `campaigns.create_draft`, `campaigns.get` and `campaigns.list` ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md)); no tool schedules a campaign. Operations: [runbooks/campaigns.md](./runbooks/campaigns.md).
+
+## 6f. Settings
+
+The decision is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md). The catalog is built (registry, layered resolution, REST, SDK, `concordctl`, tools). Registered today: `sending.daily_quota` and `sending.mcp_hourly_budget`, which the policy gates read (the plan limit and the organization's own choice, capped by the plan), the plan-scope entries `mailboxes.max_count` (enforced when a mailbox is created) and `mailboxes.storage_bytes` (the default quota of a new mailbox), `retention.max_body_days`, which is shown but no gate enforces yet, and `security.mfa_required` (true for every organization; staff-only and hidden from organizations; recorded, not enforced, because a second factor belongs to a user and no login or session check reads an organization setting yet). New organizations, domains, plan changes and mailboxes get their defaults from the catalog automatically ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md)). Not built: the domain scope and the console. Plan limits are also read through `UsageService.GetPlanLimits` ([§6](#6-usage)).
+
+A setting has a dotted `key` (for example `sending.daily_quota`), a `category`, a `type`, an allowed `range`, and an effective `value` with its `source`: `default`, `plan`, `organization` or `override`. `source` is an extensible enum ([§2](#2-conventions)).
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/settings` | `settings:read` | The effective values the organization may see, grouped by category, each with `source`, `range` and `editable` (whether the caller may change it). `?category=` filters |
+| `GET /v1/settings/{key}` | `settings:read` | One setting. An unknown key, or one the organization may not see, is `404 NOT_FOUND` |
+| `PATCH /v1/settings/{key}` | `settings:write` | Sets the organization's own value: `{"value": 120}`. Needs the `settings:write` scope (the organization `owner` and `admin` roles hold it; `developer` reads), and the value must be within the plan's range. `{"value": null}` returns to the plan's or the default value |
+
+Problem reasons: `SETTING_OUT_OF_RANGE` (422, the value is outside the plan's allowed range; the problem details carry the range), `SETTING_NOT_EDITABLE` (403, the catalog does not let organizations change this key, or a staff override is in force; the details carry the source) and `INVALID_ARGUMENT` (400, wrong type). A change is audited.
+
+**Staff overrides** are not on the REST API. They are `AdminService` RPCs, called only by the staff console ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)):
+
+- `SetSettingOverride(org_id, key, value, reason, ticket, expire_time, staff_id)`: `reason` and `ticket` are required, `expire_time` is optional (at most a year ahead; an expired override is ignored). An override may exceed the plan's range but never removes a hard rule. It is audited with `actor_type = staff` and the organization sees it in its audit log.
+- `ClearSettingOverride(org_id, key, reason, ticket, staff_id)`: removes it; the value falls back to the next layer.
+- `GetOrganizationSettings(org_id, key?, staff_id)` shows every layer of an organization's settings, and `SetPlatformSetting(key, value, staff_id)` sets or removes the platform value that replaces the built-in default. While an override is in force, `PATCH /v1/settings/{key}` is `SETTING_NOT_EDITABLE`.
+
+The same operations are `SettingsService` in the Mail Core (`ListSettings`, `GetSetting`, `UpdateSetting`, `ResetSetting`), SDK methods in `pkg/concord` (`ListSettings`, `Settings`, `GetSetting`, `UpdateSetting`, `ResetSetting`) and three tools ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#settings-and-credits-tools)): `settings.list` and `settings.get` (risk `read`, scope `settings:read`) and `settings.update` (risk `write`, scope `settings:write`; it sends no mail and every call needs the user's confirmation). **Command line.** `concordctl settings list|get|set|reset` is the organization's command line for the same operations (`set` is `PATCH`, `reset` is `{"value": null}`); it reads `CONCORD_API_KEY` and `CONCORD_API_URL`. Staff use the `concordctl admin` group, which calls `AdminService` as the operator workload: `concordctl admin settings show|override|clear-override|platform-set` (`override` takes `--staff`, `--reason`, `--ticket` and `--expires`). A test, `TestEverySettingsRPCHasACommandAndAToolOrAReason`, fails when a setting or a settings RPC has no command or tool and no written exemption ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md) point 6). The staff RPCs are tools of the separate staff MCP server ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#staff-tools-as-built)) and routes of the staff console API ([§6i](#6i-staff-console-api)).
+
+**Payment methods.** The setting `billing.payment_methods` lists the payment methods the organization may use (`card`, `sepa_debit`, `us_bank_account`, `bank_transfer`, `paypal`, `invoice`; an extensible enum). Organizations read it with `GET /v1/settings/billing.payment_methods` and cannot change it; staff set the platform and plan values and per-organization overrides ([ADR-027 payment methods addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-payment-methods)). Saved methods themselves are managed on the Stripe Customer Portal, never through this API.
+
+Plan and usage information stays on the usage endpoints ([§6](#6-usage)); this section does not repeat it.
+
+## 6g. Billing
+
+Organizations pay on pages Stripe hosts; Concord never sees card data ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-stripe-is-the-billing-provider)). Both endpoints need the `billing:write` scope (owner and admin roles; not grantable to an OAuth client) and return a single-use URL to open in a browser. The plan changes only after Stripe reports the payment, never on the response.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/billing/checkout` | `billing:write` | `{"plan":"growth","interval":"monthly"}` (`interval` is `monthly` or `yearly`, default `monthly`). Returns `{"url":"https://checkout.stripe.com/…"}`. The payment methods are those of `billing.payment_methods` |
+| `POST /v1/billing/portal` | `billing:write` | Returns the Customer Portal `url` where the organization changes its payment methods, reads invoices and cancels |
+
+Problem reasons: `BILLING_NOT_ENABLED` (422), `PLAN_NOT_PURCHASABLE` (422), `BILLING_BY_INVOICE` (409). The SDK has `CreateCheckout` and `CreatePortal`, the CLI `concordctl billing checkout|portal`. There is no MCP tool: a payment page is for a person.
+
+A payment that fails starts a grace period of `billing.payment_grace_days` (default 7), after which the organization moves to the `restricted` plan until a payment succeeds ([OPERATIONS.md](./OPERATIONS.md#syncing-stripe-payment-methods)). Nothing is deleted.
+
+Stripe calls `POST /webhooks/stripe` on the unsubscribe host (the edge role, no API key; the signature is the authentication). The raw body is limited to 256 KiB. `400` means the signature did not verify, `404` the billing driver takes no webhooks, `503` (with `Retry-After`) that Stripe should retry; any other answer is `200` and an already-seen event ID is acknowledged without being applied again.
+
+## 6i. Staff console API
+
+`concord-api --role=admin` serves the staff console's backend ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)) on its own origin and port, behind the Zero Trust connector. It is not part of `/v1/openapi.json` and is not an integration API. It is the only HTTP caller of `AdminService` and holds `CONCORD_ADMIN_TOKEN`; the Mail Core still validates and audits every call.
+
+**Gates, in order; each fails closed.**
+
+1. **Identity.** The connector sets a subject header (`X-Concord-Staff-Subject`) and an ingress secret header (`X-Concord-Ingress-Token`, compared in constant time). A request without the secret is `401 UNAUTHENTICATED`; a subject that is not on the staff roster is `403`. The roster (`CONCORD_ADMIN_ROSTER_FILE`) maps each subject to a staff ID (never an email address) and a role (`support`, `abuse`, `sre`, `admin`) until the core has a `platform_staff` table.
+2. **Session.** `POST /admin/v1/session` (identity only) sets the `concord_staff_session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, HMAC-signed, `CONCORD_ADMIN_SESSION_TTL`, default 2 h) and returns the staff ID, role, permissions, the visible menus and the CSRF token. Every other route needs the cookie and it must belong to the same identity. `GET /admin/v1/session` returns the same view; `DELETE` clears the cookie.
+3. **CSRF.** Every unsafe request needs `Origin` equal to `CONCORD_ADMIN_ORIGIN` and the session's token in `X-Concord-CSRF`.
+4. **Role.** Each route needs one permission; a role without it gets `403 UNAUTHORIZED_SCOPE` before the core is called.
+
+Every write needs `reason` (1 to 200 characters of letters, digits, spaces and `. , ; : ! ? ( ) / _ # + - '`) and `ticket`; both are validated before the call and sent to the core where its RPC has the fields. `SuspendOrganization`, `ResumeOrganization`, `RestoreOrganization` and `SetOrganizationPlan` have no reason or ticket field, so for them the ticket is only in the service's log line. Bodies are JSON, at most 64 KiB, with no unknown fields. Errors are problem documents like the REST API.
+
+| Route | Permission (roles) | RPC |
+| :--- | :--- | :--- |
+| `GET /admin/v1/organizations/{org}/settings?key=` | `admin:read` (all) | `GetOrganizationSettings` |
+| `PUT /admin/v1/organizations/{org}/settings/{key}/override` | `admin:settings.write` (admin) | `SetSettingOverride`: `value`, `reason`, `ticket`, `expires_at?` |
+| `POST /admin/v1/organizations/{org}/settings/{key}/override/clear` | `admin:settings.write` (admin) | `ClearSettingOverride` |
+| `PUT /admin/v1/platform/settings/{key}` | `admin:platform_settings.write` (admin) | `SetPlatformSetting`: `value` (null removes) |
+| `POST /admin/v1/organizations/{org}/suspend` | `admin:org.suspend` (abuse, admin) | `SuspendOrganization`: `code` |
+| `POST /admin/v1/organizations/{org}/resume`, `/restore` | `admin:org.lifecycle` (admin) | `ResumeOrganization`, `RestoreOrganization` |
+| `POST /admin/v1/organizations/{org}/plan` | `admin:org.plan` (admin) | `SetOrganizationPlan`: `plan` |
+| `GET /admin/v1/organizations/{org}/credits` | `admin:read` (all) | `ListOrganizationCreditLedger` |
+| `POST /admin/v1/organizations/{org}/credits/grants` | `admin:credits.write` (admin) | `GrantCredit`: `amount`, `idempotency_key`, `expires_at?` |
+| `POST /admin/v1/organizations/{org}/credits/{entry}/reverse` | `admin:credits.write` (admin) | `ReverseCreditEntry`: `idempotency_key` |
+| `GET /admin/v1/domain-disputes`, `/{dispute}` | `admin:disputes.read` (abuse, admin) | `ListDomainDisputes`, `GetDomainDispute` |
+| `POST /admin/v1/domain-disputes/{dispute}/resolve` | `admin:disputes.resolve` (abuse, admin) | `ResolveDomainDispute`: `decision` |
+| `POST /admin/v1/billing/payment-methods/sync` | `admin:billing.sync` (admin) | `SyncBillingPaymentMethods`: `dry_run` |
+
+Metrics: `concord_staff_requests_total{operation,result}` and `concord_staff_request_duration_seconds{operation}`; no staff, organization or ticket labels. The access log line carries the staff ID, operation, result and request ID. Menus with no RPC behind them are reported in the session view with `backing: none` or `partial`.
+
+## 6h. Credits
+
+**Built (2026-12-16), except `usage` entries and the Stripe customer balance, which are not built yet (`plans.yaml` has prices since 2026-12-16).** The decision is the credits addendum of [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). The organization can read its credits and can never write them.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/credits` | `credits:read` | The balance and the soonest expiry: `{"balance": 2500, "currency": "usd", "next_expiry_at": "…", "next_expiry_amount": 500}`. Amounts are integers in the smallest unit of the currency (cents) |
+| `GET /v1/credits/ledger` | `credits:read` | The read-only history, newest first (`limit`, `cursor`). Each entry has `id`, `kind` (`gift`, `purchase`, `usage`, `expiry` or `reversal`), `amount`, `balance_after`, `actor_type` (`staff`, `system` or `stripe`), `reason`, `reverses` and `created_at`. |
+
+There is no `POST`, `PATCH` or `DELETE` on credits. The one write that touches them is a purchase: `POST /v1/billing/credits/checkout` (scope `billing:write`, body `{"amount": 5000}`, within the catalog settings `billing.credit_purchase_min` and `billing.credit_purchase_max`) returns a Stripe Checkout URL that uses the organization's `billing.payment_methods`. The `purchase` entry is written only on `payment_intent.succeeded` (idempotent on the payment intent), never while pending. A full refund or a dispute writes a `reversal` entry; a payment in another currency than the ledger's is refused (`currency_mismatch` metric) and handled by staff. Staff `AdminService` also has `ListOrganizationCreditLedger`. The `kind` and `actor_type` response enums are `x-extensible-enum`.
+
+**Staff.** `AdminService` has `GrantCredit(organization_id, amount, reason, ticket, expires_at, idempotency_key)` and `ReverseCreditEntry(organization_id, entry_id, reason, ticket, idempotency_key)`. Only the staff `admin` role can call them. A repeated idempotency key returns the first entry. Problem reasons: `CREDIT_GRANT_TOO_LARGE` (422, the amount is above `billing.max_gift_credit_per_grant`) and `CREDIT_ENTRY_NOT_REVERSIBLE` (409, the entry is itself a reversal or was reversed already).
+
+SDK methods: `GetCredits` and `ListCreditLedger`. MCP tool: `credits.get` (risk `read`, scope `credits:read`); no tool writes credits. Command line: `concordctl credits balance|ledger` for the organization, and for staff `concordctl admin credits grant <org_id> --amount … --reason … --ticket … [--expires …]`, `concordctl admin credits reverse <org_id> <entry_id> --reason … --ticket …` and `concordctl admin credits ledger <org_id>`. `grant` and `reverse` require `--reason` and `--ticket`, and the core refuses them to any staff role but `admin`.
 
 ## 7. Sandbox
 
@@ -435,6 +668,8 @@ Passkeys are public-key credentials the user keeps in a platform authenticator, 
 | :--- | :--- | :--- |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /u/{token}` | RFC 8058 one-click unsubscribe. The body must be `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded` or `multipart/form-data`), otherwise `400`. Suppresses the recipient for the token's stream and answers `200` with a short HTML page; a repeat answers the same and changes nothing |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /u/{token}` | A confirmation page whose button posts the one-click form. It never unsubscribes: link scanners and previews follow GET links |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /c/{token}` | A confirmation page whose button posts the double opt-in. It never confirms: link scanners follow GET links |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /c/{token}` | Confirms the contact (`pending` to `subscribed`, with the confirmation time). A repeat answers the same; a forged, expired or foreign token, or a suppressed address, gets a `409` page |
 | `links.<domain>` | `GET /c/{token}` | Click tracking, only for a domain that turned tracking on. `302` to the destination sealed inside the token, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. A malformed, forged, expired or foreign token, or a host that is not `links.` plus the message's domain, gets the uniform `404` and never a redirect. `HEAD` answers `200` and records nothing |
 | `links.<domain>` | `GET /o/{token}` | Open tracking pixel: always a `200` with a 43-byte transparent GIF and `Cache-Control: no-store, no-cache, max-age=0`, even for a token that is not valid (so a broken token reveals nothing) |
 | `mta-sts.<domain>` | `GET /.well-known/mta-sts.txt` | The domain's MTA-STS policy (`text/plain`, `Cache-Control: public, max-age=300` at most), [DNS.md](./DNS.md#mta-sts-as-built) |

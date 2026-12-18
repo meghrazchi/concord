@@ -237,7 +237,7 @@ func (inv *Invoker) run(ctx context.Context, in Invocation, tool Tool, found boo
 	}
 	if tool.Confirmation != nil {
 		if msg := tool.Confirmation(in.Input); msg != "" {
-			if te := confirm(ctx, in, msg); te != nil {
+			if te := confirm(ctx, in, msg, tool.ElicitationOnly); te != nil {
 				return ErrorResult(te)
 			}
 		}
@@ -261,8 +261,8 @@ func (inv *Invoker) run(ctx context.Context, in Invocation, tool Tool, found boo
 
 // confirm enforces the confirmation rule: a client that supports elicitation
 // must get the human's acceptance; otherwise the arguments must carry
-// "confirm": true.
-func confirm(ctx context.Context, in Invocation, msg string) *ToolError {
+// "confirm": true, unless the tool is ElicitationOnly, which is refused.
+func confirm(ctx context.Context, in Invocation, msg string, elicitationOnly bool) *ToolError {
 	if in.Confirmer != nil {
 		switch in.Confirmer.Confirm(ctx, msg) {
 		case ConfirmAccepted:
@@ -277,6 +277,10 @@ func confirm(ctx context.Context, in Invocation, msg string) *ToolError {
 		default:
 			return NewToolError(ReasonInternal, "")
 		}
+	}
+	if elicitationOnly {
+		return NewToolError(ReasonInvalidArgument,
+			"CONFIRMATION_UNSUPPORTED: this change needs the user to confirm it in the client, and this client cannot ask, so nothing was changed. Use a client that supports MCP elicitation.")
 	}
 	var args struct {
 		Confirm bool `json:"confirm"`

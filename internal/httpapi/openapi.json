@@ -157,6 +157,17 @@
         }
       }
     },
+    "/v1/domain-disputes": {
+      "post": {
+        "operationId": "openDomainDispute", "summary": "Dispute a domain name that is registered by another organization (dns:write)",
+        "description": "Use it when a name you own is registered by someone else. It returns a fresh token and the ownership record to publish at `_concord.<name>` as evidence (a TXT record, or the CNAME form of the DNS guide); Concord staff compare it with the registered owner's record and decide. The answer is the same for a verified, an unverified and an unknown name, so a dispute reveals nothing about who has the name. Repeating the call for a name with an open dispute returns that dispute. 400 for a malformed name or contact, a name that is already your domain, or ten open disputes. A key bound to one domain is refused (403).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpenDomainDisputeRequest" } } } },
+        "responses": {
+          "201": { "description": "Dispute opened", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DomainDispute" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/domains/{id}/dns-connection": {
       "post": {
         "operationId": "connectDNSProvider", "summary": "Connect the domain's DNS provider (dns:write)",
@@ -507,6 +518,193 @@
         "responses": { "204": { "description": "Removed" }, "default": { "$ref": "#/components/responses/Problem" } }
       }
     },
+    "/v1/contacts": {
+      "post": {
+        "operationId": "upsertContact",
+        "summary": "Create or update a contact by address (contact:write). Consent provenance is required; a contact whose provenance is not vouched for stays pending until it confirms; a suppressed address is never subscribed.",
+        "parameters": [{ "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertContactRequest" } } } },
+        "responses": {
+          "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Contact" } } } },
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Contact" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listContacts", "summary": "List contacts, newest first (contact:read)",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/ContactStatus" } },
+          { "name": "audience_id", "in": "query", "schema": { "type": "string" }, "description": "Only the members of a static audience, or the contacts a segment audience matches (aun_...)." },
+          { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "A page of contacts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ContactPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts:import": {
+      "post": {
+        "operationId": "importContacts",
+        "summary": "Queue a CSV import (contact:write). The body is the file (text/csv, at most 8 MiB, 100000 rows): a header with email, consent_source and consent_at, optionally consent_ip and timezone; every other column becomes an attribute. Rows are validated by the job.",
+        "parameters": [
+          { "name": "provenance", "in": "query", "schema": { "type": "string", "enum": ["known", "unknown"] }, "description": "known: the caller vouches for every row's consent and rows subscribe; unknown (default): rows stay pending until each address confirms." },
+          { "$ref": "#/components/parameters/OptionalIdempotencyKey" }
+        ],
+        "requestBody": { "required": true, "content": { "text/csv": { "schema": { "type": "string" } } } },
+        "responses": {
+          "202": {
+            "description": "Queued; poll the job",
+            "headers": { "Location": { "schema": { "type": "string" } } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportJob" } } }
+          },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/imports/{id}": {
+      "get": {
+        "operationId": "getImportJob", "summary": "Get the state of an import job (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The job", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportJob" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/{id}": {
+      "get": {
+        "operationId": "getContact", "summary": "Get a contact (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The contact", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Contact" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteContact", "summary": "Delete a contact and its audience memberships (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/contacts/{id}/confirmation-token": {
+      "post": {
+        "operationId": "issueConfirmationToken",
+        "summary": "Issue the double opt-in link token of a pending contact (contact:write), for your own confirmation email: put the token in it as https://<unsubscribe host>/c/<token>. To let Concord send the email, use POST /v1/contacts/{id}/confirmation.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "201": { "description": "The token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmationToken" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/{id}/confirmation": {
+      "post": {
+        "operationId": "requestConfirmation",
+        "summary": "Send the double opt-in confirmation email of a pending contact (contact:write and send:tx). A transactional message through the normal send path: the from address must be on a verified domain of the organization and the send policy applies. It holds the link https://<unsubscribe host>/c/<token>, valid 7 days. At most one email per contact every 10 minutes and five per day (429 RATE_LIMITED with Retry-After). 409 when the contact is not pending, 422 SUPPRESSED for a suppressed address, 503 UNAVAILABLE when confirmation mail is not configured.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RequestConfirmation" } } } },
+        "responses": {
+          "202": { "description": "The email was accepted for sending", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmationSent" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/{id}/export": {
+      "post": {
+        "operationId": "exportContact",
+        "summary": "Export everything stored about a contact: the access request of a data subject (contact:read). 404 for another organization's ID.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The contact", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ContactExport" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/{id}/erase": {
+      "post": {
+        "operationId": "eraseContact",
+        "summary": "Erase a contact and its audience memberships: the erasure of a data subject request (contact:write). The address stays on the suppression list when the person unsubscribed, bounced or complained, so a later import cannot mail them again.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": { "204": { "description": "Erased" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/audiences": {
+      "post": {
+        "operationId": "createAudience", "summary": "Create a static or segment audience (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateAudienceRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Audience" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listAudiences", "summary": "List audiences, newest first (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of audiences", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AudiencePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/audiences/preview": {
+      "post": {
+        "operationId": "previewSegment",
+        "summary": "Count the contacts a segment filter (or a saved audience) selects and sample a few (contact:read)",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewSegmentRequest" } } } },
+        "responses": {
+          "200": { "description": "The count", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SegmentPreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/audiences/{id}": {
+      "get": {
+        "operationId": "getAudience", "summary": "Get an audience (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The audience", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Audience" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateAudience", "summary": "Rename an audience or replace its segment filter; the kind cannot change (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateAudienceRequest" } } } },
+        "responses": {
+          "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Audience" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAudience", "summary": "Delete an audience; its contacts stay (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/audiences/{id}/members": {
+      "post": {
+        "operationId": "addAudienceMembers", "summary": "Add contacts to a static audience (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AudienceMembersRequest" } } } },
+        "responses": {
+          "200": { "description": "How many contacts were new members", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AddedMembers" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/audiences/{id}/members/remove": {
+      "post": {
+        "operationId": "removeAudienceMembers", "summary": "Remove contacts from a static audience (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AudienceMembersRequest" } } } },
+        "responses": {
+          "200": { "description": "How many contacts were members", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RemovedMembers" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/credentials": {
       "post": {
         "operationId": "createCredential", "summary": "Create an API key",
@@ -587,6 +785,266 @@
         }
       }
     },
+    "/v1/templates": {
+      "post": {
+        "operationId": "upsertTemplate", "summary": "Store a template version (template:write)",
+        "description": "Stores the source as the next version of the template with this slug, creating the template when the slug is new. MJML is compiled to HTML; Liquid is checked in a sandbox. A version is a draft until published: `publish: true` does both. The response carries the content lint of the version rendered with placeholder values; findings are warnings and never fail the call. At most 500 templates and 1000 versions per template.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertTemplateRequest" } } } },
+        "responses": {
+          "201": { "description": "The stored version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SavedTemplate" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listTemplates", "summary": "List templates (template:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of templates, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/validate": {
+      "post": {
+        "operationId": "validateTemplate", "summary": "Check a template source without storing it (template:write)",
+        "description": "Compiles the source, renders it with the sample `variables` and lints the result. Nothing is stored. A source that does not compile is `422 TEMPLATE_INVALID`.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidateTemplateRequest" } } } },
+        "responses": {
+          "200": { "description": "The rendered source", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}": {
+      "get": {
+        "operationId": "getTemplate", "summary": "Get a template with one version (template:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "version", "in": "query", "description": "Version number. Default: the published version, or the newest when nothing is published.", "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "The template and the version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplateDetail" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteTemplate", "summary": "Delete a template and all its versions (template:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/templates/{id}/versions": {
+      "get": {
+        "operationId": "listTemplateVersions", "summary": "List a template's versions (template:read)",
+        "description": "Newest first, without the bodies; fetch one with `GET /v1/templates/{id}?version=N`.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of versions", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplateVersionPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}/preview": {
+      "post": {
+        "operationId": "previewTemplate", "summary": "Render a stored version with variables (template:read)",
+        "description": "A required variable that is not given shows as `[name]` and is listed in `missing_variables`. Nothing is stored or sent.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTemplateRequest" } } } },
+        "responses": {
+          "200": { "description": "The rendered message", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}/versions/{version}/publish": {
+      "post": {
+        "operationId": "publishTemplateVersion", "summary": "Make a version the one sends use (template:write)",
+        "description": "Publishing the active version again changes nothing.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "version", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": {
+          "200": { "description": "The template with its new active version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishedTemplate" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns": {
+      "post": {
+        "operationId": "createCampaign", "summary": "Create a campaign draft (campaign:write or campaign:draft)",
+        "description": "A draft names a verified domain, an audience, a published marketing template and a from address. Nothing is sent until the campaign is scheduled, and scheduling needs campaign:write and send:mkt, which an agent credential does not hold.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateCampaignRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listCampaigns", "summary": "List campaigns (campaign:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of campaigns, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CampaignPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}": {
+      "get": {
+        "operationId": "getCampaign", "summary": "Get a campaign with its progress counts (campaign:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateCampaign", "summary": "Update a draft campaign (campaign:write or campaign:draft)",
+        "description": "Only a draft can change. Any other status is refused with 409 CAMPAIGN_STATE_CONFLICT. Fields that are absent keep their value; variables replaces the whole map when present.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateCampaignRequest" } } } },
+        "responses": {
+          "200": { "description": "The updated campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/schedule": {
+      "post": {
+        "operationId": "scheduleCampaign", "summary": "Schedule a draft campaign (campaign:write and send:mkt)",
+        "description": "Creates a one-off schedule for the send time and moves the campaign to scheduled. An empty body or no send_at means now. At send time the campaign fans out to the audience in batches through the normal send path on the marketing stream, so every policy gate applies to every message. A send_at in the past beyond the five-minute grace or beyond the schedule window is refused.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleCampaignRequest" } } } },
+        "responses": {
+          "200": { "description": "The scheduled campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/pause": {
+      "post": {
+        "operationId": "pauseCampaign", "summary": "Pause a campaign (campaign:write and send:mkt)",
+        "description": "Sending stops before the next batch and resumes from the same place. Pausing a paused campaign succeeds; a finished one is refused with 409 CAMPAIGN_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The paused campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/resume": {
+      "post": {
+        "operationId": "resumeCampaign", "summary": "Resume a paused campaign (campaign:write and send:mkt)",
+        "description": "Fan-out continues from where it stopped; recipients already handled are never sent twice. Resuming a running campaign succeeds.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The resumed campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/cancel": {
+      "post": {
+        "operationId": "cancelCampaign", "summary": "Cancel a campaign for good (campaign:write and send:mkt)",
+        "description": "Sending stops before the next batch. Messages already accepted are not recalled. Canceling a canceled campaign succeeds; a completed one is refused with 409 CAMPAIGN_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The canceled campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/schedules": {
+      "post": {
+        "operationId": "createSchedule", "summary": "Schedule a send: once, on a cron expression, or at a local time in each recipient's time zone (send:tx)",
+        "description": "A schedule holds one transactional send (a payload of up to 100 recipients and the content). Each run sends one message per recipient through the normal send path, so every policy gate applies when the schedule runs, not only now. kind one_off takes run_at; kind cron takes a five-field cron_expr evaluated in timezone (a local time that happens twice runs once, a local time that does not exist runs just after the gap); kind recipient_tz takes local_run_at, a wall-clock date and time such as 2026-12-20T09:00:00, and sends each recipient when that time arrives in the recipient's own time zone (payload.recipients[].timezone, default timezone). At most 500 unfinished schedules per organization.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateScheduleRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listSchedules", "summary": "List schedules (send:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of schedules, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SchedulePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/schedules/{id}": {
+      "get": {
+        "operationId": "getSchedule", "summary": "Get a schedule with its time-zone slots (send:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "cancelSchedule", "summary": "Cancel a schedule for good (send:tx)",
+        "description": "A run in progress is stopped before its next message. The schedule stays readable as canceled. Canceling a canceled schedule succeeds; a completed one is refused with 409 SCHEDULE_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The canceled schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/schedules/{id}/pause": {
+      "post": {
+        "operationId": "pauseSchedule", "summary": "Pause a schedule (send:tx)",
+        "description": "A run in progress is stopped before its next message. Pausing a paused schedule succeeds; a finished one is refused with 409 SCHEDULE_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The paused schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/schedules/{id}/resume": {
+      "post": {
+        "operationId": "resumeSchedule", "summary": "Resume a paused schedule (send:tx)",
+        "description": "A cron schedule continues at its next match after now. A one_off or recipient_tz schedule keeps its time and is refused with 409 SCHEDULE_STATE_CONFLICT when that time passed more than an hour ago: create a new schedule instead. Resuming an active schedule succeeds.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The resumed schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/settings": {
+      "get": {
+        "operationId": "listSettings", "summary": "List the organization's settings with their effective values (settings:read)",
+        "description": "Every setting the organization may see, with the layer its value comes from (default, plan, organization or override), the range it may choose from and whether it can be changed now.",
+        "parameters": [
+          { "name": "category", "in": "query", "description": "Keep one category, the first segment of the key, such as sending.", "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "A page of settings in key order", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SettingPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/settings/{key}": {
+      "get": {
+        "operationId": "getSetting", "summary": "Get one setting (settings:read)",
+        "parameters": [{ "$ref": "#/components/parameters/SettingKey" }],
+        "responses": {
+          "200": { "description": "The setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateSetting", "summary": "Set or reset the organization's value of a setting (settings:write)",
+        "description": "A value sets the organization's choice; null removes it, so the plan's value or the default applies again. A value outside the range the plan allows is refused with 422 SETTING_OUT_OF_RANGE, and a setting that staff have overridden, or that organizations may not change, with 403 SETTING_NOT_EDITABLE. Every change is audited.",
+        "parameters": [{ "$ref": "#/components/parameters/SettingKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateSettingRequest" } } } },
+        "responses": {
+          "200": { "description": "The setting with its new effective value", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setting" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/usage": {
       "get": {
         "operationId": "getUsage", "summary": "Metered usage per UTC day and stream (usage:read)",
@@ -598,6 +1056,59 @@
         ],
         "responses": {
           "200": { "description": "The usage of the range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Usage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/billing/checkout": {
+      "post": {
+        "operationId": "createCheckout", "summary": "Open the billing provider's hosted checkout for a plan (billing:write)",
+        "description": "Returns the URL of the billing provider's hosted checkout, where the organization subscribes to a plan or changes it. Concord never sees a card or a bank account: the page is the provider's, and the organization's plan changes only when the provider reports the result. The URL is single-use and expires shortly; open it at once and do not store it. The payment methods offered come from the plan's `billing.payment_methods` setting, or, when staff arranged other terms for the organization, from its own. `422 BILLING_NOT_ENABLED` means this deployment has no hosted billing, `422 PLAN_NOT_PURCHASABLE` that the plan has no price for the interval, and `409 BILLING_BY_INVOICE` that the organization pays by invoice only, which staff arrange. Not an agent action: there is no MCP tool for it.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutRequest" } } } },
+        "responses": {
+          "200": { "description": "The hosted checkout", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingSession" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/billing/portal": {
+      "post": {
+        "operationId": "createPortal", "summary": "Open the billing provider's hosted customer portal (billing:write)",
+        "description": "Returns the URL of the billing provider's hosted customer portal, where the organization adds and removes saved payment methods, picks the default one and reads its invoices. The URL expires shortly; open it at once and do not store it. `422 BILLING_NOT_ENABLED` means this deployment has no hosted billing. Not an agent action: there is no MCP tool for it.",
+        "responses": {
+          "200": { "description": "The hosted portal", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingSession" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/billing/credits/checkout": {
+      "post": {
+        "operationId": "createCreditCheckout", "summary": "Open the billing provider's hosted page to buy credits (billing:write)",
+        "description": "Returns the URL of the billing provider's hosted payment page for a one-time credit purchase. `amount` is in the smallest unit of the organization's ledger currency (cents for USD or EUR) and one credit costs one unit; it must be within the catalog bounds `billing.credit_purchase_min` and `billing.credit_purchase_max` (`400 INVALID_ARGUMENT` otherwise). The organization pays with its effective `billing.payment_methods`. The credits are added to the ledger only when the provider confirms the payment, never while it is pending and never when the page opens; a full refund or a dispute reverses them. The URL is single-use and expires shortly; open it at once and do not store it. `422 BILLING_NOT_ENABLED` means this deployment has no hosted billing and `409 BILLING_BY_INVOICE` that the organization pays by invoice only. Not an agent action: there is no MCP tool for it.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreditCheckoutRequest" } } } },
+        "responses": {
+          "200": { "description": "The hosted payment page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingSession" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/credits": {
+      "get": {
+        "operationId": "getCredits", "summary": "Read the credit balance (credits:read)",
+        "description": "Returns the organization's credit balance, derived from the append-only ledger, and the soonest expiry of unused gift credit. Amounts are integers in the smallest unit of the currency. An organization reads credits and never writes them: gifts and reversals are staff actions, and purchases enter the ledger when the billing provider confirms the payment. MCP tool: `credits.get`.",
+        "responses": {
+          "200": { "description": "The balance", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Credits" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/credits/ledger": {
+      "get": {
+        "operationId": "listCreditLedger", "summary": "List the credit ledger (credits:read)",
+        "description": "Returns the read-only history of credit entries, newest first. An entry is never changed: a correction is a new `reversal` entry that names the entry it cancels in `reverses`.",
+        "parameters": [ { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" } ],
+        "responses": {
+          "200": { "description": "A page of entries, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreditEntryPage" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
       }
@@ -675,6 +1186,7 @@
     "parameters": {
       "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 255 } },
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
+      "SettingKey": { "name": "key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The dotted setting key, such as sending.daily_quota." },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
       "GranteeMailboxId": { "name": "grantee_mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The mailbox that may open the shared mailbox (mbx_...)." },
       "MailboxId": { "name": "mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox ID (mbx_...)." },
@@ -706,7 +1218,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "TRACKING_NOT_READY", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "DOMAIN_ALREADY_VERIFIED", "DISPUTE_STATE_CONFLICT", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "CAMPAIGN_STATE_CONFLICT", "SETTING_OUT_OF_RANGE", "SETTING_NOT_EDITABLE", "BILLING_NOT_ENABLED", "PLAN_NOT_PURCHASABLE", "BILLING_BY_INVOICE", "CREDIT_GRANT_TOO_LARGE", "CREDIT_ENTRY_NOT_REVERSIBLE", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -726,7 +1238,9 @@
           "text": { "type": "string" }, "html": { "type": "string" },
           "headers": { "type": "object", "additionalProperties": { "type": "string" } },
           "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
-          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." }
+          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." },
+          "template_slug": { "type": "string", "description": "Send the published version of this template (`POST /v1/templates`) instead of `subject`, `text` and `html`, which must then be omitted. The template's stream must be transactional. `404 TEMPLATE_NOT_FOUND` when the slug is unknown or nothing is published; `422 TEMPLATE_VARIABLE_MISSING` when `variables` lacks a required value." },
+          "variables": { "type": "object", "description": "Values for the template's placeholders (at most 16 KiB as JSON).", "additionalProperties": true }
         }
       },
       "SendResponse": {
@@ -823,7 +1337,26 @@
           "tracking_enabled": { "type": "boolean", "description": "Whether click and open tracking is on for the domain. Off by default; see `PATCH /v1/domains/{id}`." },
           "tracking_certificate_ready": { "type": "boolean", "description": "Whether the certificate of `links.<domain>` is installed. Concord sets it; tracking can be turned on only while it is true." },
           "bimi_logo_url": { "type": "string", "description": "HTTPS URL of the domain's BIMI logo (SVG Tiny PS); empty when none is set. The DNS plan carries the `default._bimi.<domain>` record only while DMARC is enforced." },
-          "bimi_certificate_url": { "type": "string", "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set." }
+          "bimi_certificate_url": { "type": "string", "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set." },
+          "ownership_inherited": { "type": "boolean", "description": "Whether a verified parent domain of your organization satisfies this domain's ownership record (setting `domains.inherit_parent_ownership`). The other records are still required." },
+          "paused_reason": { "type": "string", "description": "`ownership_lost` when Concord paused the domain because its ownership record was missing for 72 hours; resume it with `PATCH /v1/domains/{id}` (`paused: false`) once the record is back. Empty otherwise." }
+        }
+      },
+      "OpenDomainDisputeRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name", "contact"],
+        "properties": {
+          "name": { "type": "string", "description": "The disputed domain name." },
+          "contact": { "type": "string", "maxLength": 1000, "description": "How Concord staff reach your organization (free text)." }
+        }
+      },
+      "DomainDispute": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["open", "transferred", "rejected"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "resolved_at": { "type": ["string", "null"], "format": "date-time" },
+          "record": { "$ref": "#/components/schemas/DNSRecord", "description": "The ownership record to publish as evidence." }
         }
       },
       "CreatedDomain": {
@@ -1009,6 +1542,152 @@
           "reason": { "$ref": "#/components/schemas/SuppressionReason" }
         }
       },
+      "ContactStatus": { "type": "string", "enum": ["pending", "subscribed", "unsubscribed", "bounced", "complained"] },
+      "Consent": {
+        "type": "object", "required": ["source", "at"],
+        "properties": {
+          "source": { "type": "string", "description": "Where consent was collected: lower-case letters, digits, '_', '.' or '-', at most 64 characters." },
+          "at": { "type": ["string", "null"], "format": "date-time" },
+          "ip": { "type": ["string", "null"] }
+        }
+      },
+      "ConsentRequest": {
+        "type": "object", "additionalProperties": false, "required": ["source", "at"],
+        "properties": {
+          "source": { "type": "string" }, "at": { "type": "string", "format": "date-time", "description": "Not in the future." },
+          "ip": { "type": "string", "description": "IPv4 or IPv6 address the consent came from." }
+        }
+      },
+      "Contact": {
+        "type": "object", "required": ["id", "email", "status", "attributes", "consent"],
+        "properties": {
+          "id": { "type": "string" }, "email": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/ContactStatus" },
+          "attributes": { "type": "object", "additionalProperties": true, "description": "At most 100 keys and 16 KB of JSON." },
+          "timezone": { "type": ["string", "null"], "description": "IANA time zone name." },
+          "consent": { "$ref": "#/components/schemas/Consent" },
+          "double_opt_in_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "ContactPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Contact" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "UpsertContactRequest": {
+        "type": "object", "additionalProperties": false, "required": ["email", "consent"],
+        "properties": {
+          "email": { "type": "string" },
+          "attributes": { "type": "object", "additionalProperties": true },
+          "timezone": { "type": "string" },
+          "consent": { "$ref": "#/components/schemas/ConsentRequest" },
+          "provenance": { "type": "string", "enum": ["known", "unknown"], "description": "known: the caller vouches for the consent and a new contact is subscribed; unknown (default): a new contact stays pending until the address confirms." },
+          "status": { "type": "string", "enum": ["pending", "subscribed", "unsubscribed"], "description": "Optional; subscribed is honoured as pending for unknown provenance." }
+        }
+      },
+      "ConfirmationToken": {
+        "type": "object", "required": ["token", "expires_at"],
+        "properties": { "token": { "type": "string" }, "expires_at": { "type": ["string", "null"], "format": "date-time" } }
+      },
+      "RequestConfirmation": {
+        "type": "object", "additionalProperties": false, "required": ["from"],
+        "properties": {
+          "from": { "type": "string", "description": "Sender, on a verified domain of the organization: addr or Name <addr>." },
+          "template_slug": { "type": "string", "description": "A published, non-marketing template to send instead of the built-in text. Variables: confirmation_url and confirmation_expires_at (RFC 3339)." }
+        }
+      },
+      "ConfirmationSent": {
+        "type": "object", "required": ["message_id", "expires_at"],
+        "properties": { "message_id": { "type": "string" }, "expires_at": { "type": ["string", "null"], "format": "date-time" } }
+      },
+      "ContactExport": {
+        "type": "object", "required": ["contact"],
+        "properties": { "contact": { "$ref": "#/components/schemas/Contact" } }
+      },
+      "ImportRowError": {
+        "type": "object", "required": ["row", "code"],
+        "properties": {
+          "row": { "type": "integer", "description": "1-based line of the file; the header is line 1." },
+          "field": { "type": ["string", "null"] },
+          "code": { "type": "string", "enum": ["invalid_email", "invalid_consent", "invalid_timezone", "invalid_attributes", "malformed_row", "duplicate_email"] }
+        }
+      },
+      "ImportJob": {
+        "type": "object", "required": ["id", "status", "total_rows", "created", "updated", "duplicates", "invalid", "suppressed", "errors"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed"] },
+          "provenance": { "type": "string", "enum": ["known", "unknown"] },
+          "total_rows": { "type": "integer" }, "created": { "type": "integer" }, "updated": { "type": "integer" },
+          "duplicates": { "type": "integer" }, "invalid": { "type": "integer" },
+          "suppressed": { "type": "integer", "description": "Rows whose address is suppressed: stored as unsubscribed, bounced or complained, never subscribed." },
+          "errors": { "type": "array", "items": { "$ref": "#/components/schemas/ImportRowError" }, "description": "The first rejected rows (at most 20)." },
+          "failure_code": { "type": ["string", "null"], "enum": ["missing_columns", "too_many_rows", "file_too_large", "file_unreadable", "no_data", "abandoned", null] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "finished_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "SegmentFilter": {
+        "type": "object", "additionalProperties": true,
+        "description": "A filter tree: {\"and\":[...]}, {\"or\":[...]}, {\"not\":{...}} or a condition {\"field\",\"op\",\"value\"}. Fields: email, status, timezone, consent_source, consent_at, created_at and attributes.<key>. Operators: eq, neq, in, contains, starts_with, gt, gte, lt, lte, exists, missing. At most 5 levels, 50 conditions and 8 KiB."
+      },
+      "Audience": {
+        "type": "object", "required": ["id", "name", "kind"],
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["static", "segment"] },
+          "filter": { "oneOf": [{ "$ref": "#/components/schemas/SegmentFilter" }, { "type": "null" }] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "AudiencePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Audience" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "CreateAudienceRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name", "kind"],
+        "properties": {
+          "name": { "type": "string", "description": "Unique per organization, at most 120 characters." },
+          "kind": { "type": "string", "enum": ["static", "segment"] },
+          "filter": { "$ref": "#/components/schemas/SegmentFilter" }
+        }
+      },
+      "UpdateAudienceRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name"],
+        "properties": {
+          "name": { "type": "string" }, "kind": { "type": "string", "enum": ["static", "segment"] },
+          "filter": { "$ref": "#/components/schemas/SegmentFilter" }
+        }
+      },
+      "AudienceMembersRequest": {
+        "type": "object", "additionalProperties": false, "required": ["contact_ids"],
+        "properties": { "contact_ids": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "type": "string" } } }
+      },
+      "AddedMembers": { "type": "object", "required": ["added"], "properties": { "added": { "type": "integer" } } },
+      "RemovedMembers": { "type": "object", "required": ["removed"], "properties": { "removed": { "type": "integer" } } },
+      "PreviewSegmentRequest": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "audience_id": { "type": "string", "description": "A saved audience; when set, filter is ignored." },
+          "filter": { "$ref": "#/components/schemas/SegmentFilter" }
+        }
+      },
+      "SegmentPreview": {
+        "type": "object", "required": ["count", "sample"],
+        "properties": {
+          "count": { "type": "integer" },
+          "sample": { "type": "array", "items": { "$ref": "#/components/schemas/Contact" }, "description": "Up to five matching contacts." }
+        }
+      },
       "SuppressionCheck": {
         "type": "object", "required": ["suppressed"],
         "properties": {
@@ -1046,7 +1725,7 @@
       },
       "WebhookEventType": {
         "type": "string",
-        "enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "sending.paused", "sending.resumed"]
+        "x-extensible-enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "domain.released", "domain.taken_over", "domain.ownership_lost", "sending.paused", "sending.resumed"]
       },
       "InboundSettings": {
         "type": "object", "required": ["domain_id", "enabled"],
@@ -1286,6 +1965,292 @@
       "WebhookDeliveryPage": {
         "type": "object", "required": ["data", "next_cursor"],
         "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookDelivery" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "Template": {
+        "type": "object", "required": ["id", "slug", "name", "stream", "active_version", "created_at"],
+        "properties": {
+          "id": { "type": "string", "description": "tpl_..." },
+          "slug": { "type": "string", "description": "Stable handle: lowercase letters, digits, `-` and `_`, 1-64 characters, unique per organization." },
+          "name": { "type": "string", "maxLength": 200 },
+          "stream": { "$ref": "#/components/schemas/Stream" },
+          "active_version": { "type": "integer", "description": "Number of the published version; 0 when none is published." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "TemplateVersion": {
+        "type": "object", "required": ["id", "number", "subject", "required_variables", "created_at"],
+        "properties": {
+          "id": { "type": "string", "description": "tpv_..." },
+          "number": { "type": "integer", "minimum": 1 },
+          "subject": { "type": "string", "description": "Liquid subject line." },
+          "mjml": { "type": "string", "description": "MJML source; absent for an HTML template and in version lists." },
+          "html": { "type": "string", "description": "HTML with its Liquid markup (MJML compiled); absent in version lists." },
+          "text": { "type": "string", "description": "Liquid plain-text part, written or generated; absent in version lists." },
+          "required_variables": { "type": "array", "items": { "type": "string" }, "description": "Variables a send must supply." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "UpsertTemplateRequest": {
+        "type": "object", "additionalProperties": false, "required": ["slug", "name", "subject"],
+        "properties": {
+          "slug": { "type": "string", "maxLength": 64 },
+          "name": { "type": "string", "maxLength": 200 },
+          "stream": { "type": "string", "enum": ["transactional", "marketing"], "description": "Stream of a new template; default transactional. An existing template keeps its stream." },
+          "subject": { "type": "string", "maxLength": 998, "description": "Liquid subject line." },
+          "mjml": { "type": "string", "maxLength": 262144, "description": "MJML source. Exactly one of `mjml` and `html` is given." },
+          "html": { "type": "string", "maxLength": 262144, "description": "HTML source. Exactly one of `mjml` and `html` is given." },
+          "text": { "type": "string", "maxLength": 262144, "description": "Liquid plain-text part; generated from the HTML when omitted." },
+          "publish": { "type": "boolean", "description": "Make the new version the published one." }
+        }
+      },
+      "SavedTemplate": {
+        "type": "object", "required": ["template", "version", "lint"],
+        "properties": {
+          "template": { "$ref": "#/components/schemas/Template" },
+          "version": { "$ref": "#/components/schemas/TemplateVersion" },
+          "lint": { "oneOf": [{ "$ref": "#/components/schemas/LintResult" }, { "type": "null" }], "description": "Content lint of the version rendered with placeholder values; null when unavailable. Findings are warnings." }
+        }
+      },
+      "TemplateDetail": {
+        "type": "object", "required": ["template", "version"],
+        "properties": {
+          "template": { "$ref": "#/components/schemas/Template" },
+          "version": { "oneOf": [{ "$ref": "#/components/schemas/TemplateVersion" }, { "type": "null" }] }
+        }
+      },
+      "PublishedTemplate": {
+        "type": "object", "required": ["template"],
+        "properties": { "template": { "$ref": "#/components/schemas/Template" } }
+      },
+      "TemplatePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Template" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "TemplateVersionPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/TemplateVersion" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "PreviewTemplateRequest": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "version": { "type": "integer", "minimum": 1, "description": "Default: the published version, or the newest." },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Values for the placeholders (at most 16 KiB as JSON)." }
+        }
+      },
+      "ValidateTemplateRequest": {
+        "type": "object", "additionalProperties": false, "required": ["subject"],
+        "properties": {
+          "stream": { "type": "string", "enum": ["transactional", "marketing"] },
+          "subject": { "type": "string", "maxLength": 998 },
+          "mjml": { "type": "string", "maxLength": 262144 },
+          "html": { "type": "string", "maxLength": 262144 },
+          "text": { "type": "string", "maxLength": 262144 },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Sample values for the placeholders (at most 16 KiB as JSON)." }
+        }
+      },
+      "TemplatePreview": {
+        "type": "object", "required": ["subject", "html", "text", "required_variables", "missing_variables", "lint"],
+        "properties": {
+          "subject": { "type": "string" }, "html": { "type": "string" }, "text": { "type": "string" },
+          "required_variables": { "type": "array", "items": { "type": "string" } },
+          "missing_variables": { "type": "array", "items": { "type": "string" }, "description": "Required variables that were not given; the preview shows `[name]` for them." },
+          "lint": { "oneOf": [{ "$ref": "#/components/schemas/LintResult" }, { "type": "null" }], "description": "Content lint of the rendered message; null when unavailable. Findings are warnings." }
+        }
+      },
+      "ScheduleKind": { "type": "string", "enum": ["one_off", "cron", "recipient_tz"] },
+      "ScheduleStatus": { "type": "string", "enum": ["active", "running", "paused", "completed", "canceled"] },
+      "ScheduleRunOutcome": { "type": "string", "enum": ["sent", "partial", "failed", "abandoned"], "description": "sent: every message accepted; partial: some refused by a gate; failed: all refused; abandoned: the send path stayed unavailable for five attempts" },
+      "ScheduleRecipient": {
+        "type": "object", "required": ["email"],
+        "properties": {
+          "email": { "type": "string" },
+          "timezone": { "type": "string", "description": "IANA time zone of the recipient (recipient_tz schedules only); empty uses the schedule's time zone" }
+        }
+      },
+      "SchedulePayload": {
+        "type": "object", "required": ["from", "recipients"],
+        "properties": {
+          "from": { "type": "string", "description": "Sender on the schedule's domain, for example \"Acme <news@acme.com>\"" },
+          "recipients": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/components/schemas/ScheduleRecipient" } },
+          "subject": { "type": "string" },
+          "text": { "type": "string" },
+          "html": { "type": "string" },
+          "template_slug": { "type": "string", "description": "Slug of a published transactional template to render at each run, instead of subject, text and html. Refused at creation with TEMPLATE_NOT_FOUND, TEMPLATE_INVALID or TEMPLATE_VARIABLE_MISSING when the template cannot be sent now; a run that finds it unpublished or deleted fails with TEMPLATE_NOT_FOUND" },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Template variables, one object for every recipient (at most 16 KiB); only with template_slug" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "tracking": { "type": "boolean", "description": "Overrides the domain's tracking setting" }
+        }
+      },
+      "ScheduleSlot": {
+        "type": "object", "required": ["timezone", "due_at", "completed_at"],
+        "properties": {
+          "timezone": { "type": "string" },
+          "due_at": { "type": ["string", "null"], "format": "date-time", "description": "When the local time arrives in this zone" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time", "description": "When the zone was sent; null while pending" }
+        }
+      },
+      "CreateScheduleRequest": {
+        "type": "object", "required": ["domain_id", "kind", "payload"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "kind": { "$ref": "#/components/schemas/ScheduleKind" },
+          "run_at": { "type": "string", "format": "date-time", "description": "one_off: the instant; at most a year ahead, at most five minutes in the past" },
+          "cron_expr": { "type": "string", "description": "cron: five fields (minute hour day-of-month month day-of-week); no @ shortcuts, no TZ= prefix" },
+          "local_run_at": { "type": "string", "description": "recipient_tz: wall-clock date and time without an offset, for example 2026-12-20T09:00:00" },
+          "timezone": { "type": "string", "description": "IANA time zone (default UTC): the zone of cron_expr and the default zone of recipients" },
+          "payload": { "$ref": "#/components/schemas/SchedulePayload" }
+        }
+      },
+      "Schedule": {
+        "type": "object",
+        "required": ["id", "domain_id", "kind", "timezone", "status", "next_run_at", "payload", "run_count"],
+        "properties": {
+          "id": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "kind": { "$ref": "#/components/schemas/ScheduleKind" },
+          "cron_expr": { "type": ["string", "null"] },
+          "timezone": { "type": "string" },
+          "local_run_at": { "type": ["string", "null"] },
+          "status": { "$ref": "#/components/schemas/ScheduleStatus" },
+          "next_run_at": { "type": ["string", "null"], "format": "date-time" },
+          "payload": { "$ref": "#/components/schemas/SchedulePayload" },
+          "run_count": { "type": "integer", "format": "int64" },
+          "last_run_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_run_outcome": { "oneOf": [{ "$ref": "#/components/schemas/ScheduleRunOutcome" }, { "type": "null" }] },
+          "last_run_reason": { "type": ["string", "null"], "description": "Reason code of the first message the last run refused" },
+          "slots": { "type": "array", "items": { "$ref": "#/components/schemas/ScheduleSlot" }, "description": "Time-zone slots of a recipient_tz schedule (get only)" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CampaignStatus": { "type": "string", "enum": ["draft", "scheduled", "fanning_out", "paused", "completed", "canceled", "failed"] },
+      "CampaignCounts": {
+        "type": "object", "required": ["total", "sent", "suppressed", "skipped"],
+        "properties": {
+          "total": { "type": "integer", "format": "int64", "description": "Contacts handled so far" },
+          "sent": { "type": "integer", "format": "int64", "description": "Accepted by the send path" },
+          "suppressed": { "type": "integer", "format": "int64", "description": "Unsubscribed, bounced, complained or suppressed" },
+          "skipped": { "type": "integer", "format": "int64", "description": "Not eligible, for example pending confirmation" }
+        }
+      },
+      "CreateCampaignRequest": {
+        "type": "object",
+        "required": ["name", "domain_id", "audience_id", "template_slug", "from"],
+        "properties": {
+          "name": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "audience_id": { "type": "string" },
+          "template_slug": { "type": "string", "description": "Slug of a published marketing template" },
+          "from": { "type": "string", "description": "From address on the domain" },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Template variables shared by every recipient; contact attributes win" }
+        }
+      },
+      "ScheduleCampaignRequest": {
+        "type": "object",
+        "properties": { "send_at": { "type": ["string", "null"], "format": "date-time", "description": "Send time; absent means now" } }
+      },
+      "Campaign": {
+        "type": "object",
+        "required": ["id", "name", "domain_id", "template_slug", "from", "status", "counts"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "audience_id": { "type": ["string", "null"], "description": "Null once the audience is deleted" },
+          "template_slug": { "type": "string" },
+          "from": { "type": "string" },
+          "variables": { "type": "object", "additionalProperties": true },
+          "status": { "$ref": "#/components/schemas/CampaignStatus" },
+          "failure_reason": { "type": ["string", "null"], "description": "Why the campaign paused or failed" },
+          "counts": { "$ref": "#/components/schemas/CampaignCounts" },
+          "schedule_id": { "type": ["string", "null"] },
+          "scheduled_at": { "type": ["string", "null"], "format": "date-time" },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "SettingRange": {
+        "type": "object",
+        "description": "What the organization may choose: min and max for a number or a duration (the plan's value caps max), allowed for an enum, max_length for a string.",
+        "properties": { "min": {}, "max": {}, "allowed": { "type": "array", "items": { "type": "string" } }, "max_length": { "type": "integer" } }
+      },
+      "Setting": {
+        "type": "object", "required": ["key", "category", "description", "type", "value", "source", "plan", "range", "editable", "sensitive"],
+        "properties": {
+          "key": { "type": "string" }, "category": { "type": "string" }, "description": { "type": "string" },
+          "type": { "type": "string", "x-extensible-enum": ["int", "bool", "duration", "enum", "string", "enum_list"] },
+          "value": { "description": "The effective value." },
+          "source": { "type": "string", "enum": ["default", "plan", "organization", "override"] },
+          "plan": { "type": ["string", "null"], "description": "The organization's plan when it sets a value for this setting." },
+          "range": { "$ref": "#/components/schemas/SettingRange" },
+          "editable": { "type": "boolean" }, "sensitive": { "type": "boolean", "description": "A change to a sensitive setting needs confirmation when an agent makes it." }
+        }
+      },
+      "SettingPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Setting" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CheckoutRequest": {
+        "type": "object", "required": ["plan"], "additionalProperties": false,
+        "properties": {
+          "plan": { "type": "string", "maxLength": 64, "description": "The plan name from the catalog, for example growth." },
+          "interval": { "type": "string", "enum": ["monthly", "yearly"], "default": "monthly", "description": "The billing interval." }
+        }
+      },
+      "BillingSession": {
+        "type": "object", "required": ["url"],
+        "properties": { "url": { "type": "string", "format": "uri", "description": "The provider's hosted page. Single-use and short-lived." } }
+      },
+      "CreditCheckoutRequest": {
+        "type": "object", "required": ["amount"], "additionalProperties": false,
+        "properties": { "amount": { "type": "integer", "format": "int64", "minimum": 1, "description": "The amount to buy in the smallest unit of the ledger currency; one credit costs one unit." } }
+      },
+      "Credits": {
+        "type": "object", "required": ["balance", "currency", "next_expiry_at", "next_expiry_amount"],
+        "properties": {
+          "balance": { "type": "integer", "format": "int64", "description": "The balance in the smallest unit of the currency, derived from the ledger." },
+          "currency": { "type": "string", "description": "Lower-case ISO 4217 code, for example usd." },
+          "next_expiry_at": { "type": ["string", "null"], "format": "date-time", "description": "When the soonest expiring gift expires; null when none does." },
+          "next_expiry_amount": { "type": "integer", "format": "int64", "description": "How much expires then; 0 when none does." }
+        }
+      },
+      "CreditEntry": {
+        "type": "object", "required": ["id", "kind", "amount", "balance_after", "currency", "actor_type", "reason", "reverses", "expires_at", "created_at"],
+        "properties": {
+          "id": { "type": "string", "description": "Entry ID (cre_...)." },
+          "kind": { "type": "string", "x-extensible-enum": ["gift", "purchase", "usage", "expiry", "reversal"], "description": "What the entry is. New kinds may be added: treat an unknown one as informational." },
+          "amount": { "type": "integer", "format": "int64", "description": "Signed, in the smallest unit of the currency; negative takes credit." },
+          "balance_after": { "type": "integer", "format": "int64", "description": "The balance after this entry." },
+          "currency": { "type": "string" },
+          "actor_type": { "type": "string", "x-extensible-enum": ["staff", "system", "stripe"], "description": "Who wrote the entry." },
+          "reason": { "type": "string", "description": "Why a gift or reversal was made; never personal data." },
+          "reverses": { "type": ["string", "null"], "description": "The entry a reversal cancels." },
+          "expires_at": { "type": ["string", "null"], "format": "date-time", "description": "When a gift's unused amount expires." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CreditEntryPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/CreditEntry" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "UpdateSettingRequest": {
+        "type": "object", "required": ["value"], "additionalProperties": false,
+        "properties": { "value": { "description": "The new value, or null to remove the organization's value." } }
+      },
+      "CampaignPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Campaign" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "SchedulePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Schedule" } }, "next_cursor": { "type": ["string", "null"] } }
       },
       "UsageCounters": {
         "type": "object",

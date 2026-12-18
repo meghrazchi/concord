@@ -146,6 +146,9 @@ func TestConfigValidation(t *testing.T) {
 			"CONCORD_BLOB_DRIVER",
 		},
 		"negative reconcile interval": {map[string]string{"CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL": "-1h"}, "CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL"},
+		"bad ownership zone":          {map[string]string{"CONCORD_DNS_OWNERSHIP_ZONE": "not a zone"}, "CONCORD_DNS_OWNERSHIP_ZONE"},
+		"single label ownership zone": {map[string]string{"CONCORD_DNS_OWNERSHIP_ZONE": "verify"}, "CONCORD_DNS_OWNERSHIP_ZONE"},
+		"negative ownership loss":     {map[string]string{"CONCORD_DNS_OWNERSHIP_LOSS_AFTER": "-1h"}, "CONCORD_DNS_OWNERSHIP_LOSS_AFTER"},
 		"negative reconcile concurrency": {
 			map[string]string{"CONCORD_DNS_RECONCILE_CONCURRENCY": "-2"}, "CONCORD_DNS_RECONCILE_CONCURRENCY",
 		},

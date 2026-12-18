@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 )
@@ -162,15 +163,21 @@ func (s *Service) record(ctx context.Context, tx ports.Stores, token Token, requ
 	if err != nil {
 		return false, fmt.Errorf("suppression id: %w", err)
 	}
-	err = tx.Suppressions.AddSuppression(ctx, token.OrgID, model.Suppression{
+	suppression := model.Suppression{
 		ID: model.NewSuppressionID(sid), OrgID: token.OrgID, Email: email, Reason: model.SuppressUnsubscribed,
 		Stream: token.Stream, Detail: Detail, CreatedAt: now,
-	})
+	}
+	err = tx.Suppressions.AddSuppression(ctx, token.OrgID, suppression)
 	if errors.Is(err, model.ErrConflict) {
 		// A concurrent request for the same recipient won the race.
 		return true, nil
 	}
 	if err != nil {
+		return false, err //nolint:wrapcheck // wrapped by Unsubscribe
+	}
+	// The contact book follows the list: a contact of this address is no
+	// longer subscribed. An unknown address changes nothing.
+	if err := contact.MoveForSuppression(ctx, tx.Contacts, &suppression); err != nil {
 		return false, err //nolint:wrapcheck // wrapped by Unsubscribe
 	}
 	eid, err := s.d.IDs.NewUUID()

@@ -111,6 +111,7 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `dkim-rotation.md` | `ConcordDKIMRotationFailing`, `ConcordDKIMRotationPublishFailing` |
 | `delegated-dkim.md` | `ConcordDelegatedDKIMPublishFailing` |
 | `background-jobs.md` | `ConcordReputationErrors`, `ConcordBodyPurgeFailing`, `ConcordOrganizationPurgeFailing`, `ConcordUsageMeteringFailing` |
+| `billing-export.md` | `ConcordBillingExportFailing`, `ConcordBillingExportStalled`, `ConcordBillingReconciliationDrift`: usage records not reaching the billing provider, or the ledger differing from `usage_daily` |
 | `feedback-reports.md` | `ConcordFeedbackReportsDropped`: report addresses whose token does not match |
 | `unsubscribe-failing.md` | `ConcordUnsubscribeFailing`: one-click unsubscribe not recorded |
 | `service-down.md` | `ConcordServiceDown`, `ConcordServiceTargetsMissing`, `ConcordInstanceDown`, `ConcordDeploymentReplicasUnavailable`, `ConcordPodRestarting` |
@@ -143,6 +144,16 @@ With `CONCORD_DISPATCH_DRIVER=nats` ([ADR-004](./adr/ADR-004-fair-share-queuing-
 The core creates or updates the three streams at startup. It refuses to change a stream whose retention or storage differs (that needs a migration by hand: drain, delete, restart the core). Signals: `concord_outbox_dispatches_total` (publishing), `concord_worker_deliveries_total{stream,outcome}`, `concord_worker_delivery_duration_seconds`, `concord_worker_inflight`, consumer lag per stream, and `CONCORD_DLQ` message count. An `exhausted` dead letter means the core never bounced its pending recipients, so no customer webhook was sent for them: alert on any growth of the `CONCORD_DLQ` message count and on `concord_worker_deliveries_total{outcome="exhausted"}`. Once the cause is fixed, replay with `concord-worker dlq-replay` (same environment as the worker; `-lane tx|mkt`, `-reason exhausted|rejected|any` with `exhausted` the default, `-limit N`, `-dry-run`). Replayed entries start again at attempt 1, and delivery skips recipients that already have an outcome. Each replay publish carries its own `Nats-Msg-Id`, so rerunning an interrupted replay does not enqueue an entry twice.
 
 `DeliveryService` calls may take up to 5 minutes (`mailq.MaxDeliverCallTimeout`). The core serves that route with its own write deadline instead of the server-wide 30-second `WriteTimeout`. It stops the SMTP transaction ahead of the caller's deadline, and it records the outcome even when the caller has already gone, so a slow relay cannot cause a duplicate send.
+
+### Scheduled sends
+
+Schedules (`/v1/schedules`, [API.md §3a](./API.md#3a-scheduled-sends)) are rows in PostgreSQL that the core owns; `concord-scheduler` only asks for the ones that are due and runs them. The core leases a due schedule to one scheduler for `2m` and returns a fencing token, the schedule's `lease_epoch`. Every call that changes the schedule (`ExecuteScheduleRun`, `RenewScheduleLease`, completing a run) must name that epoch, and the store applies it only when the epoch is still current and the schedule is still `running`. A scheduler that stalled past its lease, or whose schedule was paused or canceled meanwhile, is answered `LEASE_STALE` and changes and sends nothing. As a second line, the run takes a lock on the schedule in the rate-limit Valkey (`30s`, renewed with the lease, owner = epoch); a lock held by another epoch is also `LEASE_STALE`, and a Valkey outage only logs a warning (the epoch check still fences). Each message of a run carries the idempotency key `sch-<schedule>-<due time>-<hash of zone and recipient>`, so a run repeated after a crash never duplicates a message, and a run completed twice is a no-op (`completed_epoch`).
+
+- **Misfire policy.** After an outage a `cron` schedule runs once for the missed slots, then continues at its next slot after the later of now and its due time; it never fires a burst. A `one_off` or `recipient_tz` slot runs late. After five claims that ended `UNAVAILABLE` a run is `abandoned` (`ConcordScheduleRunsAbandoned`).
+- **Sizing.** Each replica runs `CONCORD_SCHEDULER_CONCURRENCY` runs; two replicas are the floor for availability, not capacity. A run sends through the normal path, so the sending budget and every policy gate apply at run time.
+- **Secret.** `CONCORD_SCHEDULER_TOKEN`: OpenBao `concord/shared/service-tokens` key `scheduler`, synced into the core's Secret `concord-core-service-tokens` and the scheduler's `concord-scheduler-token`. Create the key **before** the first deploy of the core with this change (its ExternalSecret needs it), and rotate it by changing it in OpenBao and bumping `secretsRevision` of both charts in one pull request.
+- **Campaigns.** A campaign's send time is one of these schedules; its fan-out runs on the core as the schedule run. Signals `concord_core_campaign_{recipients,runs}_total`, `concord_core_campaign_{start_lag,batch}_seconds`; alerts in `deploy/observability/rules/alerts/concord-campaigns.yaml`, runbook [campaigns.md](./runbooks/campaigns.md).
+- **Signals and runbook.** `concord_scheduler_{polls,claims,runs,stale_lease}_total`, `concord_scheduler_start_lag_seconds`, `concord_scheduler_runs_active`, and on the core `concord_core_schedule_{claims,runs,stale_lease}_total` and `concord_core_schedule_start_lag_seconds`; alerts in `deploy/observability/rules/alerts/concord-scheduler.yaml`, runbook [scheduler.md](./runbooks/scheduler.md).
 
 ### Workload identity
 
@@ -289,6 +300,7 @@ The edge role of concord-api (`edge.enabled` in its chart, the `concord-api-edge
 | Stalwart administrator (`CONCORD_STALWART_SECRET`) | Stalwart, concord-inbox-reconciler | OpenBao `concord/shared/stalwart` key `admin_secret`. Change it, then bump `secretsRevision` in `concord-inbox.values.yaml` (it rolls both workloads) together with Stalwart's. Until both run on the new value the reconciler reports `auth` errors and changes wait; mail flow is unaffected |
 | Webmail master secret (`CONCORD_WEBMAIL_MASTER_SECRET`) | Stalwart, concord-api | OpenBao `concord/shared/stalwart` key `webmail_master_secret`: the secret of a Stalwart master user made for the webmail JMAP proxy alone (`CONCORD_WEBMAIL_MASTER_USER`), apart from `concord-inbox`'s. It can open any mailbox, so only the proxy holds it. Add the new user or secret in Stalwart, update OpenBao, bump `secretsRevision` in `concord-api.values.yaml`, then remove the old one. Until both run on it the proxy answers `502` and users see webmail fail; mail flow is unaffected ([webmail-proxy.md](./runbooks/webmail-proxy.md)) |
 | Edge token (`CONCORD_EDGE_TOKEN`) | concord-core, the edge | OpenBao `concord/shared/service-tokens` key `edge`, synced into the core's and the edge's Secrets by ESO. Change it there, then bump `secretsRevision` in both charts' environment values in one pull request. In between the edge answers `503` (never `404`), and mailbox providers retry a one-click POST later |
+| Scheduler token (`CONCORD_SCHEDULER_TOKEN`) | concord-core, concord-scheduler | OpenBao `concord/shared/service-tokens` key `scheduler`, synced into both Secrets by ESO. Change it there, then bump `secretsRevision` in both charts' environment values in one pull request. In between the scheduler's claims fail (`UNAUTHENTICATED`) and scheduled sends wait; nothing is lost, the next claim after the roll runs what is due (a cron schedule once) |
 | Unsubscribe keyring (`CONCORD_UNSUBSCRIBE_SECRETS`) | concord-core | Prepend the new secret and roll the core; new mail is sealed with it and every listed secret still opens old links. Keep an old secret for as long as its mail may be read: at least the marketing body retention (90 days), better a year. Removing it turns its links into `404`; a recipient can still use their mail client's unsubscribe only if the client fetches it again |
 
 | Tracking keyring (`CONCORD_TRACKING_SECRETS`) | concord-core | Opt-in (together with `CONCORD_DNS_TRACKING_HOST`). OpenBao `concord/core/keyrings` key `tracking`, comma-separated secrets of at least 32 bytes, newest first. Prepend the new secret and roll the core; new mail is sealed with it and every listed secret still opens old links. Keep an old secret for the token lifetime (`CONCORD_TRACKING_TOKEN_TTL`, default 365 days) or its click links become `404` and its opens stop being recorded. Removing a secret is also how every click link sealed with it is revoked |
@@ -381,14 +393,78 @@ Every secret a Concord pod reads is an ExternalSecret against OpenBao ([DEPLOYME
 
 Maintenance that can affect customers is announced on the status page 72 h ahead. Zero-downtime is the default; a maintenance window is the exception and needs an incident commander.
 
+### Stripe webhook secret rotation
+
+The Stripe driver ([ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-stripe-is-the-billing-provider)) reads `CONCORD_STRIPE_API_KEY` and `CONCORD_STRIPE_WEBHOOK_SECRET` (comma-separated, so two secrets can be valid at once). Both are in OpenBao `concord/shared/stripe`, keys `api_key` and `webhook_secret`. The webhook is served by the edge role (`POST /webhooks/stripe` on the unsubscribe host). Stripe signs a webhook with every endpoint secret that is valid, so the rotation has no gap:
+
+1. In the Stripe dashboard, roll the endpoint's signing secret and keep the old one valid for a day (Stripe's "expire in" option).
+2. Write the new `webhook_secret` in OpenBao, then bump `secretsRevision` in the values of the service that serves the webhook endpoint ([Rotating secrets](#rotating-secrets)).
+3. Watch `concord_billing_webhook_signature_failures_total` (alert `ConcordBillingWebhookSignatureFailures`) until the pods run on the new secret. Stripe retries a failed delivery, so no event is lost.
+4. After a day, let the old secret expire in Stripe. Rotate `api_key` the same way: create a new restricted key, update OpenBao, roll the pods, then revoke the old key. A failed export pass after a rotation means the old key was revoked first.
+
+### Syncing Stripe payment methods and prices
+
+The methods each plan offers are the catalog setting `billing.payment_methods` ([ADR-027 payment methods addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-payment-methods)). Stripe holds one payment method configuration per plan, and nobody edits it in the Stripe dashboard:
+
+1. Change the platform or plan value of `billing.payment_methods` (`concordctl admin settings platform-set`, or the plan in `plans.yaml` through a pull request), or override it for one organization (`concordctl admin settings override` with a reason and ticket).
+2. Run `concordctl admin billing sync --dry-run` to see what would change in Stripe, then `concordctl admin billing sync` to apply it. The same command syncs prices (below). A per-organization override needs no sync: the core passes that organization's methods when it opens Checkout.
+3. The nightly reconciliation runs the same comparison and alerts when a configuration in Stripe differs from the catalog, which means someone changed it in the dashboard. Run the sync to restore it.
+
+**Stripe products and prices.** The amounts are `prices_cents` in `internal/core/plan/plans.yaml` (usd; ADR-027 addendum "prices by lookup key"). Nobody creates a price in the Stripe dashboard and no Price ID is configured: the core finds each price by its lookup key `concord_<plan>_<monthly|yearly|usage>_v<price_version>`.
+
+1. First setup, or after editing `prices_cents` through a pull request: run `concordctl admin billing sync --dry-run`. A new deployment lists the meter, a product per plan and each price as `missing`; a changed amount is listed as `changed` with the old and new amount.
+2. Run `concordctl admin billing sync`. A missing product, meter or price is created. A changed amount creates a new price that takes the lookup key, and the old price is archived: customers already subscribed keep what they pay, new checkouts use the new amount. Running it again changes nothing. The Stripe key (`api_key` in OpenBao) must be allowed to write Products, Prices and Billing meters.
+3. Each core replica caches a lookup key for 5 minutes, so a new amount reaches every replica within that time. A checkout that fails with 503 and "run concordctl admin billing sync" in the core log means a key is not held by an active price: run the sync.
+4. Bump `price_version` only for a change a price cannot take by transfer (currency or interval), then sync; the old keys stay on archived prices.
+
+When a payment fails, the organization keeps its plan for `billing.payment_grace_days` (default 7) and then moves to the `restricted` plan until a payment succeeds; nothing is deleted, and an invoice with net terms fails only after its due date. The alerts and what to do for each are in [the billing payments runbook](./runbooks/billing-payments.md).
+
+Methods that confirm later (SEPA, ACH, bank transfer, net terms) show as pending in the organization's billing view for up to several days; that is not an incident. A payment still pending after 10 days is checked in Stripe.
+
 ## 5. Access, break-glass & staff actions
 
 - **Normal operation needs no cluster access.** Changes go through Git; diagnosis goes through Grafana.
 - **Grafana** signs in through SSO and admits only three groups: `concord-observers` (read), `concord-oncall` (also silence and explore), and `concord-admins` (administer). Any other account is refused, even when the identity provider authenticates it.
 - **Read-only cluster access** is granted per engineer by OIDC group, for 8 h at a time, and is logged.
 - **Break-glass:** a sealed cluster-admin credential lives in OpenBao. Reading it requires two approvers, pages the whole team, expires after 1 h, and triggers a mandatory review. Talos has no SSH; node access is the Talos API with the same controls.
-- **Customer data:** staff see tenant data only through the staff console with a `staff_access_grants` row (reason, ticket, ≤ 4 h, read-only by default). The tenant sees these entries in its own audit log ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
+- **Customer data:** staff see tenant data only through the staff console with a `staff_access_grants` row (reason, ticket, ≤ 4 h, read-only by default). The staff console backend and staff MCP server expose no tenant message, contact or mailbox data until the core implements that table. **Staff roster:** until the `platform_staff` table exists, the roster file (OpenBao `concord/staff/roster`, key `roster`, mounted by the `admin` role of the charts) maps each Zero Trust subject to a staff ID and role; adding or removing a person is a roster change and a rollout (bump `secretsRevision`). The tenant sees these entries in its own audit log ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
 - Access is reviewed quarterly by an automated report of who holds which role.
+
+### Setting overrides (as built)
+
+The staff console's Tenants menu is built (`web-staff/`); the catalog's list of platform values is not served to it yet. This is the procedure ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md), [ADR-026 addendum](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-the-staff-consoles-menus-overrides-and-domain-disputes)).
+
+1. Open the organization in the Tenants menu of the staff console and pick the setting. Only a role that the catalog allows for that key can change it (the `admin` role for all).
+2. Enter the value, the reason, the ticket reference and, where it should end, an expiry. An override with no reason or ticket is refused. Prefer an expiry: an override without one stays until staff clear it.
+3. The core writes the override and an `audit_logs` row with `actor_type = staff` in one transaction. The organization sees the row in its audit log and sees the setting's source as `override`.
+4. The alert on an `AdminService` call without a matching audit row ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)) covers the override RPCs. When it fires, treat it as an incident: find the call, check the audit trail and write an incident review.
+5. To end an override early, clear it in the same view (reason and ticket again). An expired override falls back by itself.
+
+Overrides never remove a hard rule, so a request to switch off policy gates, unsubscribe handling or suppression is refused, not escalated.
+
+### Resolving a domain dispute (as built)
+
+Rules: [DNS.md, Domain claiming](./DNS.md#domain-claiming-as-built). Staff with the `abuse` or `admin` role work disputes with `concordctl admin domains dispute`; the Domains and disputes menu of the staff console (`web-staff/`) does the same through the staff API. Until the `platform_staff` table of ADR-026 exists, the admin service token acts as the `admin` role and `--staff` names the person for the audit trail.
+
+1. **Find it.** `concordctl admin domains dispute list --staff <id> --status open` lists disputes oldest first (pass the `next:` ID as `--after` for the next page). `show --staff <id> <dispute_id>` prints the organization that opened it, how to reach it (`contact`), the domain registered under the name (its organization, status and whether it was ever verified) and what the verifier finds now at `_concord.<name>` for the opener's token and for the owner's own token: `verified`, `missing` or `unavailable` (a lookup failed; ask again). The owner is never told about the dispute.
+2. **Record the ticket and ask for evidence.** The opener already has its fresh token from `POST /v1/domain-disputes` and was told to publish it (TXT, or the CNAME form). Ask the registered owner, through the contact on its organization, to show that it controls the name: its own ownership token, which `show` reads at the same name, is the evidence. Do not tell the owner who disputed.
+3. **Decide on the evidence.** The side whose token verifies at the zone's authoritative nameservers owns the domain. If both verify, or neither does, ask for more evidence; do not guess.
+4. **Resolve.** `concordctl admin domains dispute resolve --staff <id> --decision transfer|reject --reason <text> --ticket <id> <dispute_id>`. The reason and the ticket are required and stay with the dispute.
+   - `reject` closes the dispute and changes nothing else. Both organizations get the audit row `domain.dispute.rejected` with actor type `staff`.
+   - `transfer` moves the name to the opener, and the core refuses it with `DISPUTE_STATE_CONFLICT` unless the opener's token verifies now and the owner's does not. It deletes the loser's domain with the rules of `DELETE /v1/domains/{id}` (keys bound to it are revoked, its DKIM keys go) and creates a pending domain for the opener that carries the token it already published, so the opener only publishes the rest of the DNS plan. It does not pause the loser's domain: it is refused with `DOMAIN_IN_USE` while the domain to take has mailboxes, aliases or inbound routes, and staff ask that organization to remove them (or, with its consent, delete the domain) first. The loser gets the `domain.taken_over` webhook and the audit row `domain.dispute.transferred_away`; the opener gets `domain.dispute.transferred_in`; both with actor type `staff`. The two steps run in separate transactions and are safe to repeat: if the call fails half way, run the same `resolve` again.
+5. **Tell both organizations.** Keep the evidence reference (the ticket) with the case for the retention of abuse case evidence ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)). A dispute is not deleted when resolved. A name with an open dispute is not reserved: until it is decided, the registered owner keeps it.
+
+Other signals of the claim rules: an unverified domain released after seven days (`domain.released`, actor `system`), a takeover by proof (`domain.taken_over`) and an ownership pause after 72 hours (`domain.ownership_lost`) need no staff action. `ConcordDomainReleaseBlocked` ([dns-drift runbook](./runbooks/dns-drift.md)) means an unverified domain could not be released.
+
+### Granting and correcting credits
+
+Decision: [ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). Only the staff `admin` role can grant or reverse.
+
+1. With `concordctl admin credits grant <org_id> --amount <n> --reason <text> --ticket <ref> [--expires <time>]` (the Credits tab of the staff console will call the same RPC). Enter the amount (in the smallest currency unit), the reason, the ticket reference and, optionally, an expiry. A grant above `billing.max_gift_credit_per_grant` is refused.
+2. The core inserts a `gift` row in `credit_ledger` and an `audit_logs` row with `actor_type = staff`, in one transaction. The organization sees both in its Billing and usage menu and its audit log.
+3. **A mistake is never edited.** The table rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role. To correct a grant, choose Reverse on the entry, with a reason and ticket. This inserts a `reversal` entry that references the original.
+4. `ConcordCreditStaffEntryWithoutAudit` fires on a ledger row from staff without a matching audit row, and `ConcordCreditLedgerMismatch` when a balance differs from its entries. Both are checked every `CONCORD_CREDITS_INTERVAL` (1 to 5 minutes, default 5); see [the runbook](./runbooks/credits.md).
+5. Not built: the reconciliation of the ledger balance with Stripe, which waits for `usage` entries and the Stripe customer balance (`plans.yaml` has prices since 2026-12-16, but no `usage` entries exist yet).
 
 ## 6. Capacity & cost
 
@@ -409,6 +485,19 @@ Maintenance that can affect customers is announced on the status page 72 h ahead
 - **Access:** tenants (`concord_app`) can only read their own rows (row-level security). Only the metering function writes them, and `concord_platform` can read just the ledger columns it meters (no addresses or content) and set `metered_at`.
 - **Reconciliation:** the nightly job of ADR-027 compares `usage_daily` with counts from the ledger. To recount one organization and day after a bug fix, write a migration or a reviewed one-off job that deletes the affected `usage_daily` rows and clears `metered_at` on the matching ledger rows in one transaction. Never edit counters by hand.
 - **Quota and billing reads:** `usage.Service.Totals` returns an organization's totals for a day and its month to date (all streams). The quota gate will use it to re-seed its Valkey counters, and the billing adapter will read usage through `UsageService`. Real-time enforcement stays in Valkey; policy behaviour is unchanged.
+
+### Billing export and reconciliation
+
+Billing is an adapter behind `internal/billing` ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md) and its 2026-12-15 addendum). It is off unless `CONCORD_BILLING_DRIVER` is set, which is the state of a self-hosted deployment without billing. The exporter (`internal/core/billingexport`) runs in every Mail Core replica.
+
+- **What is exported.** Once per `CONCORD_BILLING_EXPORT_INTERVAL` (1 h), for every organization and closed UTC day in the last `CONCORD_BILLING_EXPORT_LOOKBACK_DAYS` (35), the difference between the recipients accepted in `usage_daily` (the unit of the daily quota, all streams) and what the ledger table `billing_exports` already holds. A day is closed `CONCORD_BILLING_EXPORT_GRACE` (1 h) after midnight UTC, so the aggregator has caught up. Sandbox traffic is not in `usage_daily` and is never exported.
+- **Exactly once in effect.** A report has the idempotency key `<org>:<day>:recipients_accepted:r<revision>`. The ledger admits each revision once (primary key), and providers must ignore a key they have seen. A crash between the provider call and the ledger write repeats the call with the same key. Usage that the aggregator adds after a day was exported is exported as the next revision, with the difference only.
+- **Drivers.** `file` appends one JSON object per line to `CONCORD_BILLING_FILE_PATH` (mode 0600) and reads the keys already written when it opens, so a restart never repeats a line. One replica must own the file: run it with `replicaCount: 1` or give each replica its own volume and merge by `idempotency_key`. `memory` is for tests and development and is refused in production. A real provider is a new driver that passes `billingtest.Run`; ADR-027 has not chosen one yet.
+- **Data sent to the provider.** An opaque organization ID, the organization's display name (at customer sync), a UTC day, the metric name and a count. No recipient, message, domain or user data ([COMPLIANCE.md §1](./COMPLIANCE.md#1-roles)).
+- **Reconciliation.** After each pass the exporter compares `usage_daily` with the ledger over the lookback window and exports `concord_billing_reconciliation_drift_ppm` (alert `ConcordBillingReconciliationDrift` above 1000 ppm, 0.1%, as ADR-027 requires) and `concord_billing_unexported_recipients`. A healthy system shows only the last aggregation lag. The launch checklist requires one full billing cycle with the drift at zero for the beta organizations. The comparison with `email_events` and with the provider's own report that ADR-027 names waits for those sources (see the addendum).
+- **Signals.** `concord_billing_export_records_total{result="reported|failed|overexported"}`, `concord_billing_export_passes_total{result}`, `concord_billing_export_last_success_timestamp_seconds`. None has an organization label. Alerts and the runbook: [billing-export.md](./runbooks/billing-export.md).
+- **Plans.** The plans are `internal/core/plan/plans.yaml`: changing a limit is a pull request. Staff assign a plan with `concordctl admin org plan --plan <name> <org_id>` (operator workload only; audited as `organization.plan.<name>`); it applies to the next send on every replica. Non-payment is the `restricted` plan through the same command; no data is deleted.
+- **Rotating provider keys.** A provider driver reads its key from the environment or OpenBao, never from the repository. Rotate it by writing the new secret in OpenBao (or the sealed secret in `deploy/gitops`), then roll the core; a failed pass with `report` failures after a rotation means the old key was revoked first. The `file` and `memory` drivers have no key.
 
 ### Message body purge
 

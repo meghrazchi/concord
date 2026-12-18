@@ -85,6 +85,8 @@ func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck
 	switch {
 	case rec.Purpose == model.DNSDKIM && rec.Type == model.DNSTypeCNAME && rec.DKIMKey != "":
 		chk = c.checkDelegatedDKIM(ctx, rec)
+	case rec.Purpose == model.DNSOwnership:
+		chk = c.checkOwnership(ctx, rec)
 	case rec.Type == model.DNSTypeCNAME:
 		chk = c.checkCNAME(ctx, rec)
 	case rec.Type == model.DNSTypeMX:
@@ -97,14 +99,8 @@ func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck
 		chk = c.checkDirectDKIM(ctx, rec)
 	case rec.Purpose == model.DNSDMARC:
 		chk = c.checkDMARC(ctx, rec)
-	case rec.Purpose == model.DNSBIMI:
-		chk = c.checkTXT(ctx, rec, bimiMatches(rec.Value))
-	case rec.Purpose == model.DNSMTASTS:
-		chk = c.checkTXT(ctx, rec, mtastsMatches(rec.Value))
-	case rec.Purpose == model.DNSTLSRPT:
-		chk = c.checkTXT(ctx, rec, prefixMatches("v=TLSRPTv1"))
 	default:
-		chk = c.checkTXT(ctx, rec, exactMatches(rec.Value))
+		chk = c.checkTXT(ctx, rec, txtMatcher(rec))
 	}
 	chk.Record = rec
 	chk.CheckedAt = c.now
@@ -112,6 +108,21 @@ func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck
 		chk.Fix = ""
 	}
 	return chk
+}
+
+// txtMatcher is how the value of a TXT record is compared: BIMI, MTA-STS and
+// TLS-RPT records by their own rules, every other record exactly.
+func txtMatcher(rec model.DNSRecord) func(string) bool {
+	switch rec.Purpose {
+	case model.DNSBIMI:
+		return bimiMatches(rec.Value)
+	case model.DNSMTASTS:
+		return mtastsMatches(rec.Value)
+	case model.DNSTLSRPT:
+		return prefixMatches("v=TLSRPTv1")
+	default:
+		return exactMatches(rec.Value)
+	}
 }
 
 // lookupFailure converts a lookup error into a check result.
@@ -160,6 +171,36 @@ func (c *checker) checkTXT(ctx context.Context, rec model.DNSRecord, match func(
 		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: values}
 	}
 	return model.DNSCheck{Status: model.DNSCheckMismatch, Observed: values, Fix: publishFix(rec)}
+}
+
+// checkOwnership verifies the ownership record in either form: the TXT
+// concord-verify=<token> at _concord.<name>, or a CNAME there to
+// <token>.<OwnershipZone>. A CNAME to any other target is a mismatch; the
+// platform zone only has to answer addresses below the zone (a wildcard),
+// because only the target name is compared.
+func (c *checker) checkOwnership(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
+	want := c.cfg.OwnershipCNAMETarget(strings.TrimPrefix(rec.Value, verifyPrefix))
+	fix := fmt.Sprintf("Add a TXT record at %s with the value %q, or a CNAME record at %s with the value %q.", rec.Name, rec.Value, rec.Name, want)
+	values, txtErr := c.txt(ctx, rec.Name)
+	if txtErr == nil && slices.ContainsFunc(values, exactMatches(rec.Value)) {
+		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: values}
+	}
+	if txtErr != nil && !errors.Is(txtErr, model.ErrNotFound) {
+		return lookupFailure(rec, txtErr)
+	}
+	target, err := c.cname(ctx, rec.Name)
+	switch {
+	case err == nil && strings.EqualFold(strings.TrimSuffix(target, "."), want):
+		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: []string{target}}
+	case err == nil:
+		return model.DNSCheck{Status: model.DNSCheckMismatch, Observed: []string{target}, Fix: fix}
+	case !errors.Is(err, model.ErrNotFound):
+		return lookupFailure(rec, err)
+	case txtErr == nil:
+		return model.DNSCheck{Status: model.DNSCheckMismatch, Observed: values, Fix: fix}
+	default:
+		return model.DNSCheck{Status: model.DNSCheckMissing, Fix: fix}
+	}
 }
 
 // checkDirectDKIM verifies a DKIM key published as a TXT record. A CNAME at

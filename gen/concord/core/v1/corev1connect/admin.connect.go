@@ -42,9 +42,45 @@ const (
 	// AdminServiceRestoreOrganizationProcedure is the fully-qualified name of the AdminService's
 	// RestoreOrganization RPC.
 	AdminServiceRestoreOrganizationProcedure = "/concord.core.v1.AdminService/RestoreOrganization"
+	// AdminServiceSetOrganizationPlanProcedure is the fully-qualified name of the AdminService's
+	// SetOrganizationPlan RPC.
+	AdminServiceSetOrganizationPlanProcedure = "/concord.core.v1.AdminService/SetOrganizationPlan"
 	// AdminServiceSetDomainTrackingCertificateProcedure is the fully-qualified name of the
 	// AdminService's SetDomainTrackingCertificate RPC.
 	AdminServiceSetDomainTrackingCertificateProcedure = "/concord.core.v1.AdminService/SetDomainTrackingCertificate"
+	// AdminServiceGetOrganizationSettingsProcedure is the fully-qualified name of the AdminService's
+	// GetOrganizationSettings RPC.
+	AdminServiceGetOrganizationSettingsProcedure = "/concord.core.v1.AdminService/GetOrganizationSettings"
+	// AdminServiceSetSettingOverrideProcedure is the fully-qualified name of the AdminService's
+	// SetSettingOverride RPC.
+	AdminServiceSetSettingOverrideProcedure = "/concord.core.v1.AdminService/SetSettingOverride"
+	// AdminServiceClearSettingOverrideProcedure is the fully-qualified name of the AdminService's
+	// ClearSettingOverride RPC.
+	AdminServiceClearSettingOverrideProcedure = "/concord.core.v1.AdminService/ClearSettingOverride"
+	// AdminServiceSetPlatformSettingProcedure is the fully-qualified name of the AdminService's
+	// SetPlatformSetting RPC.
+	AdminServiceSetPlatformSettingProcedure = "/concord.core.v1.AdminService/SetPlatformSetting"
+	// AdminServiceListDomainDisputesProcedure is the fully-qualified name of the AdminService's
+	// ListDomainDisputes RPC.
+	AdminServiceListDomainDisputesProcedure = "/concord.core.v1.AdminService/ListDomainDisputes"
+	// AdminServiceGetDomainDisputeProcedure is the fully-qualified name of the AdminService's
+	// GetDomainDispute RPC.
+	AdminServiceGetDomainDisputeProcedure = "/concord.core.v1.AdminService/GetDomainDispute"
+	// AdminServiceResolveDomainDisputeProcedure is the fully-qualified name of the AdminService's
+	// ResolveDomainDispute RPC.
+	AdminServiceResolveDomainDisputeProcedure = "/concord.core.v1.AdminService/ResolveDomainDispute"
+	// AdminServiceGrantCreditProcedure is the fully-qualified name of the AdminService's GrantCredit
+	// RPC.
+	AdminServiceGrantCreditProcedure = "/concord.core.v1.AdminService/GrantCredit"
+	// AdminServiceReverseCreditEntryProcedure is the fully-qualified name of the AdminService's
+	// ReverseCreditEntry RPC.
+	AdminServiceReverseCreditEntryProcedure = "/concord.core.v1.AdminService/ReverseCreditEntry"
+	// AdminServiceListOrganizationCreditLedgerProcedure is the fully-qualified name of the
+	// AdminService's ListOrganizationCreditLedger RPC.
+	AdminServiceListOrganizationCreditLedgerProcedure = "/concord.core.v1.AdminService/ListOrganizationCreditLedger"
+	// AdminServiceSyncBillingPaymentMethodsProcedure is the fully-qualified name of the AdminService's
+	// SyncBillingPaymentMethods RPC.
+	AdminServiceSyncBillingPaymentMethodsProcedure = "/concord.core.v1.AdminService/SyncBillingPaymentMethods"
 )
 
 // AdminServiceClient is a client for the concord.core.v1.AdminService service.
@@ -61,6 +97,12 @@ type AdminServiceClient interface {
 	// RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
 	// ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
 	RestoreOrganization(context.Context, *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error)
+	// SetOrganizationPlan assigns the plan named in the catalog that ships
+	// with the core (internal/core/plan/plans.yaml). The plan's limits apply
+	// to the organization's next send on every replica. Non-payment moves an
+	// organization to the restricted plan this way; no data is deleted.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+	SetOrganizationPlan(context.Context, *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error)
 	// SetDomainTrackingCertificate records whether a certificate for the
 	// domain's tracking host (links.<domain>) is installed. It is the staff
 	// override for a platform without certificate automation
@@ -72,6 +114,72 @@ type AdminServiceClient interface {
 	// organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
 	// for a malformed name.
 	SetDomainTrackingCertificate(context.Context, *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error)
+	// GetOrganizationSettings returns the effective value, source and any
+	// staff override of an organization's settings (ADR-032), every setting
+	// including the ones organizations cannot see; key limits it to one. Any
+	// staff role may read. Errors: NOT_FOUND (organization or key).
+	GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error)
+	// SetSettingOverride makes a staff override of one organization's setting:
+	// it may exceed the plan's range but stays inside the setting's own range,
+	// needs a reason and a ticket, and may expire. It is audited in the
+	// organization's log with actor_type staff. The staff role must be one the
+	// catalog allows for the setting (admin). Errors: NOT_FOUND;
+	// INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+	// setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetSettingOverride(context.Context, *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error)
+	// ClearSettingOverride removes a staff override; the value falls back to
+	// the next layer. Reason and ticket are required. Clearing an override that
+	// does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+	ClearSettingOverride(context.Context, *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error)
+	// SetPlatformSetting sets the platform value of a setting, which replaces
+	// the catalog default for every organization (the plan's value still wins
+	// over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+	// SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error)
+	// ListDomainDisputes lists the domain disputes of every organization,
+	// oldest first (abuse and admin staff roles). Errors: INVALID_ARGUMENT.
+	ListDomainDisputes(context.Context, *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error)
+	// GetDomainDispute returns one dispute with the domain it is about and
+	// what the verifier finds now for the opener's token and the owner's.
+	// Errors: NOT_FOUND; PERMISSION_DENIED.
+	GetDomainDispute(context.Context, *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error)
+	// ResolveDomainDispute decides an open dispute: TRANSFER moves the name to
+	// the opener (only when the opener's token verifies and the owner's does
+	// not) and REJECT closes it. A reason and a ticket are required. Both
+	// organizations are audited with actor_type staff. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; PERMISSION_DENIED; FAILED_PRECONDITION
+	// (DISPUTE_STATE_CONFLICT) when the dispute is decided already or the
+	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
+	// the domain to take has mailboxes, aliases or inbound routes.
+	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
+	// GrantCredit adds a gift credit to an organization's ledger (ADR-027
+	// addendum, credits and gift credits): amount in the smallest currency
+	// unit, a reason that holds no personal data, a ticket, an optional expiry
+	// and an idempotency key (a repeated key returns the first entry and adds
+	// nothing). The staff admin role only. The grant is audited in the
+	// organization's log with actor_type staff, in the same transaction.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+	// (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+	// PERMISSION_DENIED.
+	GrantCredit(context.Context, *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error)
+	// ReverseCreditEntry appends the reversal of a gift or purchase; the
+	// original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+	// entry is a reversal, an expiry or usage, was reversed already, or is a
+	// gift that expired); PERMISSION_DENIED.
+	ReverseCreditEntry(context.Context, *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error)
+	// ListOrganizationCreditLedger returns an organization's balance and
+	// ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT.
+	ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error)
+	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+	// to the billing provider, one configuration per plan, and the catalog's
+	// prices (plans.yaml prices_cents) as provider products and prices found
+	// by lookup key, and reports what differed. With dry_run nothing changes.
+	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// billing; UNAVAILABLE when the provider fails.
+	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
 
 // NewAdminServiceClient constructs a client for the concord.core.v1.AdminService service. By
@@ -103,10 +211,82 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(adminServiceMethods.ByName("RestoreOrganization")),
 			connect.WithClientOptions(opts...),
 		),
+		setOrganizationPlan: connect.NewClient[v1.SetOrganizationPlanRequest, v1.SetOrganizationPlanResponse](
+			httpClient,
+			baseURL+AdminServiceSetOrganizationPlanProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SetOrganizationPlan")),
+			connect.WithClientOptions(opts...),
+		),
 		setDomainTrackingCertificate: connect.NewClient[v1.SetDomainTrackingCertificateRequest, v1.SetDomainTrackingCertificateResponse](
 			httpClient,
 			baseURL+AdminServiceSetDomainTrackingCertificateProcedure,
 			connect.WithSchema(adminServiceMethods.ByName("SetDomainTrackingCertificate")),
+			connect.WithClientOptions(opts...),
+		),
+		getOrganizationSettings: connect.NewClient[v1.GetOrganizationSettingsRequest, v1.GetOrganizationSettingsResponse](
+			httpClient,
+			baseURL+AdminServiceGetOrganizationSettingsProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("GetOrganizationSettings")),
+			connect.WithClientOptions(opts...),
+		),
+		setSettingOverride: connect.NewClient[v1.SetSettingOverrideRequest, v1.SetSettingOverrideResponse](
+			httpClient,
+			baseURL+AdminServiceSetSettingOverrideProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SetSettingOverride")),
+			connect.WithClientOptions(opts...),
+		),
+		clearSettingOverride: connect.NewClient[v1.ClearSettingOverrideRequest, v1.ClearSettingOverrideResponse](
+			httpClient,
+			baseURL+AdminServiceClearSettingOverrideProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ClearSettingOverride")),
+			connect.WithClientOptions(opts...),
+		),
+		setPlatformSetting: connect.NewClient[v1.SetPlatformSettingRequest, v1.SetPlatformSettingResponse](
+			httpClient,
+			baseURL+AdminServiceSetPlatformSettingProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SetPlatformSetting")),
+			connect.WithClientOptions(opts...),
+		),
+		listDomainDisputes: connect.NewClient[v1.ListDomainDisputesRequest, v1.ListDomainDisputesResponse](
+			httpClient,
+			baseURL+AdminServiceListDomainDisputesProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ListDomainDisputes")),
+			connect.WithClientOptions(opts...),
+		),
+		getDomainDispute: connect.NewClient[v1.GetDomainDisputeRequest, v1.GetDomainDisputeResponse](
+			httpClient,
+			baseURL+AdminServiceGetDomainDisputeProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("GetDomainDispute")),
+			connect.WithClientOptions(opts...),
+		),
+		resolveDomainDispute: connect.NewClient[v1.ResolveDomainDisputeRequest, v1.ResolveDomainDisputeResponse](
+			httpClient,
+			baseURL+AdminServiceResolveDomainDisputeProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
+			connect.WithClientOptions(opts...),
+		),
+		grantCredit: connect.NewClient[v1.GrantCreditRequest, v1.GrantCreditResponse](
+			httpClient,
+			baseURL+AdminServiceGrantCreditProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("GrantCredit")),
+			connect.WithClientOptions(opts...),
+		),
+		reverseCreditEntry: connect.NewClient[v1.ReverseCreditEntryRequest, v1.ReverseCreditEntryResponse](
+			httpClient,
+			baseURL+AdminServiceReverseCreditEntryProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ReverseCreditEntry")),
+			connect.WithClientOptions(opts...),
+		),
+		listOrganizationCreditLedger: connect.NewClient[v1.ListOrganizationCreditLedgerRequest, v1.ListOrganizationCreditLedgerResponse](
+			httpClient,
+			baseURL+AdminServiceListOrganizationCreditLedgerProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ListOrganizationCreditLedger")),
+			connect.WithClientOptions(opts...),
+		),
+		syncBillingPaymentMethods: connect.NewClient[v1.SyncBillingPaymentMethodsRequest, v1.SyncBillingPaymentMethodsResponse](
+			httpClient,
+			baseURL+AdminServiceSyncBillingPaymentMethodsProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("SyncBillingPaymentMethods")),
 			connect.WithClientOptions(opts...),
 		),
 	}
@@ -117,7 +297,19 @@ type adminServiceClient struct {
 	suspendOrganization          *connect.Client[v1.SuspendOrganizationRequest, v1.SuspendOrganizationResponse]
 	resumeOrganization           *connect.Client[v1.ResumeOrganizationRequest, v1.ResumeOrganizationResponse]
 	restoreOrganization          *connect.Client[v1.RestoreOrganizationRequest, v1.RestoreOrganizationResponse]
+	setOrganizationPlan          *connect.Client[v1.SetOrganizationPlanRequest, v1.SetOrganizationPlanResponse]
 	setDomainTrackingCertificate *connect.Client[v1.SetDomainTrackingCertificateRequest, v1.SetDomainTrackingCertificateResponse]
+	getOrganizationSettings      *connect.Client[v1.GetOrganizationSettingsRequest, v1.GetOrganizationSettingsResponse]
+	setSettingOverride           *connect.Client[v1.SetSettingOverrideRequest, v1.SetSettingOverrideResponse]
+	clearSettingOverride         *connect.Client[v1.ClearSettingOverrideRequest, v1.ClearSettingOverrideResponse]
+	setPlatformSetting           *connect.Client[v1.SetPlatformSettingRequest, v1.SetPlatformSettingResponse]
+	listDomainDisputes           *connect.Client[v1.ListDomainDisputesRequest, v1.ListDomainDisputesResponse]
+	getDomainDispute             *connect.Client[v1.GetDomainDisputeRequest, v1.GetDomainDisputeResponse]
+	resolveDomainDispute         *connect.Client[v1.ResolveDomainDisputeRequest, v1.ResolveDomainDisputeResponse]
+	grantCredit                  *connect.Client[v1.GrantCreditRequest, v1.GrantCreditResponse]
+	reverseCreditEntry           *connect.Client[v1.ReverseCreditEntryRequest, v1.ReverseCreditEntryResponse]
+	listOrganizationCreditLedger *connect.Client[v1.ListOrganizationCreditLedgerRequest, v1.ListOrganizationCreditLedgerResponse]
+	syncBillingPaymentMethods    *connect.Client[v1.SyncBillingPaymentMethodsRequest, v1.SyncBillingPaymentMethodsResponse]
 }
 
 // SuspendOrganization calls concord.core.v1.AdminService.SuspendOrganization.
@@ -135,9 +327,69 @@ func (c *adminServiceClient) RestoreOrganization(ctx context.Context, req *conne
 	return c.restoreOrganization.CallUnary(ctx, req)
 }
 
+// SetOrganizationPlan calls concord.core.v1.AdminService.SetOrganizationPlan.
+func (c *adminServiceClient) SetOrganizationPlan(ctx context.Context, req *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error) {
+	return c.setOrganizationPlan.CallUnary(ctx, req)
+}
+
 // SetDomainTrackingCertificate calls concord.core.v1.AdminService.SetDomainTrackingCertificate.
 func (c *adminServiceClient) SetDomainTrackingCertificate(ctx context.Context, req *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error) {
 	return c.setDomainTrackingCertificate.CallUnary(ctx, req)
+}
+
+// GetOrganizationSettings calls concord.core.v1.AdminService.GetOrganizationSettings.
+func (c *adminServiceClient) GetOrganizationSettings(ctx context.Context, req *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error) {
+	return c.getOrganizationSettings.CallUnary(ctx, req)
+}
+
+// SetSettingOverride calls concord.core.v1.AdminService.SetSettingOverride.
+func (c *adminServiceClient) SetSettingOverride(ctx context.Context, req *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error) {
+	return c.setSettingOverride.CallUnary(ctx, req)
+}
+
+// ClearSettingOverride calls concord.core.v1.AdminService.ClearSettingOverride.
+func (c *adminServiceClient) ClearSettingOverride(ctx context.Context, req *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error) {
+	return c.clearSettingOverride.CallUnary(ctx, req)
+}
+
+// SetPlatformSetting calls concord.core.v1.AdminService.SetPlatformSetting.
+func (c *adminServiceClient) SetPlatformSetting(ctx context.Context, req *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error) {
+	return c.setPlatformSetting.CallUnary(ctx, req)
+}
+
+// ListDomainDisputes calls concord.core.v1.AdminService.ListDomainDisputes.
+func (c *adminServiceClient) ListDomainDisputes(ctx context.Context, req *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error) {
+	return c.listDomainDisputes.CallUnary(ctx, req)
+}
+
+// GetDomainDispute calls concord.core.v1.AdminService.GetDomainDispute.
+func (c *adminServiceClient) GetDomainDispute(ctx context.Context, req *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error) {
+	return c.getDomainDispute.CallUnary(ctx, req)
+}
+
+// ResolveDomainDispute calls concord.core.v1.AdminService.ResolveDomainDispute.
+func (c *adminServiceClient) ResolveDomainDispute(ctx context.Context, req *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
+	return c.resolveDomainDispute.CallUnary(ctx, req)
+}
+
+// GrantCredit calls concord.core.v1.AdminService.GrantCredit.
+func (c *adminServiceClient) GrantCredit(ctx context.Context, req *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error) {
+	return c.grantCredit.CallUnary(ctx, req)
+}
+
+// ReverseCreditEntry calls concord.core.v1.AdminService.ReverseCreditEntry.
+func (c *adminServiceClient) ReverseCreditEntry(ctx context.Context, req *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error) {
+	return c.reverseCreditEntry.CallUnary(ctx, req)
+}
+
+// ListOrganizationCreditLedger calls concord.core.v1.AdminService.ListOrganizationCreditLedger.
+func (c *adminServiceClient) ListOrganizationCreditLedger(ctx context.Context, req *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error) {
+	return c.listOrganizationCreditLedger.CallUnary(ctx, req)
+}
+
+// SyncBillingPaymentMethods calls concord.core.v1.AdminService.SyncBillingPaymentMethods.
+func (c *adminServiceClient) SyncBillingPaymentMethods(ctx context.Context, req *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error) {
+	return c.syncBillingPaymentMethods.CallUnary(ctx, req)
 }
 
 // AdminServiceHandler is an implementation of the concord.core.v1.AdminService service.
@@ -154,6 +406,12 @@ type AdminServiceHandler interface {
 	// RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
 	// ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
 	RestoreOrganization(context.Context, *connect.Request[v1.RestoreOrganizationRequest]) (*connect.Response[v1.RestoreOrganizationResponse], error)
+	// SetOrganizationPlan assigns the plan named in the catalog that ships
+	// with the core (internal/core/plan/plans.yaml). The plan's limits apply
+	// to the organization's next send on every replica. Non-payment moves an
+	// organization to the restricted plan this way; no data is deleted.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+	SetOrganizationPlan(context.Context, *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error)
 	// SetDomainTrackingCertificate records whether a certificate for the
 	// domain's tracking host (links.<domain>) is installed. It is the staff
 	// override for a platform without certificate automation
@@ -165,6 +423,72 @@ type AdminServiceHandler interface {
 	// organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
 	// for a malformed name.
 	SetDomainTrackingCertificate(context.Context, *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error)
+	// GetOrganizationSettings returns the effective value, source and any
+	// staff override of an organization's settings (ADR-032), every setting
+	// including the ones organizations cannot see; key limits it to one. Any
+	// staff role may read. Errors: NOT_FOUND (organization or key).
+	GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error)
+	// SetSettingOverride makes a staff override of one organization's setting:
+	// it may exceed the plan's range but stays inside the setting's own range,
+	// needs a reason and a ticket, and may expire. It is audited in the
+	// organization's log with actor_type staff. The staff role must be one the
+	// catalog allows for the setting (admin). Errors: NOT_FOUND;
+	// INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+	// setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetSettingOverride(context.Context, *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error)
+	// ClearSettingOverride removes a staff override; the value falls back to
+	// the next layer. Reason and ticket are required. Clearing an override that
+	// does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+	ClearSettingOverride(context.Context, *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error)
+	// SetPlatformSetting sets the platform value of a setting, which replaces
+	// the catalog default for every organization (the plan's value still wins
+	// over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+	// SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+	SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error)
+	// ListDomainDisputes lists the domain disputes of every organization,
+	// oldest first (abuse and admin staff roles). Errors: INVALID_ARGUMENT.
+	ListDomainDisputes(context.Context, *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error)
+	// GetDomainDispute returns one dispute with the domain it is about and
+	// what the verifier finds now for the opener's token and the owner's.
+	// Errors: NOT_FOUND; PERMISSION_DENIED.
+	GetDomainDispute(context.Context, *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error)
+	// ResolveDomainDispute decides an open dispute: TRANSFER moves the name to
+	// the opener (only when the opener's token verifies and the owner's does
+	// not) and REJECT closes it. A reason and a ticket are required. Both
+	// organizations are audited with actor_type staff. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; PERMISSION_DENIED; FAILED_PRECONDITION
+	// (DISPUTE_STATE_CONFLICT) when the dispute is decided already or the
+	// evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
+	// the domain to take has mailboxes, aliases or inbound routes.
+	ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error)
+	// GrantCredit adds a gift credit to an organization's ledger (ADR-027
+	// addendum, credits and gift credits): amount in the smallest currency
+	// unit, a reason that holds no personal data, a ticket, an optional expiry
+	// and an idempotency key (a repeated key returns the first entry and adds
+	// nothing). The staff admin role only. The grant is audited in the
+	// organization's log with actor_type staff, in the same transaction.
+	// Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+	// (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+	// PERMISSION_DENIED.
+	GrantCredit(context.Context, *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error)
+	// ReverseCreditEntry appends the reversal of a gift or purchase; the
+	// original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+	// entry is a reversal, an expiry or usage, was reversed already, or is a
+	// gift that expired); PERMISSION_DENIED.
+	ReverseCreditEntry(context.Context, *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error)
+	// ListOrganizationCreditLedger returns an organization's balance and
+	// ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+	// INVALID_ARGUMENT.
+	ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error)
+	// SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+	// to the billing provider, one configuration per plan, and the catalog's
+	// prices (plans.yaml prices_cents) as provider products and prices found
+	// by lookup key, and reports what differed. With dry_run nothing changes.
+	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
+	// billing; UNAVAILABLE when the provider fails.
+	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
 }
 
 // NewAdminServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -192,10 +516,82 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(adminServiceMethods.ByName("RestoreOrganization")),
 		connect.WithHandlerOptions(opts...),
 	)
+	adminServiceSetOrganizationPlanHandler := connect.NewUnaryHandler(
+		AdminServiceSetOrganizationPlanProcedure,
+		svc.SetOrganizationPlan,
+		connect.WithSchema(adminServiceMethods.ByName("SetOrganizationPlan")),
+		connect.WithHandlerOptions(opts...),
+	)
 	adminServiceSetDomainTrackingCertificateHandler := connect.NewUnaryHandler(
 		AdminServiceSetDomainTrackingCertificateProcedure,
 		svc.SetDomainTrackingCertificate,
 		connect.WithSchema(adminServiceMethods.ByName("SetDomainTrackingCertificate")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceGetOrganizationSettingsHandler := connect.NewUnaryHandler(
+		AdminServiceGetOrganizationSettingsProcedure,
+		svc.GetOrganizationSettings,
+		connect.WithSchema(adminServiceMethods.ByName("GetOrganizationSettings")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceSetSettingOverrideHandler := connect.NewUnaryHandler(
+		AdminServiceSetSettingOverrideProcedure,
+		svc.SetSettingOverride,
+		connect.WithSchema(adminServiceMethods.ByName("SetSettingOverride")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceClearSettingOverrideHandler := connect.NewUnaryHandler(
+		AdminServiceClearSettingOverrideProcedure,
+		svc.ClearSettingOverride,
+		connect.WithSchema(adminServiceMethods.ByName("ClearSettingOverride")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceSetPlatformSettingHandler := connect.NewUnaryHandler(
+		AdminServiceSetPlatformSettingProcedure,
+		svc.SetPlatformSetting,
+		connect.WithSchema(adminServiceMethods.ByName("SetPlatformSetting")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceListDomainDisputesHandler := connect.NewUnaryHandler(
+		AdminServiceListDomainDisputesProcedure,
+		svc.ListDomainDisputes,
+		connect.WithSchema(adminServiceMethods.ByName("ListDomainDisputes")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceGetDomainDisputeHandler := connect.NewUnaryHandler(
+		AdminServiceGetDomainDisputeProcedure,
+		svc.GetDomainDispute,
+		connect.WithSchema(adminServiceMethods.ByName("GetDomainDispute")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceResolveDomainDisputeHandler := connect.NewUnaryHandler(
+		AdminServiceResolveDomainDisputeProcedure,
+		svc.ResolveDomainDispute,
+		connect.WithSchema(adminServiceMethods.ByName("ResolveDomainDispute")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceGrantCreditHandler := connect.NewUnaryHandler(
+		AdminServiceGrantCreditProcedure,
+		svc.GrantCredit,
+		connect.WithSchema(adminServiceMethods.ByName("GrantCredit")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceReverseCreditEntryHandler := connect.NewUnaryHandler(
+		AdminServiceReverseCreditEntryProcedure,
+		svc.ReverseCreditEntry,
+		connect.WithSchema(adminServiceMethods.ByName("ReverseCreditEntry")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceListOrganizationCreditLedgerHandler := connect.NewUnaryHandler(
+		AdminServiceListOrganizationCreditLedgerProcedure,
+		svc.ListOrganizationCreditLedger,
+		connect.WithSchema(adminServiceMethods.ByName("ListOrganizationCreditLedger")),
+		connect.WithHandlerOptions(opts...),
+	)
+	adminServiceSyncBillingPaymentMethodsHandler := connect.NewUnaryHandler(
+		AdminServiceSyncBillingPaymentMethodsProcedure,
+		svc.SyncBillingPaymentMethods,
+		connect.WithSchema(adminServiceMethods.ByName("SyncBillingPaymentMethods")),
 		connect.WithHandlerOptions(opts...),
 	)
 	return "/concord.core.v1.AdminService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -206,8 +602,32 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceResumeOrganizationHandler.ServeHTTP(w, r)
 		case AdminServiceRestoreOrganizationProcedure:
 			adminServiceRestoreOrganizationHandler.ServeHTTP(w, r)
+		case AdminServiceSetOrganizationPlanProcedure:
+			adminServiceSetOrganizationPlanHandler.ServeHTTP(w, r)
 		case AdminServiceSetDomainTrackingCertificateProcedure:
 			adminServiceSetDomainTrackingCertificateHandler.ServeHTTP(w, r)
+		case AdminServiceGetOrganizationSettingsProcedure:
+			adminServiceGetOrganizationSettingsHandler.ServeHTTP(w, r)
+		case AdminServiceSetSettingOverrideProcedure:
+			adminServiceSetSettingOverrideHandler.ServeHTTP(w, r)
+		case AdminServiceClearSettingOverrideProcedure:
+			adminServiceClearSettingOverrideHandler.ServeHTTP(w, r)
+		case AdminServiceSetPlatformSettingProcedure:
+			adminServiceSetPlatformSettingHandler.ServeHTTP(w, r)
+		case AdminServiceListDomainDisputesProcedure:
+			adminServiceListDomainDisputesHandler.ServeHTTP(w, r)
+		case AdminServiceGetDomainDisputeProcedure:
+			adminServiceGetDomainDisputeHandler.ServeHTTP(w, r)
+		case AdminServiceResolveDomainDisputeProcedure:
+			adminServiceResolveDomainDisputeHandler.ServeHTTP(w, r)
+		case AdminServiceGrantCreditProcedure:
+			adminServiceGrantCreditHandler.ServeHTTP(w, r)
+		case AdminServiceReverseCreditEntryProcedure:
+			adminServiceReverseCreditEntryHandler.ServeHTTP(w, r)
+		case AdminServiceListOrganizationCreditLedgerProcedure:
+			adminServiceListOrganizationCreditLedgerHandler.ServeHTTP(w, r)
+		case AdminServiceSyncBillingPaymentMethodsProcedure:
+			adminServiceSyncBillingPaymentMethodsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -229,6 +649,54 @@ func (UnimplementedAdminServiceHandler) RestoreOrganization(context.Context, *co
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.RestoreOrganization is not implemented"))
 }
 
+func (UnimplementedAdminServiceHandler) SetOrganizationPlan(context.Context, *connect.Request[v1.SetOrganizationPlanRequest]) (*connect.Response[v1.SetOrganizationPlanResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetOrganizationPlan is not implemented"))
+}
+
 func (UnimplementedAdminServiceHandler) SetDomainTrackingCertificate(context.Context, *connect.Request[v1.SetDomainTrackingCertificateRequest]) (*connect.Response[v1.SetDomainTrackingCertificateResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetDomainTrackingCertificate is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.GetOrganizationSettings is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) SetSettingOverride(context.Context, *connect.Request[v1.SetSettingOverrideRequest]) (*connect.Response[v1.SetSettingOverrideResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetSettingOverride is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ClearSettingOverride(context.Context, *connect.Request[v1.ClearSettingOverrideRequest]) (*connect.Response[v1.ClearSettingOverrideResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ClearSettingOverride is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) SetPlatformSetting(context.Context, *connect.Request[v1.SetPlatformSettingRequest]) (*connect.Response[v1.SetPlatformSettingResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SetPlatformSetting is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ListDomainDisputes(context.Context, *connect.Request[v1.ListDomainDisputesRequest]) (*connect.Response[v1.ListDomainDisputesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ListDomainDisputes is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) GetDomainDispute(context.Context, *connect.Request[v1.GetDomainDisputeRequest]) (*connect.Response[v1.GetDomainDisputeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.GetDomainDispute is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ResolveDomainDispute(context.Context, *connect.Request[v1.ResolveDomainDisputeRequest]) (*connect.Response[v1.ResolveDomainDisputeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ResolveDomainDispute is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) GrantCredit(context.Context, *connect.Request[v1.GrantCreditRequest]) (*connect.Response[v1.GrantCreditResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.GrantCredit is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ReverseCreditEntry(context.Context, *connect.Request[v1.ReverseCreditEntryRequest]) (*connect.Response[v1.ReverseCreditEntryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ReverseCreditEntry is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ListOrganizationCreditLedger(context.Context, *connect.Request[v1.ListOrganizationCreditLedgerRequest]) (*connect.Response[v1.ListOrganizationCreditLedgerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ListOrganizationCreditLedger is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SyncBillingPaymentMethods is not implemented"))
 }

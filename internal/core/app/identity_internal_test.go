@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,4 +42,58 @@ func TestPlatformMailerUsesTheMessagePath(t *testing.T) {
 
 	s.err = model.ErrUnavailable
 	require.ErrorIs(t, m.Send(t.Context(), identity.Mail{To: "a@example.com"}), model.ErrUnavailable)
+}
+
+type sessionsByOrg struct{ err error }
+
+func (s sessionsByOrg) SessionPrincipal(_ context.Context, _ string, org model.OrgID) (model.Principal, error) {
+	return model.Principal{OrgID: org, Kind: model.CredentialSession}, s.err
+}
+
+type organizationsByID map[model.OrgID]model.Organization
+
+func (o organizationsByID) GetOrganization(_ context.Context, id model.OrgID) (model.Organization, error) {
+	org, ok := o[id]
+	if !ok {
+		return model.Organization{}, model.ErrNotFound
+	}
+	return org, nil
+}
+
+// TestSessionsRefuseLockedOrganizations checks a console session is refused
+// for the organizations a key is refused for, with the same answer.
+func TestSessionsRefuseLockedOrganizations(t *testing.T) {
+	t.Parallel()
+	orgs := organizationsByID{
+		"org_active":    {ID: "org_active"},
+		"org_suspended": {ID: "org_suspended", SuspendedAt: time.Now()},
+		"org_tier":      {ID: "org_tier", TrustTier: model.TrustSuspended},
+		"org_deleting":  {ID: "org_deleting", DeletedAt: time.Now()},
+	}
+	tests := []struct {
+		name    string
+		org     model.OrgID
+		inner   error
+		wantErr error
+	}{
+		{"active organization", "org_active", nil, nil},
+		{"suspended organization", "org_suspended", nil, model.ErrUnauthenticated},
+		{"suspended trust tier", "org_tier", nil, model.ErrUnauthenticated},
+		{"pending deletion", "org_deleting", nil, model.ErrUnauthenticated},
+		{"unknown organization", "org_gone", nil, model.ErrUnauthenticated},
+		{"the session is refused first", "org_active", model.ErrUnauthenticated, model.ErrUnauthenticated},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sessions := usableOrganizationSessions{sessions: sessionsByOrg{err: tc.inner}, orgs: orgs}
+			p, err := sessions.SessionPrincipal(t.Context(), "cses_x", tc.org)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.org, p.OrgID)
+		})
+	}
 }

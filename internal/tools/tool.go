@@ -35,8 +35,7 @@ func (r Risk) Valid() bool { return r == RiskRead || r == RiskWrite || r == Risk
 // because the Mail Core does not expose the RPCs behind them
 // (docs/MCP_AND_TOOLS.md §3).
 var Planned = []string{
-	"emails.get_thread", "emails.create_draft", "templates.validate",
-	"campaigns.create_draft",
+	"emails.get_thread", "emails.create_draft",
 }
 
 // Call carries the authenticated caller of one tool call into the handler.
@@ -90,6 +89,11 @@ type Tool struct {
 	// needs explicit confirmation by a human before it runs (send tools
 	// with many recipients). input is valid against InputSchema.
 	Confirmation func(input json.RawMessage) string
+	// ElicitationOnly makes the confirmation mandatory through the client's
+	// own prompt (MCP elicitation): a client that cannot ask the human has
+	// the call refused, and the "confirm": true argument is never accepted.
+	// Staff write tools set it (ADR-026 addendum, staff tools over MCP).
+	ElicitationOnly bool
 
 	input *jsonschema.Resolved
 }

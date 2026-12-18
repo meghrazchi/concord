@@ -212,6 +212,13 @@ env:
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
   # CONCORD_DNS_SPF_INCLUDE: _spf.example.com
   # CONCORD_DNS_RETURN_PATH_HOST: bounces.example.com
+  # The zone of the CNAME form of the ownership record (docs/DNS.md, "Domain
+  # claiming"): _concord.<domain> CNAME <token>.<this zone>. deploy/dns must
+  # answer *.<this zone> with address records.
+  # CONCORD_DNS_OWNERSHIP_ZONE: verify.example.com
+  # How long an active domain's ownership record may be missing before the
+  # domain is paused (default 72h).
+  # CONCORD_DNS_OWNERSHIP_LOSS_AFTER: 72h
   # Mail-client autoconfig (docs/DNS.md): the CNAME target and the servers named.
   # CONCORD_DNS_AUTOCONFIG_HOST: autoconfig.example.com
   # CONCORD_DNS_IMAP_HOST: imap.example.com
@@ -276,6 +283,31 @@ env:
   # CONCORD_USAGE_AGGREGATOR: "true"
   # CONCORD_USAGE_AGGREGATOR_INTERVAL: 1m
   # CONCORD_USAGE_AGGREGATOR_BATCH: "1000"
+  # Billing export (ADR-027): off unless a driver is set. "file" appends
+  # usage records to CONCORD_BILLING_FILE_PATH (one replica must own the
+  # file); "memory" is for development. docs/OPERATIONS.md section 6 (billing export).
+  # "stripe" reports usage to Stripe, takes its webhooks (POST /webhooks/stripe
+  # on the unsubscribe host of the edge role) and opens Checkout and the
+  # Customer Portal. It needs a Stripe price for every plan that is sold in
+  # internal/core/plan/plans.yaml (the core refuses to start without them) and
+  # the secrets CONCORD_STRIPE_API_KEY and CONCORD_STRIPE_WEBHOOK_SECRET from
+  # OpenBao concord/shared/stripe (secretEnv below). Enable it per environment
+  # in deploy/gitops/envs/<env>/concord-core.values.yaml. It stays off in dev.
+  # CONCORD_BILLING_DRIVER: ""
+  # Console page Stripe sends the customer back to after Checkout or the
+  # Customer Portal; empty turns both off (BILLING_NOT_ENABLED).
+  # CONCORD_BILLING_RETURN_URL: https://console.example/billing
+  # Wait between payment grace checks (default 10m, at least 1m).
+  # CONCORD_BILLING_ACCOUNT_INTERVAL: 10m
+  # Wait between the credit expiry pass and the ledger consistency check
+  # (default 5m, between 1m and 5m: the credit alerts read gauges the check
+  # sets, so they need a sample at least every five minutes).
+  # CONCORD_CREDITS_INTERVAL: 5m
+  # CONCORD_BILLING_FILE_PATH: /var/lib/concord/billing/usage.jsonl
+  # CONCORD_BILLING_EXPORT_INTERVAL: 1h
+  # CONCORD_BILLING_EXPORT_GRACE: 1h
+  # CONCORD_BILLING_EXPORT_LOOKBACK_DAYS: "35"
+  # CONCORD_BILLING_EXPORT_BATCH: "200"
   # CONCORD_BODY_PURGE: "true"
   # CONCORD_BODY_PURGE_INTERVAL: 10m
   # CONCORD_BODY_PURGE_BATCH: "500"
@@ -343,6 +375,10 @@ secretEnv:
   CONCORD_EDGE_TOKEN:
     secretName: concord-core-service-tokens
     key: edge
+  # SchedulerService token (the same value as concord-scheduler's).
+  CONCORD_SCHEDULER_TOKEN:
+    secretName: concord-core-service-tokens
+    key: scheduler
   # FeedbackIngestService token (concordctl deliverability import-report).
   CONCORD_REPORTS_TOKEN:
     secretName: concord-core-service-tokens
@@ -392,6 +428,16 @@ secretEnv:
   CONCORD_KUMOMTA_TOKEN:
     secretName: concord-core-kumomta
     key: token
+  # Stripe (CONCORD_BILLING_DRIVER=stripe; docs/OPERATIONS.md "Stripe webhook
+  # secret rotation"): a restricted API key and the webhook endpoint's signing
+  # secret (several, comma-separated, while it is being rotated). Rendered only
+  # when env.CONCORD_BILLING_DRIVER is "stripe" (templates/core.yaml).
+  CONCORD_STRIPE_API_KEY:
+    secretName: concord-core-stripe
+    key: api_key
+  CONCORD_STRIPE_WEBHOOK_SECRET:
+    secretName: concord-core-stripe
+    key: webhook_secret
   # Spamhaus DQS key of the DNSBL watchdog (zen.dqs.spamhaus.net).
   CONCORD_SPAMHAUS_DQS_KEY:
     secretName: concord-core-dnsbl
@@ -436,13 +482,16 @@ externalSecrets:
       keys: {keks: keks}
     concord-core-service-tokens:
       remoteKey: concord/shared/service-tokens
-      keys: {worker: worker, console: console, edge: edge, reports: reports, inbox: inbox}
+      keys: {worker: worker, console: console, edge: edge, reports: reports, inbox: inbox, scheduler: scheduler}
     concord-core-keyrings:
       remoteKey: concord/core/keyrings
       keys: {verp: verp, unsubscribe: unsubscribe, reports: reports}
     concord-core-kumomta:
       remoteKey: concord/shared/kumomta
       keys: {token: inject_token}
+    concord-core-stripe:
+      remoteKey: concord/shared/stripe
+      keys: {api_key: api_key, webhook_secret: webhook_secret}
     concord-core-dnsbl:
       remoteKey: concord/core/dnsbl
       keys: {spamhaus_dqs_key: spamhaus_dqs_key}
@@ -578,6 +627,7 @@ networkPolicy:
     - app: concord-worker
     - app: concord-inbox
     - app: concord-inbox-reconciler
+    - app: concord-scheduler
   # DNS (kube-system) is always allowed. The core reaches its data stores,
   # OpenBao, KumoMTA, the OTLP collector, and HTTPS on the internet for DNS
   # provider APIs and customer webhooks (never cluster or metadata ranges).
@@ -618,3 +668,4 @@ authorizationPolicy:
     - name: concord-worker
     - name: concord-inbox
     - name: concord-inbox-reconciler
+    - name: concord-scheduler

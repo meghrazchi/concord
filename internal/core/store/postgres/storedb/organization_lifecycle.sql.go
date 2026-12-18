@@ -127,7 +127,7 @@ SET trust_tier_before_suspension = CASE WHEN trust_tier <> 'suspended' THEN trus
     trust_tier = 'suspended',
     deleted_at = COALESCE(deleted_at, $1::timestamptz)
 WHERE id = $2
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 `
 
@@ -142,6 +142,7 @@ type MarkOrganizationDeletedRow struct {
 	Name                      string
 	TrustTier                 string
 	DailySendQuota            int64
+	Plan                      string
 	CreatedAt                 time.Time
 	TxBodyPurgeDays           int64
 	SuspendedAt               *time.Time
@@ -161,6 +162,7 @@ func (q *Queries) MarkOrganizationDeleted(ctx context.Context, arg MarkOrganizat
 		&i.Name,
 		&i.TrustTier,
 		&i.DailySendQuota,
+		&i.Plan,
 		&i.CreatedAt,
 		&i.TxBodyPurgeDays,
 		&i.SuspendedAt,
@@ -195,7 +197,7 @@ SET trust_tier = CASE WHEN trust_tier = 'suspended' AND suspended_at IS NULL
                                         THEN NULL ELSE trust_tier_before_suspension END,
     deleted_at = NULL
 WHERE id = $1
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 `
 
@@ -205,6 +207,7 @@ type RestoreOrganizationRow struct {
 	Name                      string
 	TrustTier                 string
 	DailySendQuota            int64
+	Plan                      string
 	CreatedAt                 time.Time
 	TxBodyPurgeDays           int64
 	SuspendedAt               *time.Time
@@ -223,6 +226,7 @@ func (q *Queries) RestoreOrganization(ctx context.Context, id uuid.UUID) (Restor
 		&i.Name,
 		&i.TrustTier,
 		&i.DailySendQuota,
+		&i.Plan,
 		&i.CreatedAt,
 		&i.TxBodyPurgeDays,
 		&i.SuspendedAt,
@@ -242,7 +246,7 @@ SET trust_tier = CASE WHEN trust_tier = 'suspended' AND deleted_at IS NULL
     suspended_at = NULL,
     suspension_code = NULL
 WHERE id = $1
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 `
 
@@ -252,6 +256,7 @@ type ResumeOrganizationRow struct {
 	Name                      string
 	TrustTier                 string
 	DailySendQuota            int64
+	Plan                      string
 	CreatedAt                 time.Time
 	TxBodyPurgeDays           int64
 	SuspendedAt               *time.Time
@@ -270,6 +275,55 @@ func (q *Queries) ResumeOrganization(ctx context.Context, id uuid.UUID) (ResumeO
 		&i.Name,
 		&i.TrustTier,
 		&i.DailySendQuota,
+		&i.Plan,
+		&i.CreatedAt,
+		&i.TxBodyPurgeDays,
+		&i.SuspendedAt,
+		&i.SuspensionCode,
+		&i.TrustTierBeforeSuspension,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const setOrganizationPlan = `-- name: SetOrganizationPlan :one
+UPDATE organizations
+SET plan = $1::text
+WHERE id = $2
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+          suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
+`
+
+type SetOrganizationPlanParams struct {
+	Plan string
+	ID   uuid.UUID
+}
+
+type SetOrganizationPlanRow struct {
+	ID                        uuid.UUID
+	Slug                      string
+	Name                      string
+	TrustTier                 string
+	DailySendQuota            int64
+	Plan                      string
+	CreatedAt                 time.Time
+	TxBodyPurgeDays           int64
+	SuspendedAt               *time.Time
+	SuspensionCode            *string
+	TrustTierBeforeSuspension *string
+	DeletedAt                 *time.Time
+}
+
+func (q *Queries) SetOrganizationPlan(ctx context.Context, arg SetOrganizationPlanParams) (SetOrganizationPlanRow, error) {
+	row := q.db.QueryRow(ctx, setOrganizationPlan, arg.Plan, arg.ID)
+	var i SetOrganizationPlanRow
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Name,
+		&i.TrustTier,
+		&i.DailySendQuota,
+		&i.Plan,
 		&i.CreatedAt,
 		&i.TxBodyPurgeDays,
 		&i.SuspendedAt,
@@ -287,7 +341,7 @@ SET trust_tier_before_suspension = CASE WHEN trust_tier <> 'suspended' THEN trus
     suspended_at = COALESCE(suspended_at, $1::timestamptz),
     suspension_code = CASE WHEN suspended_at IS NULL THEN $2::text ELSE suspension_code END
 WHERE id = $3
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 `
 
@@ -303,6 +357,7 @@ type SuspendOrganizationRow struct {
 	Name                      string
 	TrustTier                 string
 	DailySendQuota            int64
+	Plan                      string
 	CreatedAt                 time.Time
 	TxBodyPurgeDays           int64
 	SuspendedAt               *time.Time
@@ -322,6 +377,7 @@ func (q *Queries) SuspendOrganization(ctx context.Context, arg SuspendOrganizati
 		&i.Name,
 		&i.TrustTier,
 		&i.DailySendQuota,
+		&i.Plan,
 		&i.CreatedAt,
 		&i.TxBodyPurgeDays,
 		&i.SuspendedAt,
@@ -338,7 +394,7 @@ UPDATE organizations
 SET name = COALESCE($1::text, name),
     tx_body_purge_days = COALESCE($2::smallint, tx_body_purge_days)
 WHERE id = $3
-RETURNING id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+RETURNING id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
           suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 `
 
@@ -354,6 +410,7 @@ type UpdateOrganizationRow struct {
 	Name                      string
 	TrustTier                 string
 	DailySendQuota            int64
+	Plan                      string
 	CreatedAt                 time.Time
 	TxBodyPurgeDays           int64
 	SuspendedAt               *time.Time
@@ -373,6 +430,7 @@ func (q *Queries) UpdateOrganization(ctx context.Context, arg UpdateOrganization
 		&i.Name,
 		&i.TrustTier,
 		&i.DailySendQuota,
+		&i.Plan,
 		&i.CreatedAt,
 		&i.TxBodyPurgeDays,
 		&i.SuspendedAt,

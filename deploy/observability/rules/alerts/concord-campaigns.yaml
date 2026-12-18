@@ -1,0 +1,47 @@
+# Cause-based alerts for campaign fan-out in the Mail Core: a campaign that
+# starts late, one that stopped itself because the send path pushed back, and
+# one that failed.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-campaigns
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-campaigns
+      rules:
+        - alert: ConcordCampaignStartLagHigh
+          # A campaign runs as a one-off schedule, so its start lag is the
+          # scheduler's; the customer picked the time and expects it then.
+          expr: histogram_quantile(0.95, sum by (le) (rate(concord_core_campaign_start_lag_seconds_bucket[10m]))) > 300
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Campaigns start more than five minutes after their send time (p95).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/campaigns.md
+        - alert: ConcordCampaignPausedByBackpressure
+          # The fan-out stops itself, with the reason on the campaign, when the
+          # send path answers quota exceeded, rate limited or sending paused.
+          # Resuming is the customer's or staff's decision.
+          expr: sum(increase(concord_core_campaign_runs_total{result="paused"}[1h])) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: A campaign paused itself because the send path refused its messages (quota, rate limit or sending paused).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/campaigns.md
+        - alert: ConcordCampaignFailed
+          # A campaign fails after repeated campaign-wide refusals (template,
+          # domain, content, compliance), a deleted audience, or runs that
+          # stayed unavailable: the customer's send did not complete.
+          expr: sum(increase(concord_core_campaign_runs_total{result="failed"}[1h])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: A campaign failed and did not finish sending to its audience.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/campaigns.md

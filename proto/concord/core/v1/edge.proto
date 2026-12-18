@@ -33,6 +33,18 @@ service EdgeService {
   rpc Unsubscribe(UnsubscribeRequest) returns (UnsubscribeResponse) {
     option idempotency_level = IDEMPOTENT;
   }
+  // ConfirmContact completes the double opt-in of the contact a confirmation
+  // token names (the POST of /c/{token}): a pending contact becomes
+  // subscribed and records the confirmation time. It is idempotent: a
+  // contact that already confirmed stays as it is. Errors: NOT_FOUND for any
+  // token that is not valid (malformed, forged, expired, signed by a secret
+  // no longer in the keyring, or naming a contact that is gone), with the
+  // same answer for every such token; SUPPRESSED when the address is on the
+  // suppression list; ALREADY_EXISTS for a contact that unsubscribed,
+  // bounced or complained since; UNAUTHENTICATED without the edge token.
+  rpc ConfirmContact(ConfirmContactRequest) returns (ConfirmContactResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // GetMTASTSPolicy returns the MTA-STS policy served at
   // https://mta-sts.<domain>/.well-known/mta-sts.txt for a verified domain
   // (docs/DNS.md "MTA-STS"). Errors: NOT_FOUND for a malformed name, an
@@ -69,6 +81,37 @@ service EdgeService {
   // opens are recorded and marked in the event detail. Errors: as
   // RecordClick.
   rpc RecordOpen(RecordOpenRequest) returns (RecordOpenResponse) {}
+  // HandleBillingWebhook hands the billing provider's webhook (POST
+  // /webhooks/stripe) to the core, which verifies the provider's signature
+  // over the raw body, drops replays by event ID, and applies the event to
+  // the organization its customer reference names (ADR-027). The edge
+  // forwards the body untouched and decides nothing. It is idempotent: an
+  // event already applied is acknowledged and changes nothing. Errors:
+  // INVALID_ARGUMENT when the signature does not verify; NOT_FOUND when the
+  // deployment's billing driver has no webhooks; UNAUTHENTICATED without
+  // the edge token; UNAVAILABLE when the store is down (the provider
+  // retries).
+  rpc HandleBillingWebhook(HandleBillingWebhookRequest) returns (HandleBillingWebhookResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+// HandleBillingWebhookRequest carries one webhook request as received.
+message HandleBillingWebhookRequest {
+  // The request body, byte for byte: the signature covers it, so it must
+  // not be parsed or re-encoded on the way. At most 256 KiB.
+  bytes body = 1;
+  // The Stripe-Signature header value, at most 2048 bytes.
+  string signature = 2;
+}
+
+// HandleBillingWebhookResponse says what the core did, for the edge's log.
+message HandleBillingWebhookResponse {
+  // The provider's event type, or empty when the core ignored it.
+  string event_type = 1;
+  // What the core did with it: "applied", "duplicate", "ignored", "pending",
+  // "unchanged", "unknown_customer", "no_customer" or "unknown_price".
+  string outcome = 2;
 }
 
 // TrackingRequest is what the edge saw of one tracking request.
@@ -134,6 +177,19 @@ message UnsubscribeResponse {
   // True when the recipient was already suppressed for the stream (a
   // repeated request, or an earlier suppression); nothing was recorded.
   bool already_unsubscribed = 1;
+}
+
+// ConfirmContactRequest carries the token of a confirmation link.
+message ConfirmContactRequest {
+  // The token: the last path segment of the /c/{token} URL, at most 256
+  // bytes.
+  string token = 1;
+}
+
+// ConfirmContactResponse reports the outcome. It carries no tenant data.
+message ConfirmContactResponse {
+  // True when the contact had already confirmed; nothing changed.
+  bool already_confirmed = 1;
 }
 
 // GetMTASTSPolicyRequest names the policy domain.

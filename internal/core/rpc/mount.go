@@ -49,6 +49,10 @@ type Services struct {
 	// AccessTokens resolves OAuth access tokens on the tenant services;
 	// nil refuses them (OAuth disabled).
 	AccessTokens AccessTokenAuthenticator
+	// Sessions resolves the console sessions the console adapter forwards
+	// to the tenant services (with ConsoleAuthenticator as the proof of
+	// who forwards them); nil refuses sessions there.
+	Sessions SessionAuthenticator
 	// Credentials serves CredentialService.
 	Credentials corev1connect.CredentialServiceHandler
 	// Domains serves DomainService.
@@ -59,10 +63,19 @@ type Services struct {
 	Audit corev1connect.AuditServiceHandler
 	// Messages serves MessageService.
 	Messages corev1connect.MessageServiceHandler
+	// Contacts serves ContactService (ContactReadMaxBytes per request: an
+	// import file travels in one message).
+	Contacts corev1connect.ContactServiceHandler
+	// Templates serves TemplateService.
+	Templates corev1connect.TemplateServiceHandler
 	// Webhooks serves WebhookService.
 	Webhooks corev1connect.WebhookServiceHandler
 	// Usage serves UsageService.
 	Usage corev1connect.UsageServiceHandler
+	// Billing serves BillingService.
+	Billing corev1connect.BillingServiceHandler
+	// Credits serves CreditService (the read-only credit ledger).
+	Credits corev1connect.CreditServiceHandler
 	// Reputation serves ReputationService.
 	Reputation corev1connect.ReputationServiceHandler
 	// DNSProviders serves DNSProviderService (with its own write deadline,
@@ -133,6 +146,21 @@ type Services struct {
 	// InboxSync serves the inbox-only InboxSyncService.
 	InboxSync corev1connect.InboxSyncServiceHandler
 
+	// Campaigns serves the tenant CampaignService.
+	Campaigns corev1connect.CampaignServiceHandler
+	// Settings serves the tenant SettingsService.
+	Settings corev1connect.SettingsServiceHandler
+	// Schedules serves the tenant ScheduleService.
+	Schedules corev1connect.ScheduleServiceHandler
+	// SchedulerAuthenticator authenticates concord-scheduler
+	// (CONCORD_SCHEDULER_TOKEN); required when Scheduler is set. Separate,
+	// like the edge's, so no other service token reaches SchedulerService
+	// and the scheduler token reaches nothing else.
+	SchedulerAuthenticator ServiceAuthenticator
+	// Scheduler serves the scheduler-only SchedulerService (claim, execute
+	// and renew under a fencing epoch).
+	Scheduler corev1connect.SchedulerServiceHandler
+
 	// RelayAuthenticator authenticates the mailbox relay of concord-smtp
 	// (CONCORD_RELAY_TOKEN); required when Relay is set. Separate, like the
 	// edge's, so no tenant key and no other service token reaches
@@ -153,6 +181,9 @@ func (s *Services) validate() error {
 	}
 	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
 		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
+	}
+	if s.Sessions != nil && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: Sessions require a ConsoleAuthenticator")
 	}
 	if (s.Identity != nil || s.OAuth != nil || s.Organization != nil) && s.ConsoleAuthenticator == nil {
 		return errors.New("rpc: IdentityService, OAuthService and OrganizationService require a ConsoleAuthenticator")
@@ -185,6 +216,9 @@ func (s *Services) validateInboxServices() error {
 	if s.Relay != nil && s.RelayAuthenticator == nil {
 		return errors.New("rpc: MailboxRelayService requires a RelayAuthenticator")
 	}
+	if s.Scheduler != nil && s.SchedulerAuthenticator == nil {
+		return errors.New("rpc: SchedulerService requires a SchedulerAuthenticator")
+	}
 	return nil
 }
 
@@ -208,7 +242,10 @@ func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption)
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(authInterceptor{auth: services.Authenticator, access: services.AccessTokens}))
+		return append(out, connect.WithInterceptors(authInterceptor{
+			auth: services.Authenticator, access: services.AccessTokens,
+			sessions: services.Sessions, console: services.ConsoleAuthenticator,
+		}))
 	}
 	all := withLimit(IdentityReadMaxBytes)
 	mountTenantReads(mux, services, all)
@@ -218,6 +255,9 @@ func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption)
 	}
 	if services.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(services.Messages, withLimit(DefaultReadMaxBytes)...))
+	}
+	if services.Contacts != nil {
+		mux.Handle(corev1connect.NewContactServiceHandler(services.Contacts, withLimit(ContactReadMaxBytes)...))
 	}
 	if services.MailScan != nil {
 		mux.Handle(corev1connect.NewMailScanServiceHandler(services.MailScan, withLimit(DefaultReadMaxBytes)...))
@@ -261,6 +301,9 @@ func mountServiceOnly(mux *http.ServeMux, services *Services, opts []connect.Han
 	if services.InboxSync != nil {
 		mux.Handle(corev1connect.NewInboxSyncServiceHandler(services.InboxSync, withServiceAuth(services.InboxAuthenticator, IdentityReadMaxBytes)...))
 	}
+	if services.Scheduler != nil {
+		mux.Handle(corev1connect.NewSchedulerServiceHandler(services.Scheduler, withServiceAuth(services.SchedulerAuthenticator, IdentityReadMaxBytes)...))
+	}
 	if services.Relay != nil {
 		mux.Handle(corev1connect.NewMailboxRelayServiceHandler(services.Relay, withServiceAuth(services.RelayAuthenticator, DefaultReadMaxBytes)...))
 	}
@@ -302,19 +345,43 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	if services.Audit != nil {
 		mux.Handle(corev1connect.NewAuditServiceHandler(services.Audit, all...))
 	}
+	if services.Templates != nil {
+		mux.Handle(corev1connect.NewTemplateServiceHandler(services.Templates, all...))
+	}
 	if services.Webhooks != nil {
 		mux.Handle(corev1connect.NewWebhookServiceHandler(services.Webhooks, all...))
-	}
-	if services.Usage != nil {
-		mux.Handle(corev1connect.NewUsageServiceHandler(services.Usage, all...))
-	}
-	if services.Reputation != nil {
-		mux.Handle(corev1connect.NewReputationServiceHandler(services.Reputation, all...))
 	}
 	if services.Feedback != nil {
 		mux.Handle(corev1connect.NewFeedbackServiceHandler(services.Feedback, all...))
 	}
 	if services.Inbox != nil {
 		mux.Handle(corev1connect.NewInboxServiceHandler(services.Inbox, all...))
+	}
+	if services.Schedules != nil {
+		mux.Handle(corev1connect.NewScheduleServiceHandler(services.Schedules, all...))
+	}
+	if services.Campaigns != nil {
+		mux.Handle(corev1connect.NewCampaignServiceHandler(services.Campaigns, all...))
+	}
+	if services.Settings != nil {
+		mux.Handle(corev1connect.NewSettingsServiceHandler(services.Settings, all...))
+	}
+	mountAccountReads(mux, services, all)
+}
+
+// mountAccountReads registers the account services (billing, credits, usage
+// and reputation) that share the default request limit.
+func mountAccountReads(mux *http.ServeMux, services Services, all []connect.HandlerOption) {
+	if services.Billing != nil {
+		mux.Handle(corev1connect.NewBillingServiceHandler(services.Billing, all...))
+	}
+	if services.Credits != nil {
+		mux.Handle(corev1connect.NewCreditServiceHandler(services.Credits, all...))
+	}
+	if services.Usage != nil {
+		mux.Handle(corev1connect.NewUsageServiceHandler(services.Usage, all...))
+	}
+	if services.Reputation != nil {
+		mux.Handle(corev1connect.NewReputationServiceHandler(services.Reputation, all...))
 	}
 }

@@ -30,6 +30,7 @@ GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 SLOTH         ?= go run github.com/slok/sloth/cmd/sloth@v0.16.0
 export SLOTH
 
+DOCS_SITE_DIR ?= dist/docs-site
 SQL_QUERIES   := $(wildcard internal/core/store/postgres/queries/*.sql)
 MIGRATIONS    := $(wildcard internal/core/store/postgres/migrations/*.sql)
 MUTATION_PKGS := internal/core/policy internal/core/tenancy
@@ -65,6 +66,13 @@ else
 endif
 	go generate ./...
 	$(MAKE) observability
+
+## docs-site: build the developer documentation site into dist/docs-site (open dist/docs-site/index.html)
+docs-site:
+	mkdir -p dist
+	go tool buf build -o dist/docs-proto-image.binpb
+	test -n '$(DOCS_SITE_DIR)' && rm -rf -- '$(DOCS_SITE_DIR)'
+	go run ./internal/devtools/docsite/cmd/docsite -proto-image dist/docs-proto-image.binpb -out '$(DOCS_SITE_DIR)'
 
 ## observability: Sloth SLO rules and Grafana dashboards from deploy/observability (committed, drift-checked)
 observability:
@@ -186,6 +194,16 @@ helm-check:
 env-wiring:
 	./scripts/check-env-wiring.sh
 
+## web-check: the console and webmail (web/): lint, types, unit tests, static export, entry size, end-to-end with axe (and Lighthouse when CHROME_PATH is set)
+web-check:
+	cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && pnpm exec playwright install chromium && pnpm e2e
+	@if [ -n "$${CHROME_PATH:-}" ]; then cd web && pnpm lighthouse; else echo "web-check: CHROME_PATH not set, Lighthouse skipped (CI runs it)"; fi
+
+## web-staff-check: the staff console (web-staff/): the same checks as web-check, with its own bundle budget
+web-staff-check:
+	cd web-staff && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm size && pnpm exec playwright install chromium && pnpm e2e
+	@if [ -n "$${CHROME_PATH:-}" ]; then cd web-staff && pnpm lighthouse; else echo "web-staff-check: CHROME_PATH not set, Lighthouse skipped (CI runs it)"; fi
+
 ## policy-test: Kyverno policy unit tests
 policy-test:
 	kyverno test deploy/policies
@@ -225,6 +243,6 @@ dns-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
-	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring policy-test verify-images \
+.PHONY: help setup hooks preflight e2e-local generate docs-site observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring web-check web-staff-check policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

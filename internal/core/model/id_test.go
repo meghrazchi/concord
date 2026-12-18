@@ -105,6 +105,10 @@ func TestTypedIDs(t *testing.T) {
 		{"whd", string(NewWebhookDeliveryID(uuid)), "whd_", func(s string) (string, error) { v, e := ParseWebhookDeliveryID(s); return string(v), e }, func(s string) (UUID, error) { return WebhookDeliveryID(s).UUID() }},
 		{"apw", string(NewAppPasswordID(uuid)), "apw_", func(s string) (string, error) { v, e := ParseAppPasswordID(s); return string(v), e }, func(s string) (UUID, error) { return AppPasswordID(s).UUID() }},
 		{"mdr", string(NewMailboxDataRequestID(uuid)), "mdr_", func(s string) (string, error) { v, e := ParseMailboxDataRequestID(s); return string(v), e }, func(s string) (UUID, error) { return MailboxDataRequestID(s).UUID() }},
+		{"ctc", string(NewContactID(uuid)), "ctc_", func(s string) (string, error) { v, e := ParseContactID(s); return string(v), e }, func(s string) (UUID, error) { return ContactID(s).UUID() }},
+		{"aun", string(NewAudienceID(uuid)), "aun_", func(s string) (string, error) { v, e := ParseAudienceID(s); return string(v), e }, func(s string) (UUID, error) { return AudienceID(s).UUID() }},
+		{"cij", string(NewImportJobID(uuid)), "cij_", func(s string) (string, error) { v, e := ParseImportJobID(s); return string(v), e }, func(s string) (UUID, error) { return ImportJobID(s).UUID() }},
+		{"dsp", string(NewDisputeID(uuid)), "dsp_", func(s string) (string, error) { v, e := ParseDisputeID(s); return string(v), e }, func(s string) (UUID, error) { return DisputeID(s).UUID() }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

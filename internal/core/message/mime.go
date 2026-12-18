@@ -44,7 +44,7 @@ func buildMIME(draft *composed, id model.MessageID, date time.Time) []byte {
 	}
 	text := draft.text
 	if text == "" {
-		text = htmlToText(draft.html)
+		text = HTMLToText(draft.html)
 	}
 	if draft.html == "" {
 		writePart(&buffer, "text/plain; charset=utf-8", text)

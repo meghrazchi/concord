@@ -153,13 +153,15 @@ var roleScopes = map[Role][]Scope{
 	RoleOwner: allScopes,
 	RoleAdmin: allScopes,
 	RoleDeveloper: {
-		ScopeSendTx, ScopeSendRead, ScopeTemplateWrite, ScopeDNSRead, ScopeDNSWrite, ScopeAnalyticsRead,
+		ScopeSendTx, ScopeSendRead, ScopeTemplateWrite, ScopeTemplateRead, ScopeDNSRead, ScopeDNSWrite, ScopeAnalyticsRead,
 		ScopeSuppressionRead, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeWebhookRead, ScopeWebhookWrite,
-		ScopeMemberRead, ScopeUsageRead, ScopeInboxRead, ScopeInboxWrite,
+		ScopeMemberRead, ScopeUsageRead, ScopeInboxRead, ScopeInboxWrite, ScopeContactRead, ScopeContactWrite,
+		ScopeCampaignRead, ScopeCampaignWrite, ScopeSettingsRead,
 	},
 	RoleMarketer: {
-		ScopeSendMkt, ScopeSendRead, ScopeTemplateWrite, ScopeCampaignDraft, ScopeAnalyticsRead,
+		ScopeSendMkt, ScopeSendRead, ScopeTemplateWrite, ScopeTemplateRead, ScopeCampaignDraft, ScopeAnalyticsRead,
 		ScopeSuppressionRead, ScopeSuppressionWrite, ScopeDNSRead, ScopeMemberRead, ScopeUsageRead,
+		ScopeContactRead, ScopeContactWrite, ScopeCampaignRead, ScopeCampaignWrite,
 	},
 	RoleMailboxUser: {ScopeMailSearch, ScopeMailRead, ScopeMailDraft},
 }
@@ -219,9 +221,10 @@ type Membership struct {
 }
 
 // Principal returns the principal a console session acts as in the
-// membership's organization: the role's scopes, no credential.
+// membership's organization: the role's scopes, no credential, the member
+// as the actor.
 func (m Membership) Principal() Principal {
-	return Principal{OrgID: m.OrgID, Scopes: m.Role.Scopes()}
+	return Principal{OrgID: m.OrgID, Kind: CredentialSession, UserID: m.UserID, Scopes: m.Role.Scopes()}
 }
 
 // Invitation offers a role in an organization to an e-mail address. The

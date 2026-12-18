@@ -19,5 +19,5 @@ while IFS= read -r -d '' f; do
       bad = 1
     }
     END { exit bad }' "$f" || status=1
-done < <(find . -name '*.sh' -not -path './.claude/*' -not -path './node_modules/*' -not -path './web/node_modules/*' -not -name 'test-check-find-exclusions.sh' -print0)
+done < <(find . -name '*.sh' -not -path './.claude/*' -not -path './node_modules/*' -not -path './web/node_modules/*' -not -path './web-staff/node_modules/*' -not -name 'test-check-find-exclusions.sh' -print0)
 exit "$status"

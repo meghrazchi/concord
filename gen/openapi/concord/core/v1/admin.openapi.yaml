@@ -2,6 +2,291 @@ openapi: 3.1.0
 info:
   title: concord.core.v1
 paths:
+  /concord.core.v1.AdminService/ClearSettingOverride:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ClearSettingOverride
+      description: |-
+        ClearSettingOverride removes a staff override; the value falls back to
+         the next layer. Reason and ticket are required. Clearing an override that
+         does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+         INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+      operationId: concord.core.v1.AdminService.ClearSettingOverride
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ClearSettingOverrideRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ClearSettingOverrideResponse'
+  /concord.core.v1.AdminService/GetDomainDispute:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: GetDomainDispute
+      description: |-
+        GetDomainDispute returns one dispute with the domain it is about and
+         what the verifier finds now for the opener's token and the owner's.
+         Errors: NOT_FOUND; PERMISSION_DENIED.
+      operationId: concord.core.v1.AdminService.GetDomainDispute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetDomainDisputeRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetDomainDisputeResponse'
+  /concord.core.v1.AdminService/GetOrganizationSettings:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: GetOrganizationSettings
+      description: |-
+        GetOrganizationSettings returns the effective value, source and any
+         staff override of an organization's settings (ADR-032), every setting
+         including the ones organizations cannot see; key limits it to one. Any
+         staff role may read. Errors: NOT_FOUND (organization or key).
+      operationId: concord.core.v1.AdminService.GetOrganizationSettings
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetOrganizationSettingsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetOrganizationSettingsResponse'
+  /concord.core.v1.AdminService/GrantCredit:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: GrantCredit
+      description: |-
+        GrantCredit adds a gift credit to an organization's ledger (ADR-027
+         addendum, credits and gift credits): amount in the smallest currency
+         unit, a reason that holds no personal data, a ticket, an optional expiry
+         and an idempotency key (a repeated key returns the first entry and adds
+         nothing). The staff admin role only. The grant is audited in the
+         organization's log with actor_type staff, in the same transaction.
+         Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+         (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+         PERMISSION_DENIED.
+      operationId: concord.core.v1.AdminService.GrantCredit
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GrantCreditRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GrantCreditResponse'
+  /concord.core.v1.AdminService/ListDomainDisputes:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ListDomainDisputes
+      description: |-
+        ListDomainDisputes lists the domain disputes of every organization,
+         oldest first (abuse and admin staff roles). Errors: INVALID_ARGUMENT.
+      operationId: concord.core.v1.AdminService.ListDomainDisputes
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListDomainDisputesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListDomainDisputesResponse'
+  /concord.core.v1.AdminService/ListOrganizationCreditLedger:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ListOrganizationCreditLedger
+      description: |-
+        ListOrganizationCreditLedger returns an organization's balance and
+         ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+         INVALID_ARGUMENT.
+      operationId: concord.core.v1.AdminService.ListOrganizationCreditLedger
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListOrganizationCreditLedgerRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListOrganizationCreditLedgerResponse'
+  /concord.core.v1.AdminService/ResolveDomainDispute:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ResolveDomainDispute
+      description: |-
+        ResolveDomainDispute decides an open dispute: TRANSFER moves the name to
+         the opener (only when the opener's token verifies and the owner's does
+         not) and REJECT closes it. A reason and a ticket are required. Both
+         organizations are audited with actor_type staff. Errors: NOT_FOUND;
+         INVALID_ARGUMENT; PERMISSION_DENIED; FAILED_PRECONDITION
+         (DISPUTE_STATE_CONFLICT) when the dispute is decided already or the
+         evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
+         the domain to take has mailboxes, aliases or inbound routes.
+      operationId: concord.core.v1.AdminService.ResolveDomainDispute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ResolveDomainDisputeRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ResolveDomainDisputeResponse'
   /concord.core.v1.AdminService/RestoreOrganization:
     post:
       tags:
@@ -78,6 +363,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ResumeOrganizationResponse'
+  /concord.core.v1.AdminService/ReverseCreditEntry:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ReverseCreditEntry
+      description: |-
+        ReverseCreditEntry appends the reversal of a gift or purchase; the
+         original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+         INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+         entry is a reversal, an expiry or usage, was reversed already, or is a
+         gift that expired); PERMISSION_DENIED.
+      operationId: concord.core.v1.AdminService.ReverseCreditEntry
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ReverseCreditEntryRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ReverseCreditEntryResponse'
   /concord.core.v1.AdminService/SetDomainTrackingCertificate:
     post:
       tags:
@@ -124,6 +450,130 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.SetDomainTrackingCertificateResponse'
+  /concord.core.v1.AdminService/SetOrganizationPlan:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SetOrganizationPlan
+      description: |-
+        SetOrganizationPlan assigns the plan named in the catalog that ships
+         with the core (internal/core/plan/plans.yaml). The plan's limits apply
+         to the organization's next send on every replica. Non-payment moves an
+         organization to the restricted plan this way; no data is deleted.
+         Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+      operationId: concord.core.v1.AdminService.SetOrganizationPlan
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SetOrganizationPlanRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SetOrganizationPlanResponse'
+  /concord.core.v1.AdminService/SetPlatformSetting:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SetPlatformSetting
+      description: |-
+        SetPlatformSetting sets the platform value of a setting, which replaces
+         the catalog default for every organization (the plan's value still wins
+         over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+         SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+      operationId: concord.core.v1.AdminService.SetPlatformSetting
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SetPlatformSettingRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SetPlatformSettingResponse'
+  /concord.core.v1.AdminService/SetSettingOverride:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SetSettingOverride
+      description: |-
+        SetSettingOverride makes a staff override of one organization's setting:
+         it may exceed the plan's range but stays inside the setting's own range,
+         needs a reason and a ticket, and may expire. It is audited in the
+         organization's log with actor_type staff. The staff role must be one the
+         catalog allows for the setting (admin). Errors: NOT_FOUND;
+         INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+         setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+      operationId: concord.core.v1.AdminService.SetSettingOverride
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SetSettingOverrideRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SetSettingOverrideResponse'
   /concord.core.v1.AdminService/SuspendOrganization:
     post:
       tags:
@@ -165,8 +615,167 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.SuspendOrganizationResponse'
+  /concord.core.v1.AdminService/SyncBillingPaymentMethods:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: SyncBillingPaymentMethods
+      description: |-
+        SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+         to the billing provider, one configuration per plan, and the catalog's
+         prices (plans.yaml prices_cents) as provider products and prices found
+         by lookup key, and reports what differed. With dry_run nothing changes.
+         It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
+         billing; UNAVAILABLE when the provider fails.
+      operationId: concord.core.v1.AdminService.SyncBillingPaymentMethods
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SyncBillingPaymentMethodsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SyncBillingPaymentMethodsResponse'
 components:
   schemas:
+    concord.core.v1.BillingDrift:
+      type: object
+      properties:
+        plan:
+          type: string
+          title: plan
+          description: The plan name.
+        kind:
+          type: string
+          title: kind
+          description: '"missing" (the provider has no configuration for the plan)
+            or "changed".'
+        detail:
+          type: string
+          title: detail
+          description: What differs, in words; it names payment methods and never
+            a customer.
+      title: BillingDrift
+      additionalProperties: false
+      description: |-
+        BillingDrift is one plan whose configuration at the billing provider
+         differs from the catalog.
+    concord.core.v1.ClearSettingOverrideRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        reason:
+          type: string
+          title: reason
+          description: Why; required.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the audit log (optional).
+      title: ClearSettingOverrideRequest
+      additionalProperties: false
+      description: ClearSettingOverrideRequest names the override to remove.
+    concord.core.v1.ClearSettingOverrideResponse:
+      type: object
+      properties:
+        setting:
+          title: setting
+          description: The setting.
+          $ref: '#/components/schemas/concord.core.v1.StaffSetting'
+      title: ClearSettingOverrideResponse
+      additionalProperties: false
+      description: ClearSettingOverrideResponse returns the setting after the change.
+    concord.core.v1.CreditEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Entry ID ("cre_...").
+        kind:
+          type: string
+          title: kind
+          description: |-
+            "gift", "purchase", "usage", "expiry" or "reversal". New kinds may be
+             added: treat an unknown one as informational.
+        amount:
+          type:
+            - integer
+            - string
+          title: amount
+          format: int64
+          description: Signed, in the smallest unit of the currency; negative takes
+            credit.
+        balanceAfter:
+          type:
+            - integer
+            - string
+          title: balance_after
+          format: int64
+          description: The balance after this entry.
+        currency:
+          type: string
+          title: currency
+          description: Lower-case ISO 4217 currency code.
+        actorType:
+          type: string
+          title: actor_type
+          description: '"staff", "system" or "stripe". New values may be added.'
+        reason:
+          type: string
+          title: reason
+          description: Why a gift or reversal was made. It never holds personal data.
+        reverses:
+          type: string
+          title: reverses
+          description: The entry a reversal cancels ("cre_..."); empty otherwise.
+        expireTime:
+          title: expire_time
+          description: When a gift's unused amount expires; unset for none.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        createTime:
+          title: create_time
+          description: When the entry was written (UTC).
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: CreditEntry
+      additionalProperties: false
+      description: CreditEntry is one row of the ledger.
     concord.core.v1.DKIMMode:
       type: string
       title: DKIMMode
@@ -175,6 +784,24 @@ components:
         - DKIM_MODE_DIRECT
         - DKIM_MODE_DELEGATED
       description: DKIMMode says where a domain's DKIM key records are published.
+    concord.core.v1.DisputeDecision:
+      type: string
+      title: DisputeDecision
+      enum:
+        - DISPUTE_DECISION_UNSPECIFIED
+        - DISPUTE_DECISION_TRANSFER
+        - DISPUTE_DECISION_REJECT
+      description: DisputeDecision is how staff close a dispute.
+    concord.core.v1.DisputeEvidence:
+      type: string
+      title: DisputeEvidence
+      enum:
+        - DISPUTE_EVIDENCE_UNSPECIFIED
+        - DISPUTE_EVIDENCE_VERIFIED
+        - DISPUTE_EVIDENCE_MISSING
+        - DISPUTE_EVIDENCE_UNAVAILABLE
+      description: DisputeEvidence is what the verifier finds at _concord.<name> for
+        a token.
     concord.core.v1.Domain:
       type: object
       properties:
@@ -224,9 +851,57 @@ components:
           title: bimi_certificate_url
           description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
             is set.
+        ownershipInherited:
+          type: boolean
+          title: ownership_inherited
+          description: |-
+            Whether the ownership record is satisfied by a verified parent domain of
+             the same organization (setting domains.inherit_parent_ownership).
+        pausedReason:
+          type: string
+          title: paused_reason
+          description: |-
+            Why a PAUSED domain was paused by the platform: "ownership_lost" when
+             the ownership record was missing for 72 hours; empty when the customer
+             paused it. Resume with UpdateDomain (paused false).
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.
+    concord.core.v1.DomainDispute:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Dispute ID ("dsp_...").
+        name:
+          type: string
+          title: name
+          description: The disputed domain name.
+        status:
+          title: status
+          description: Status.
+          $ref: '#/components/schemas/concord.core.v1.DomainDisputeStatus'
+        createTime:
+          title: create_time
+          description: When it was opened.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        resolveTime:
+          title: resolve_time
+          description: When staff decided; unset while open.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: DomainDispute
+      additionalProperties: false
+      description: DomainDispute is an organization's dispute of a domain name.
+    concord.core.v1.DomainDisputeStatus:
+      type: string
+      title: DomainDisputeStatus
+      enum:
+        - DOMAIN_DISPUTE_STATUS_UNSPECIFIED
+        - DOMAIN_DISPUTE_STATUS_OPEN
+        - DOMAIN_DISPUTE_STATUS_TRANSFERRED
+        - DOMAIN_DISPUTE_STATUS_REJECTED
+      description: DomainDisputeStatus is the state of a domain dispute.
     concord.core.v1.DomainStatus:
       type: string
       title: DomainStatus
@@ -238,6 +913,236 @@ components:
         - DOMAIN_STATUS_PAUSED
         - DOMAIN_STATUS_SUSPENDED
       description: DomainStatus is the lifecycle state of a domain.
+    concord.core.v1.GetDomainDisputeRequest:
+      type: object
+      properties:
+        disputeId:
+          type: string
+          title: dispute_id
+          description: Dispute ID ("dsp_...").
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier.
+      title: GetDomainDisputeRequest
+      additionalProperties: false
+      description: GetDomainDisputeRequest names a dispute.
+    concord.core.v1.GetDomainDisputeResponse:
+      type: object
+      properties:
+        dispute:
+          title: dispute
+          description: The dispute.
+          $ref: '#/components/schemas/concord.core.v1.StaffDomainDispute'
+        domainExists:
+          type: boolean
+          title: domain_exists
+          description: Whether a domain is registered under the name now.
+        domainStatus:
+          title: domain_status
+          description: Its status and whether it ever reached ACTIVE.
+          $ref: '#/components/schemas/concord.core.v1.DomainStatus'
+        domainVerified:
+          type: boolean
+          title: domain_verified
+        ownerOrgId:
+          type: string
+          title: owner_org_id
+          description: The organization that has the name; empty when none.
+        openerEvidence:
+          title: opener_evidence
+          description: The opener's token as the verifier finds it now.
+          $ref: '#/components/schemas/concord.core.v1.DisputeEvidence'
+        ownerEvidence:
+          title: owner_evidence
+          description: The owner's own ownership token as the verifier finds it now.
+          $ref: '#/components/schemas/concord.core.v1.DisputeEvidence'
+      title: GetDomainDisputeResponse
+      additionalProperties: false
+      description: GetDomainDisputeResponse is the dispute with its evidence.
+    concord.core.v1.GetOrganizationSettingsRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the audit trail.
+        key:
+          type: string
+          title: key
+          description: One setting's key; empty returns every setting.
+      title: GetOrganizationSettingsRequest
+      additionalProperties: false
+      description: GetOrganizationSettingsRequest names the organization.
+    concord.core.v1.GetOrganizationSettingsResponse:
+      type: object
+      properties:
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.StaffSetting'
+          title: settings
+          description: The settings, ordered by key.
+      title: GetOrganizationSettingsResponse
+      additionalProperties: false
+      description: GetOrganizationSettingsResponse returns the settings.
+    concord.core.v1.GrantCreditRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        amount:
+          type:
+            - integer
+            - string
+          title: amount
+          format: int64
+          description: Amount in the smallest currency unit; positive.
+        reason:
+          type: string
+          title: reason
+          description: |-
+            Why; 1 to 200 characters of letters, digits, spaces and . , ; : ! ? ( )
+             / _ # + - ' only. It never holds personal data.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        expireTime:
+          title: expire_time
+          description: When the unused amount expires; unset for no expiry.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: A repeated key returns the first entry and adds nothing. Required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+      title: GrantCreditRequest
+      additionalProperties: false
+      description: GrantCreditRequest is a staff gift credit.
+    concord.core.v1.GrantCreditResponse:
+      type: object
+      properties:
+        entry:
+          title: entry
+          description: The new entry, or the first entry for a repeated key.
+          $ref: '#/components/schemas/concord.core.v1.CreditEntry'
+        created:
+          type: boolean
+          title: created
+          description: False when the idempotency key was seen before.
+      title: GrantCreditResponse
+      additionalProperties: false
+      description: GrantCreditResponse returns the entry.
+    concord.core.v1.ListDomainDisputesRequest:
+      type: object
+      properties:
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the audit trail.
+        status:
+          title: status
+          description: Only disputes with this status; unset lists all.
+          $ref: '#/components/schemas/concord.core.v1.DomainDisputeStatus'
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: At most this many (1 to 99).
+        pageToken:
+          type: string
+          title: page_token
+          description: The next_page_token of the previous page.
+      title: ListDomainDisputesRequest
+      additionalProperties: false
+      description: ListDomainDisputesRequest filters and pages the disputes.
+    concord.core.v1.ListDomainDisputesResponse:
+      type: object
+      properties:
+        disputes:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.StaffDomainDispute'
+          title: disputes
+          description: The disputes, oldest first.
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Pass it as page_token for the next page; empty at the end.
+      title: ListDomainDisputesResponse
+      additionalProperties: false
+      description: ListDomainDisputesResponse is one page.
+    concord.core.v1.ListOrganizationCreditLedgerRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: At most this many entries (1 to 100; default 50).
+        pageToken:
+          type: string
+          title: page_token
+          description: The next_page_token of the previous page.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the log.
+      title: ListOrganizationCreditLedgerRequest
+      additionalProperties: false
+      description: ListOrganizationCreditLedgerRequest names the organization.
+    concord.core.v1.ListOrganizationCreditLedgerResponse:
+      type: object
+      properties:
+        balance:
+          type:
+            - integer
+            - string
+          title: balance
+          format: int64
+          description: The balance in the smallest currency unit.
+        currency:
+          type: string
+          title: currency
+          description: Lower-case ISO 4217 currency code.
+        nextExpiryTime:
+          title: next_expiry_time
+          description: When the soonest expiring gift expires; unset when none does.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        nextExpiryAmount:
+          type:
+            - integer
+            - string
+          title: next_expiry_amount
+          format: int64
+          description: How much of the balance expires then.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.CreditEntry'
+          title: entries
+          description: The entries, newest first.
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Continues the list; empty on the last page.
+      title: ListOrganizationCreditLedgerResponse
+      additionalProperties: false
+      description: ListOrganizationCreditLedgerResponse is the balance and one page.
     concord.core.v1.Organization:
       type: object
       properties:
@@ -267,9 +1172,51 @@ components:
           description: When a pending deletion's data will be purged; unset without
             one.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        plan:
+          type: string
+          title: plan
+          description: |-
+            Name of the plan whose limits govern the organization (UsageService.
+             GetPlanLimits); empty for an organization that predates plans.
       title: Organization
       additionalProperties: false
       description: Organization is an organization as its members see it.
+    concord.core.v1.ResolveDomainDisputeRequest:
+      type: object
+      properties:
+        disputeId:
+          type: string
+          title: dispute_id
+          description: Dispute ID ("dsp_...").
+        decision:
+          title: decision
+          description: The decision.
+          $ref: '#/components/schemas/concord.core.v1.DisputeDecision'
+        reason:
+          type: string
+          title: reason
+          description: Why; required.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+      title: ResolveDomainDisputeRequest
+      additionalProperties: false
+      description: ResolveDomainDisputeRequest is a staff decision.
+    concord.core.v1.ResolveDomainDisputeResponse:
+      type: object
+      properties:
+        dispute:
+          title: dispute
+          description: The dispute.
+          $ref: '#/components/schemas/concord.core.v1.StaffDomainDispute'
+      title: ResolveDomainDisputeResponse
+      additionalProperties: false
+      description: ResolveDomainDisputeResponse returns the decided dispute.
     concord.core.v1.RestoreOrganizationRequest:
       type: object
       properties:
@@ -318,6 +1265,50 @@ components:
       title: ResumeOrganizationResponse
       additionalProperties: false
       description: ResumeOrganizationResponse returns the organization.
+    concord.core.v1.ReverseCreditEntryRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        entryId:
+          type: string
+          title: entry_id
+          description: The entry to reverse ("cre_...").
+        reason:
+          type: string
+          title: reason
+          description: Why; the charset of GrantCreditRequest.reason.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: A repeated key returns the first reversal. Required.
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+      title: ReverseCreditEntryRequest
+      additionalProperties: false
+      description: ReverseCreditEntryRequest names the entry to reverse.
+    concord.core.v1.ReverseCreditEntryResponse:
+      type: object
+      properties:
+        entry:
+          title: entry
+          description: The new reversal, or the first one for a repeated key.
+          $ref: '#/components/schemas/concord.core.v1.CreditEntry'
+        created:
+          type: boolean
+          title: created
+          description: False when the idempotency key was seen before.
+      title: ReverseCreditEntryResponse
+      additionalProperties: false
+      description: ReverseCreditEntryResponse returns the reversing entry.
     concord.core.v1.SetDomainTrackingCertificateRequest:
       type: object
       properties:
@@ -346,6 +1337,310 @@ components:
       title: SetDomainTrackingCertificateResponse
       additionalProperties: false
       description: SetDomainTrackingCertificateResponse returns the domain.
+    concord.core.v1.SetOrganizationPlanRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        plan:
+          type: string
+          title: plan
+          description: Plan name from the catalog, for example "starter".
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the audit log (optional).
+      title: SetOrganizationPlanRequest
+      additionalProperties: false
+      description: SetOrganizationPlanRequest names the organization and the plan.
+    concord.core.v1.SetOrganizationPlanResponse:
+      type: object
+      properties:
+        organization:
+          title: organization
+          description: The organization after the change.
+          $ref: '#/components/schemas/concord.core.v1.Organization'
+      title: SetOrganizationPlanResponse
+      additionalProperties: false
+      description: SetOrganizationPlanResponse returns the organization.
+    concord.core.v1.SetPlatformSettingRequest:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        value:
+          title: value
+          description: The value; null removes the platform value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the logs (optional).
+      title: SetPlatformSettingRequest
+      additionalProperties: false
+      description: SetPlatformSettingRequest sets a platform value.
+    concord.core.v1.SetPlatformSettingResponse:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        value:
+          title: value
+          description: The platform value, or the catalog default when none is set.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        platformValueSet:
+          type: boolean
+          title: platform_value_set
+          description: Whether staff set a platform value.
+      title: SetPlatformSettingResponse
+      additionalProperties: false
+      description: SetPlatformSettingResponse returns the platform value now in force.
+    concord.core.v1.SetSettingOverrideRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        key:
+          type: string
+          title: key
+          description: The dotted key.
+        value:
+          title: value
+          description: The overriding value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        reason:
+          type: string
+          title: reason
+          description: Why; required.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket reference; required.
+        expireTime:
+          title: expire_time
+          description: When the override stops applying (within a year); unset for
+            none.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier; required.
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID for the audit log (optional).
+      title: SetSettingOverrideRequest
+      additionalProperties: false
+      description: SetSettingOverrideRequest is a staff override.
+    concord.core.v1.SetSettingOverrideResponse:
+      type: object
+      properties:
+        setting:
+          title: setting
+          description: The setting.
+          $ref: '#/components/schemas/concord.core.v1.StaffSetting'
+      title: SetSettingOverrideResponse
+      additionalProperties: false
+      description: SetSettingOverrideResponse returns the setting after the change.
+    concord.core.v1.Setting:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+          description: The dotted key, for example "sending.daily_quota".
+        category:
+          type: string
+          title: category
+          description: The category, the first segment of the key.
+        description:
+          type: string
+          title: description
+          description: What the setting does.
+        type:
+          title: type
+          description: The value type.
+          $ref: '#/components/schemas/concord.core.v1.SettingType'
+        value:
+          title: value
+          description: 'The effective value: a number, a boolean or text.'
+          $ref: '#/components/schemas/google.protobuf.Value'
+        source:
+          title: source
+          description: Where the value came from.
+          $ref: '#/components/schemas/concord.core.v1.SettingSource'
+        plan:
+          type: string
+          title: plan
+          description: The name of the plan that governs the organization; empty without
+            one.
+        range:
+          title: range
+          description: What the organization may choose from (the plan caps it).
+          $ref: '#/components/schemas/concord.core.v1.SettingRange'
+        editable:
+          type: boolean
+          title: editable
+          description: Whether the caller may change it now.
+        sensitive:
+          type: boolean
+          title: sensitive
+          description: |-
+            Whether changing it loosens a limit or touches security: the agent tool
+             asks the user to confirm.
+      title: Setting
+      additionalProperties: false
+      description: Setting is one setting with its effective value.
+    concord.core.v1.SettingOverride:
+      type: object
+      properties:
+        value:
+          title: value
+          description: The overriding value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        reason:
+          type: string
+          title: reason
+          description: Why staff made the exception.
+        ticket:
+          type: string
+          title: ticket
+          description: The support ticket.
+        createdBy:
+          type: string
+          title: created_by
+          description: The staff member who made it.
+        createTime:
+          title: create_time
+          description: When it was made.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expireTime:
+          title: expire_time
+          description: When it stops applying; unset when it does not expire.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expired:
+          type: boolean
+          title: expired
+          description: Whether it has expired (an expired override is ignored).
+      title: SettingOverride
+      additionalProperties: false
+      description: SettingOverride is a staff override of one setting of one organization.
+    concord.core.v1.SettingRange:
+      type: object
+      properties:
+        min:
+          title: min
+          description: Smallest value of an int (a number) or a duration (text), inclusive.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        max:
+          title: max
+          description: Largest value; for an organization it is capped by the plan's
+            value.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        allowed:
+          type: array
+          items:
+            type: string
+          title: allowed
+          description: The values of an enum.
+        maxLength:
+          type: integer
+          title: max_length
+          format: int32
+          description: The longest text of a string, in bytes.
+      title: SettingRange
+      additionalProperties: false
+      description: |-
+        SettingRange is what a value of a setting may be. Only the fields of the
+         setting's type are set.
+    concord.core.v1.SettingSource:
+      type: string
+      title: SettingSource
+      enum:
+        - SETTING_SOURCE_UNSPECIFIED
+        - SETTING_SOURCE_DEFAULT
+        - SETTING_SOURCE_PLAN
+        - SETTING_SOURCE_ORGANIZATION
+        - SETTING_SOURCE_OVERRIDE
+      description: |-
+        SettingSource is the layer an effective value came from. Clients must
+         accept values they do not know.
+    concord.core.v1.SettingType:
+      type: string
+      title: SettingType
+      enum:
+        - SETTING_TYPE_UNSPECIFIED
+        - SETTING_TYPE_INT
+        - SETTING_TYPE_BOOL
+        - SETTING_TYPE_DURATION
+        - SETTING_TYPE_ENUM
+        - SETTING_TYPE_STRING
+        - SETTING_TYPE_ENUM_LIST
+      description: SettingType is the type of a setting's value.
+    concord.core.v1.StaffDomainDispute:
+      type: object
+      properties:
+        dispute:
+          title: dispute
+          description: The dispute.
+          $ref: '#/components/schemas/concord.core.v1.DomainDispute'
+        orgId:
+          type: string
+          title: org_id
+          description: The organization that opened it.
+        contact:
+          type: string
+          title: contact
+          description: How to reach the opener.
+        resolvedBy:
+          type: string
+          title: resolved_by
+          description: Who decided and why; empty while open.
+        reason:
+          type: string
+          title: reason
+          description: The reason given with the decision.
+        ticket:
+          type: string
+          title: ticket
+          description: The ticket given with the decision.
+      title: StaffDomainDispute
+      additionalProperties: false
+      description: StaffDomainDispute is a dispute as platform staff see it.
+    concord.core.v1.StaffSetting:
+      type: object
+      properties:
+        setting:
+          title: setting
+          description: The effective value and its source.
+          $ref: '#/components/schemas/concord.core.v1.Setting'
+        organizationValue:
+          title: organization_value
+          description: The organization's own value; unset when it has none.
+          $ref: '#/components/schemas/google.protobuf.Value'
+        override:
+          title: override
+          description: The staff override row, expired or not; unset when there is
+            none.
+          $ref: '#/components/schemas/concord.core.v1.SettingOverride'
+      title: StaffSetting
+      additionalProperties: false
+      description: |-
+        StaffSetting is a setting as staff see it for one organization: every
+         setting, visible to the organization or not, with the layers below the
+         effective value.
     concord.core.v1.SuspendOrganizationRequest:
       type: object
       properties:
@@ -385,6 +1680,47 @@ components:
         - SUSPENSION_CODE_SECURITY
         - SUSPENSION_CODE_CUSTOMER_REQUEST
       description: SuspensionCode says why staff suspend an organization.
+    concord.core.v1.SyncBillingPaymentMethodsRequest:
+      type: object
+      properties:
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the audit trail.
+        dryRun:
+          type: boolean
+          title: dry_run
+          description: Report the differences without applying them.
+      title: SyncBillingPaymentMethodsRequest
+      additionalProperties: false
+      description: |-
+        SyncBillingPaymentMethodsRequest asks for a sync or, with dry_run, only
+         for the report.
+    concord.core.v1.SyncBillingPaymentMethodsResponse:
+      type: object
+      properties:
+        drift:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.BillingDrift'
+          title: drift
+          description: One entry per plan that differed (applied unless dry_run).
+        applied:
+          type: boolean
+          title: applied
+          description: True when the differences were applied (not a dry run).
+        priceDrift:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.BillingDrift'
+          title: price_drift
+          description: |-
+            One entry per price that was missing at the provider or whose amount
+             differed (a new price takes the lookup key and the old one is archived;
+             applied unless dry_run).
+      title: SyncBillingPaymentMethodsResponse
+      additionalProperties: false
+      description: SyncBillingPaymentMethodsResponse reports the differences found.
     connect-protocol-version:
       type: number
       title: Connect-Protocol-Version
@@ -465,6 +1801,55 @@ components:
       description: Contains an arbitrary serialized message along with a @type that
         describes the type of the serialized message, with an additional debug field
         for ConnectRPC error details.
+    google.protobuf.ListValue:
+      type: object
+      properties:
+        values:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Value'
+          title: values
+          description: Repeated field of dynamically typed values.
+      title: ListValue
+      additionalProperties: false
+      description: |-
+        `ListValue` is a wrapper around a repeated field of values.
+
+         The JSON representation for `ListValue` is JSON array.
+    google.protobuf.NullValue:
+      type: string
+      title: NullValue
+      enum:
+        - NULL_VALUE
+      description: |-
+        `NullValue` is a singleton enumeration to represent the null value for the
+         `Value` type union.
+
+         The JSON representation for `NullValue` is JSON `null`.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: |-
+        `Struct` represents a structured data value, consisting of fields
+         which map to dynamically typed values. In some languages, `Struct`
+         might be supported by a native representation. For example, in
+         scripting languages like JS a struct is represented as an
+         object. The details of that representation are described together
+         with the proto support for the language.
+
+         The JSON representation for `Struct` is JSON object.
+    google.protobuf.Struct.FieldsEntry:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        value:
+          title: value
+          $ref: '#/components/schemas/google.protobuf.Value'
+      title: FieldsEntry
+      additionalProperties: false
     google.protobuf.Timestamp:
       type: string
       examples:
@@ -561,6 +1946,22 @@ components:
          the Joda Time's [`ISODateTimeFormat.dateTime()`](
          http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
          ) to obtain a formatter capable of generating timestamps in this format.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: |-
+        `Value` represents a dynamically typed value which can be either
+         null, a number, a string, a boolean, a recursive struct value, or a
+         list of values. A producer of value is expected to set one of these
+         variants. Absence of any variant indicates an error.
+
+         The JSON representation for `Value` is JSON value.
 security: []
 tags:
   - name: concord.core.v1.AdminService

@@ -14,6 +14,41 @@ service UsageService {
   // INVALID_ARGUMENT for a malformed date, a reversed range, a range of more
   // than 366 days or an unknown stream.
   rpc GetUsage(GetUsageRequest) returns (GetUsageResponse) {}
+  // GetPlanLimits returns the limits of the organization's plan next to what
+  // it has used today and this month (ADR-027). Errors: none beyond
+  // authentication and scope.
+  rpc GetPlanLimits(GetPlanLimitsRequest) returns (GetPlanLimitsResponse) {}
+}
+
+// GetPlanLimitsRequest has no fields: the organization is the caller's.
+message GetPlanLimitsRequest {}
+
+// PlanLimits are the limits of a plan. Exceeding the daily send limit
+// refuses the send with QUOTA_EXCEEDED (HTTP 429, Retry-After).
+message PlanLimits {
+  // Recipients accepted per UTC day across all streams.
+  int64 daily_sends = 1;
+  // Mailboxes.
+  int64 mailboxes = 2;
+  // Mailbox storage in bytes.
+  int64 storage_bytes = 3;
+  // Recipients one MCP credential may send to per hour.
+  int64 mcp_hourly_budget = 4;
+  // Upper bound of the transactional body retention in days.
+  int64 max_body_retention_days = 5;
+}
+
+// GetPlanLimitsResponse is the plan, its limits and the use so far.
+message GetPlanLimitsResponse {
+  // Plan name; empty for an organization that predates plans (its own daily
+  // quota applies).
+  string plan = 1;
+  // The limits in force.
+  PlanLimits limits = 2;
+  // Recipients accepted today (UTC), as metered so far.
+  int64 accepted_today = 3;
+  // Recipients accepted from the first of the month through today.
+  int64 accepted_month_to_date = 4;
 }
 
 // GetUsageRequest selects a range of UTC days.

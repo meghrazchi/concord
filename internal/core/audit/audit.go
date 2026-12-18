@@ -101,10 +101,14 @@ func NewRecorder(ids ports.IDGenerator, clk ports.Clock) *Recorder {
 
 // ActorType returns the audit actor type of a principal.
 func ActorType(p model.Principal) model.ActorType {
-	if p.Kind == model.CredentialMCP {
+	switch p.Kind {
+	case model.CredentialMCP:
 		return model.ActorMCPToken
+	case model.CredentialSession:
+		return model.ActorUser
+	default:
+		return model.ActorCredential
 	}
-	return model.ActorCredential
 }
 
 // Record appends e for principal p (the actor is always p's credential).
@@ -138,6 +142,16 @@ func (r *Recorder) RecordService(ctx context.Context, store ports.AuditStore, or
 		return model.AuditEvent{}, model.ErrUnauthenticated
 	}
 	return r.append(ctx, store, orgID, model.ActorSystem, service, e)
+}
+
+// RecordStaff appends e for orgID with a platform staff member as the actor
+// (a staff override of a setting): the organization sees it in its audit log
+// with the staff actor type (ADR-032 point 2).
+func (r *Recorder) RecordStaff(ctx context.Context, store ports.AuditStore, orgID model.OrgID, staffID string, e Entry) (model.AuditEvent, error) {
+	if orgID == "" || staffID == "" {
+		return model.AuditEvent{}, model.ErrUnauthenticated
+	}
+	return r.append(ctx, store, orgID, model.ActorStaff, staffID, e)
 }
 
 func (r *Recorder) append(ctx context.Context, store ports.AuditStore, orgID model.OrgID, actor model.ActorType, actorID string, entry Entry) (model.AuditEvent, error) {

@@ -1,0 +1,239 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// CampaignService manages marketing campaigns (docs/API.md "Campaigns"): one
+// published marketing template sent to an audience, now or at a time. A
+// campaign is a draft until it is scheduled; its send time is a one-off
+// schedule fenced by concord-scheduler, and its run goes through the normal
+// send path and every policy gate on the marketing stream. Only subscribed
+// contacts are mailed; suppressed addresses never are.
+//
+// Scopes: campaign:read to read; campaign:write (or campaign:draft, the
+// agent scope) to create and edit drafts; campaign:write together with
+// send:mkt to schedule, pause, resume and cancel. Every write is audited.
+service CampaignService {
+  // CreateCampaign stores a draft and sends nothing. A replay with the same
+  // idempotency_key returns the same campaign. Errors: INVALID_ARGUMENT,
+  // DOMAIN_NOT_VERIFIED, DOMAIN_NOT_ALIGNED, NOT_FOUND (domain or audience),
+  // TEMPLATE_NOT_FOUND, TEMPLATE_INVALID (not a marketing template),
+  // IDEMPOTENCY_CONFLICT.
+  rpc CreateCampaign(CreateCampaignRequest) returns (CreateCampaignResponse) {}
+  // GetCampaign returns one campaign with its progress. Errors: NOT_FOUND.
+  rpc GetCampaign(GetCampaignRequest) returns (GetCampaignResponse) {}
+  // ListCampaigns lists the organization's campaigns, newest first.
+  rpc ListCampaigns(ListCampaignsRequest) returns (ListCampaignsResponse) {}
+  // UpdateCampaign edits a draft; a field left empty keeps its value. Errors:
+  // NOT_FOUND, CAMPAIGN_STATE_CONFLICT (not a draft), and those of
+  // CreateCampaign.
+  rpc UpdateCampaign(UpdateCampaignRequest) returns (UpdateCampaignResponse) {}
+  // ScheduleCampaign sends a draft at send_time, or at once when it is
+  // unset. Scheduling a scheduled campaign returns it unchanged. Errors:
+  // NOT_FOUND, CAMPAIGN_STATE_CONFLICT, INVALID_ARGUMENT (time in the past or
+  // over a year ahead), DOMAIN_NOT_VERIFIED, TEMPLATE_NOT_FOUND.
+  rpc ScheduleCampaign(ScheduleCampaignRequest) returns (ScheduleCampaignResponse) {}
+  // PauseCampaign holds a scheduled or sending campaign back; a run in flight
+  // is fenced out and the fan-out keeps its place. Pausing a paused campaign
+  // succeeds. Errors: NOT_FOUND, CAMPAIGN_STATE_CONFLICT.
+  rpc PauseCampaign(PauseCampaignRequest) returns (PauseCampaignResponse) {}
+  // ResumeCampaign continues a paused campaign where it stopped. Errors:
+  // NOT_FOUND, CAMPAIGN_STATE_CONFLICT.
+  rpc ResumeCampaign(ResumeCampaignRequest) returns (ResumeCampaignResponse) {}
+  // CancelCampaign ends a campaign for good; messages already accepted are
+  // not recalled. Canceling a canceled campaign succeeds. Errors: NOT_FOUND,
+  // CAMPAIGN_STATE_CONFLICT (finished).
+  rpc CancelCampaign(CancelCampaignRequest) returns (CancelCampaignResponse) {}
+}
+
+// CampaignStatus is where a campaign is in its life.
+enum CampaignStatus {
+  // Not set.
+  CAMPAIGN_STATUS_UNSPECIFIED = 0;
+  // Can be edited; nothing is sent.
+  CAMPAIGN_STATUS_DRAFT = 1;
+  // Waiting for its send time.
+  CAMPAIGN_STATUS_SCHEDULED = 2;
+  // Being sent to the audience in batches.
+  CAMPAIGN_STATUS_FANNING_OUT = 3;
+  // Held back by the customer, or by the send path (failure_reason says
+  // which: QUOTA_EXCEEDED, RATE_LIMITED, SENDING_PAUSED).
+  CAMPAIGN_STATUS_PAUSED = 4;
+  // Every contact of the audience has an outcome.
+  CAMPAIGN_STATUS_COMPLETED = 5;
+  // Canceled by the customer.
+  CAMPAIGN_STATUS_CANCELED = 6;
+  // Cannot send; failure_reason is a reason code.
+  CAMPAIGN_STATUS_FAILED = 7;
+}
+
+// CampaignCounts is the progress of the fan-out.
+message CampaignCounts {
+  // Contacts that have an outcome.
+  int64 total = 1;
+  // Messages accepted for delivery.
+  int64 sent = 2;
+  // Contacts not mailed because they unsubscribed, bounced, complained or
+  // are suppressed.
+  int64 suppressed = 3;
+  // Contacts skipped: double opt-in pending, or a gate refused the message.
+  int64 skipped = 4;
+}
+
+// Campaign is one marketing send.
+message Campaign {
+  // Campaign ID ("cmp_...").
+  string id = 1;
+  // Label for the owner.
+  string name = 2;
+  // Sending domain ID ("dom_...").
+  string domain_id = 3;
+  // Audience ID ("aun_..."); empty once the audience was deleted.
+  string audience_id = 4;
+  // Slug of the published marketing template, rendered for each contact.
+  string template_slug = 5;
+  // Sender, "Name <user@domain>".
+  string from = 6;
+  // Template variables shared by every recipient; a contact's attributes
+  // override them.
+  google.protobuf.Struct variables = 7;
+  // Status.
+  CampaignStatus status = 8;
+  // Reason code of a failed campaign, or of one the send path paused.
+  string failure_reason = 9;
+  // Fan-out progress.
+  CampaignCounts counts = 10;
+  // Schedule ID ("sch_...") that runs the campaign; empty for a draft.
+  string schedule_id = 11;
+  // When the campaign is set to send, when its fan-out began and ended.
+  google.protobuf.Timestamp scheduled_time = 12;
+  google.protobuf.Timestamp start_time = 13;
+  google.protobuf.Timestamp complete_time = 14;
+  // Creation and last change time.
+  google.protobuf.Timestamp create_time = 15;
+  google.protobuf.Timestamp update_time = 16;
+}
+
+// CreateCampaignRequest describes the draft.
+message CreateCampaignRequest {
+  // Label (1-120 characters).
+  string name = 1;
+  // Sending domain ID; verified.
+  string domain_id = 2;
+  // Audience ID.
+  string audience_id = 3;
+  // Slug of a published marketing template.
+  string template_slug = 4;
+  // Sender on the domain.
+  string from = 5;
+  // Variables shared by every recipient (at most 16 KiB).
+  google.protobuf.Struct variables = 6;
+  // Idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 7;
+}
+
+// CreateCampaignResponse returns the draft.
+message CreateCampaignResponse {
+  // The campaign.
+  Campaign campaign = 1;
+}
+
+// GetCampaignRequest names the campaign.
+message GetCampaignRequest {
+  // Campaign ID.
+  string id = 1;
+}
+
+// GetCampaignResponse returns the campaign.
+message GetCampaignResponse {
+  // The campaign.
+  Campaign campaign = 1;
+}
+
+// ListCampaignsRequest asks for a page.
+message ListCampaignsRequest {
+  // Page request.
+  PageRequest page = 1;
+}
+
+// ListCampaignsResponse returns a page.
+message ListCampaignsResponse {
+  // Campaigns, newest first.
+  repeated Campaign campaigns = 1;
+  // Next page.
+  PageResponse page = 2;
+}
+
+// UpdateCampaignRequest changes a draft.
+message UpdateCampaignRequest {
+  // Campaign ID.
+  string id = 1;
+  // Each field, when not empty, replaces the stored value.
+  string name = 2;
+  string domain_id = 3;
+  string audience_id = 4;
+  string template_slug = 5;
+  string from = 6;
+  // Replaces the variables when set (an empty object clears them).
+  google.protobuf.Struct variables = 7;
+}
+
+// UpdateCampaignResponse returns the draft.
+message UpdateCampaignResponse {
+  // The campaign.
+  Campaign campaign = 1;
+}
+
+// ScheduleCampaignRequest sends a draft.
+message ScheduleCampaignRequest {
+  // Campaign ID.
+  string id = 1;
+  // When to send; unset sends at once. Not more than five minutes in the
+  // past and not more than a year ahead.
+  google.protobuf.Timestamp send_time = 2;
+}
+
+// ScheduleCampaignResponse returns the scheduled campaign.
+message ScheduleCampaignResponse {
+  // The campaign.
+  Campaign campaign = 1;
+}
+
+// PauseCampaignRequest names the campaign.
+message PauseCampaignRequest {
+  // Campaign ID.
+  string id = 1;
+}
+
+// PauseCampaignResponse returns the campaign.
+message PauseCampaignResponse {
+  // The campaign.
+  Campaign campaign = 1;
+}
+
+// ResumeCampaignRequest names the campaign.
+message ResumeCampaignRequest {
+  // Campaign ID.
+  string id = 1;
+}
+
+// ResumeCampaignResponse returns the campaign.
+message ResumeCampaignResponse {
+  // The campaign.
+  Campaign campaign = 1;
+}
+
+// CancelCampaignRequest names the campaign.
+message CancelCampaignRequest {
+  // Campaign ID.
+  string id = 1;
+}
+
+// CancelCampaignResponse returns the campaign.
+message CancelCampaignResponse {
+  // The campaign.
+  Campaign campaign = 1;
+}

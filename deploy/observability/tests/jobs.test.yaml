@@ -44,6 +44,25 @@ tests:
               summary: Publishing delegated DKIM keys to the platform _dk zone keeps failing (source drift).
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delegated-dkim.md
 
+  - name: a domain that cannot be released warns once the skips last an hour
+    interval: 10m
+    input_series:
+      - series: 'concord_domain_claim_events_total{event="release_skipped"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10 11 12 13 14'
+      - series: 'concord_domain_claim_events_total{event="released"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10 11 12 13 14'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordDomainReleaseBlocked
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: ConcordDomainReleaseBlocked
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: An unverified domain past the claim window cannot be released because it is in use.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
+
   - name: rate limiter errors warn after five minutes
     interval: 1m
     input_series:
@@ -145,3 +164,51 @@ tests:
             exp_annotations:
               summary: Deleted organizations are not being purged after their 30-day grace period; their data is kept past it.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
+
+  - name: billing export failures warn when they persist and a stalled export warns
+    interval: 1h
+    input_series:
+      - series: 'concord_billing_export_records_total{result="failed",pod="core-0"}'
+        values: '0+1x12'
+      - series: 'concord_billing_export_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ConcordBillingExportFailing
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: ConcordBillingExportFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Usage records could not be reported to the billing provider; invoices will be late.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+      - eval_time: 5h
+        alertname: ConcordBillingExportStalled
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: ConcordBillingExportStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: No billing export pass has succeeded for six hours.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+
+  # A gauge sampled less often than every 5 minutes goes stale between
+  # samples and resets the rule's "for", so drift is sampled every 5 minutes.
+  - name: billing reconciliation drift above 0.1% warns after six hours
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_reconciliation_drift_ppm{pod="core-0"}'
+        values: '0x23 5000x120'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: ConcordBillingReconciliationDrift
+        exp_alerts: []
+      - eval_time: 10h
+        alertname: ConcordBillingReconciliationDrift
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: The billing export ledger differs from usage_daily by more than 0.1%.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md

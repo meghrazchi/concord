@@ -53,7 +53,7 @@ func SanitizeHTML(in string, maxBytes int) string {
 			cleaner.end(tok)
 		case xhtml.TextToken:
 			if cleaner.skip == 0 {
-				cleaner.b.WriteString(html.EscapeString(tok.Data))
+				cleaner.b.WriteString(escapeText(tok.Data))
 			}
 		default: // comments, doctype: dropped
 		}
@@ -124,7 +124,7 @@ func startTag(tok xhtml.Token) string {
 			ok = true
 		}
 		if ok {
-			rendered.WriteString(" " + key + `="` + html.EscapeString(attribute.Val) + `"`)
+			rendered.WriteString(" " + key + `="` + escapeText(attribute.Val) + `"`)
 		}
 	}
 	if voidTags[tok.DataAtom] {
@@ -132,6 +132,22 @@ func startTag(tok xhtml.Token) string {
 	}
 	rendered.WriteString(">")
 	return rendered.String()
+}
+
+// escapeText escapes s for HTML text or a quoted attribute value. Invalid
+// UTF-8 becomes U+FFFD, so the output is always valid UTF-8 and clip never
+// has to walk back over stray bytes. Line breaks are normalized ("\r\n"
+// and a lone "\r" become "\n"), the way the HTML tokenizer normalizes its
+// input: a carriage return decoded from a character reference (&#13;)
+// would otherwise survive this pass and turn into "\n" on the next one, so
+// sanitizing twice would not be stable.
+func escapeText(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if strings.ContainsRune(s, '\r') {
+		s = strings.ReplaceAll(s, "\r\n", "\n")
+		s = strings.ReplaceAll(s, "\r", "\n")
+	}
+	return html.EscapeString(s)
 }
 
 // safeURL reports whether raw is an absolute URL with one of schemes.

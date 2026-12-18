@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/settings"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
@@ -333,11 +336,44 @@ func (g HourlyRateGate) Check(ctx context.Context, evaluation *Evaluation) error
 		ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, len(evaluation.Accepted()), reason.RateLimited, "hourly send rate")
 }
 
-// DailyQuotaGate enforces the organization's daily quota
-// (Organization.DailySendQuota, recipients across all streams).
+// LimitResolver reads the effective value of a catalog limit for an
+// organization (implemented by *settings.Service). The gates read nothing
+// else from the catalog: it holds thresholds, never switches (ADR-032
+// point 3).
+type LimitResolver interface {
+	// Effective resolves key for org. The organization row is the one the
+	// engine already loaded, so a call costs one cached lookup.
+	Effective(ctx context.Context, org model.Organization, key string) (settings.Effective, error)
+}
+
+// effectiveLimit reads an int limit through resolver.
+func effectiveLimit(ctx context.Context, resolver LimitResolver, org model.Organization, key string) (settings.Effective, int, error) {
+	effective, err := resolver.Effective(ctx, org, key)
+	if err != nil {
+		return settings.Effective{}, 0, unavailable("settings", err)
+	}
+	value, err := effective.Int(0, math.MaxInt32)
+	if err != nil {
+		// A value outside the bounds means a broken catalog, so the send
+		// fails closed instead of wrapping.
+		return settings.Effective{}, 0, unavailable("settings", fmt.Errorf("%s: %w", key, err))
+	}
+	return effective, value, nil
+}
+
+// DailyQuotaGate enforces the organization's daily quota: the effective
+// value of the catalog setting sending.daily_quota (the plan's daily sends,
+// the organization's own lower choice, or a staff override), recipients
+// across all streams. An organization without a plan keeps its own
+// DailySendQuota as the plan layer (ADR-027 addendum). The limit is read
+// from the organization row the engine already loaded and the catalog's
+// per-replica cache, so the check stays one limiter round trip.
 type DailyQuotaGate struct {
 	// Limiter counts units.
 	Limiter ports.RateLimiter
+	// Settings resolves the limit; nil means every organization uses its
+	// own DailySendQuota.
+	Settings LimitResolver
 }
 
 // Name implements Gate.
@@ -345,9 +381,32 @@ func (DailyQuotaGate) Name() string { return "daily_quota" }
 
 // Check implements Gate.
 func (g DailyQuotaGate) Check(ctx context.Context, evaluation *Evaluation) error {
-	return consume(ctx, g.Limiter, "org:"+string(evaluation.Organization.ID)+":send:day",
-		ports.RateLimit{Limit: evaluation.Organization.DailySendQuota, Window: 24 * time.Hour}, len(evaluation.Accepted()),
+	org := evaluation.Organization
+	limit, planName, source := org.DailySendQuota, org.Plan, settings.Source("")
+	if g.Settings != nil {
+		effective, resolved, err := effectiveLimit(ctx, g.Settings, org, settings.KeyDailyQuota)
+		if err != nil {
+			return err
+		}
+		limit, planName, source = resolved, effective.PlanName, effective.Source
+	}
+	err := consume(ctx, g.Limiter, "org:"+string(org.ID)+":send:day",
+		ports.RateLimit{Limit: limit, Window: 24 * time.Hour}, len(evaluation.Accepted()),
 		reason.QuotaExceeded, "daily send quota")
+	var rejection *model.RejectionError
+	if errors.As(err, &rejection) && (planName != "" || source == settings.SourceOverride) {
+		if rejection.Metadata == nil {
+			rejection.Metadata = map[string]string{}
+		}
+		if planName != "" {
+			rejection.Metadata["plan"] = planName
+		}
+		if source != "" {
+			rejection.Metadata["source"] = string(source)
+		}
+		rejection.Metadata["limit"] = strconv.Itoa(limit)
+	}
+	return err
 }
 
 // MCPBudgetGate limits the recipients an MCP credential may send to per
@@ -355,8 +414,12 @@ func (g DailyQuotaGate) Check(ctx context.Context, evaluation *Evaluation) error
 type MCPBudgetGate struct {
 	// Limiter counts units.
 	Limiter ports.RateLimiter
-	// Budget is the recipients per credential per hour.
+	// Budget is the recipients per credential per hour when Settings is nil.
 	Budget int
+	// Settings resolves the effective value of sending.mcp_hourly_budget
+	// (an organization without a plan gets the environment's budget as its
+	// plan layer); nil means Budget for everyone.
+	Settings LimitResolver
 }
 
 // Name implements Gate.
@@ -364,12 +427,20 @@ func (MCPBudgetGate) Name() string { return "mcp_budget" }
 
 // Check implements Gate.
 func (g MCPBudgetGate) Check(ctx context.Context, evaluation *Evaluation) error {
-	p := evaluation.Input.Principal
-	if p.Kind != model.CredentialMCP {
+	principal := evaluation.Input.Principal
+	if principal.Kind != model.CredentialMCP {
 		return nil
 	}
-	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+p.ActorID()+":mcp:hour",
-		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(evaluation.Accepted()), reason.QuotaExceeded, "MCP send budget")
+	budget := g.Budget
+	if g.Settings != nil {
+		_, resolved, err := effectiveLimit(ctx, g.Settings, evaluation.Organization, settings.KeyMCPHourlyBudget)
+		if err != nil {
+			return err
+		}
+		budget = resolved
+	}
+	return consume(ctx, g.Limiter, "org:"+string(principal.OrgID)+":cred:"+principal.ActorID()+":mcp:hour",
+		ports.RateLimit{Limit: budget, Window: time.Hour}, len(evaluation.Accepted()), reason.QuotaExceeded, "MCP send budget")
 }
 
 // TrustTierGate refuses organizations whose trust tier is suspended. It

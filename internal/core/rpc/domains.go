@@ -35,6 +35,8 @@ type DomainUseCases interface {
 	Delete(ctx context.Context, p model.Principal, id string) error
 	// RotateDKIM starts a DKIM key rotation.
 	RotateDKIM(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DKIMKey, []model.DNSRecord, error)
+	// OpenDispute opens a dispute of a domain name.
+	OpenDispute(ctx context.Context, p model.Principal, in domain.DisputeInput) (model.DomainDispute, model.DNSRecord, error)
 }
 
 // DomainHandler implements corev1connect.DomainServiceHandler.
@@ -203,4 +205,35 @@ func activateTime(k *model.DKIMKey) *timestamppb.Timestamp {
 		return nil
 	}
 	return identTimestamp(k.ActiveSince())
+}
+
+// OpenDomainDispute opens a dispute of a domain name and returns the
+// evidence to publish.
+func (h *DomainHandler) OpenDomainDispute(ctx context.Context, req *connect.Request[corev1.OpenDomainDisputeRequest]) (*connect.Response[corev1.OpenDomainDisputeResponse], error) {
+	const proc = corev1connect.DomainServiceOpenDomainDisputeProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	dispute, record, err := h.uc.OpenDispute(ctx, p, domain.DisputeInput{Name: req.Msg.GetName(), Contact: req.Msg.GetContact()})
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.OpenDomainDisputeResponse{
+		Dispute: disputeMessage(&dispute), Record: identRecords([]model.DNSRecord{record})[0],
+	}), nil
+}
+
+var disputeStatuses = map[model.DisputeStatus]corev1.DomainDisputeStatus{
+	model.DisputeOpen:        corev1.DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_OPEN,
+	model.DisputeTransferred: corev1.DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_TRANSFERRED,
+	model.DisputeRejected:    corev1.DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_REJECTED,
+}
+
+// disputeMessage converts what an organization may see of a dispute.
+func disputeMessage(d *model.DomainDispute) *corev1.DomainDispute {
+	return &corev1.DomainDispute{
+		Id: string(d.ID), Name: d.Name, Status: disputeStatuses[d.Status],
+		CreateTime: identTimestamp(d.CreatedAt), ResolveTime: identTimestamp(d.ResolvedAt),
+	}
 }

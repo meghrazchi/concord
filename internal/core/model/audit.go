@@ -11,6 +11,10 @@ const (
 	ActorMCPToken   ActorType = "mcp_token"
 	ActorUser       ActorType = "user"
 	ActorSystem     ActorType = "system"
+	// ActorStaff is a platform staff member acting through AdminService
+	// (ADR-032: a staff setting override shows in the organization's audit
+	// log with this actor type).
+	ActorStaff ActorType = "staff"
 )
 
 // AuditEvent is one append-only audit-log entry. It never contains secrets,

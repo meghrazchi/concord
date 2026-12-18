@@ -31,6 +31,8 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [dkim-rotation.md](./dkim-rotation.md) | P2/P3 | DKIM key rotation failing |
 | [delegated-dkim.md](./delegated-dkim.md) | P2 | Publishing delegated DKIM keys to the platform `_dk` zone failing |
 | [background-jobs.md](./background-jobs.md) | P2/P3 | Reputation, body purge or usage metering jobs failing |
+| [billing-payments.md](./billing-payments.md) | P2/P3 | Billing webhooks failing or unmatched, payment grace check stalled, restricted surge, payment method drift |
+| [credits.md](./credits.md) | P1/P2/P3 | Credit ledger balance mismatch, staff credit entry without audit row, credit checks or expiry stalled, purchase in the wrong currency |
 | [feedback-reports.md](./feedback-reports.md) | P3 | DMARC and TLS-RPT reports dropped |
 | [unsubscribe-failing.md](./unsubscribe-failing.md) | P2 | One-click unsubscribe failing |
 | [service-down.md](./service-down.md) | P1/P2 | A service down, unscraped, short of replicas or crash-looping |
@@ -49,6 +51,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [inbox-reconcile.md](./inbox-reconcile.md) | P2/P3 | concord-inbox reconciler stalled, failing, or holding back deletes; purged-organization cleanup stalled or failing |
 | [inbox-hook.md](./inbox-hook.md) | P2/P3 | Inbound MTA hook deferring mail, route deliveries failing, reports retrying |
 | [webmail-proxy.md](./webmail-proxy.md) | P2/P3 | Webmail JMAP proxy failing against Stalwart or the core, requests for other accounts |
+| [scheduler.md](./scheduler.md) | P2/P3 | Scheduled sends starting late, scheduler unable to claim, stale leases, abandoned runs |
 | [clamav-down.md](./clamav-down.md) | P2 | Scanner pool unhealthy, stale signatures |
 | [dns-drift.md](./dns-drift.md) | P1/P2 | Platform record drift, mass domain degradation, DNSSEC/DANE failure |
 | [cert-expiry.md](./cert-expiry.md) | P2 | Renewal failure, TLSA mismatch |

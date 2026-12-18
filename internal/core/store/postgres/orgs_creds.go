@@ -40,7 +40,7 @@ func (v *view) CreateOrganization(ctx context.Context, org model.Organization) e
 	return v.tenantCall(ctx, "create organization", org.ID, true, func(q *storedb.Queries) error {
 		return q.CreateOrganization(ctx, storedb.CreateOrganizationParams{
 			ID: id, Slug: org.Slug, Name: org.Name, TrustTier: string(tier),
-			DailySendQuota: int64(org.DailySendQuota), CreatedAt: org.CreatedAt,
+			DailySendQuota: int64(org.DailySendQuota), Plan: org.Plan, CreatedAt: org.CreatedAt,
 		})
 	})
 }

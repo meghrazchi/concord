@@ -13,6 +13,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/mailscan"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/provision"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -98,7 +99,7 @@ func (c *Core) addInbound(cfg Config, d Drivers, services *rpc.Services, msgs *m
 	if err := c.addFeedback(cfg, d, services, tokens, ids, clk, log); err != nil {
 		return err
 	}
-	if err := addInbox(cfg, d, services, msgs, hosts, ids, clk, rec, log); err != nil {
+	if err := c.addInbox(cfg, d, services, msgs, hosts, ids, clk, rec, log); err != nil {
 		return err
 	}
 	return addImportScan(cfg, d, services, limiter, rec, log)
@@ -108,7 +109,7 @@ func (c *Core) addInbound(cfg Config, d Drivers, services *rpc.Services, msgs *m
 // keys and a host resolver exist (route secrets are sealed and route hosts
 // resolved), InboxSyncService with CONCORD_INBOX_TOKEN and
 // MailboxRelayService with CONCORD_RELAY_TOKEN.
-func addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message.Service, hosts ports.HostResolver, ids ports.IDGenerator,
+func (c *Core) addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message.Service, hosts ports.HostResolver, ids ports.IDGenerator,
 	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if drivers.Keys == nil || hosts == nil {
@@ -121,10 +122,14 @@ func addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message
 		return nil
 	}
 	stores := drivers.Stores
+	var limits provision.Limits // a nil *settings.Service must not become a non-nil interface
+	if c.Settings != nil {
+		limits = c.Settings
+	}
 	svc, err := inbox.New(inbox.Deps{
 		Inbox: stores.Inbox, Domains: stores.Domains, Organizations: stores.Organizations, OrganizationPurge: stores.OrganizationPurge, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: hosts,
 		IDs: ids, Clock: clk, Audit: rec, Policy: webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure}, Logger: log,
-		Search: drivers.Search,
+		Search: drivers.Search, Limits: limits,
 	})
 	if err != nil {
 		return fmt.Errorf("app: inbox: %w", err)

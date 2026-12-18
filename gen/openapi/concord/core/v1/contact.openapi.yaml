@@ -1,0 +1,1639 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.ContactService/AddAudienceMembers:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: AddAudienceMembers
+      description: |-
+        AddAudienceMembers adds contacts to a static audience. Errors:
+         NOT_FOUND; INVALID_ARGUMENT for a segment audience.
+      operationId: concord.core.v1.ContactService.AddAudienceMembers
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.AddAudienceMembersRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.AddAudienceMembersResponse'
+  /concord.core.v1.ContactService/DeleteAudience:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: DeleteAudience
+      description: |-
+        DeleteAudience deletes an audience; its contacts stay. Errors:
+         NOT_FOUND.
+      operationId: concord.core.v1.ContactService.DeleteAudience
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteAudienceRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteAudienceResponse'
+  /concord.core.v1.ContactService/DeleteContact:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: DeleteContact
+      description: |-
+        DeleteContact deletes a contact and its audience memberships. Errors:
+         NOT_FOUND.
+      operationId: concord.core.v1.ContactService.DeleteContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteContactResponse'
+  /concord.core.v1.ContactService/EraseContact:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: EraseContact
+      description: |-
+        EraseContact erases a contact and its audience memberships (the erasure
+         of a data subject request). The address stays on the suppression list
+         when the person unsubscribed, bounced or complained: forgetting that
+         would let the next import mail them again. Errors: NOT_FOUND.
+      operationId: concord.core.v1.ContactService.EraseContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.EraseContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.EraseContactResponse'
+  /concord.core.v1.ContactService/ExportContact:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: ExportContact
+      description: |-
+        ExportContact returns the contact (the access request of a data
+         subject). Errors: NOT_FOUND.
+      operationId: concord.core.v1.ContactService.ExportContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ExportContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ExportContactResponse'
+  /concord.core.v1.ContactService/GetAudience:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: GetAudience
+      description: 'GetAudience returns an audience. Errors: NOT_FOUND.'
+      operationId: concord.core.v1.ContactService.GetAudience
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetAudienceRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetAudienceResponse'
+  /concord.core.v1.ContactService/GetContact:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: GetContact
+      description: 'GetContact returns a contact. Errors: NOT_FOUND.'
+      operationId: concord.core.v1.ContactService.GetContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetContactResponse'
+  /concord.core.v1.ContactService/GetImportJob:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: GetImportJob
+      description: 'GetImportJob returns the state of an import job. Errors: NOT_FOUND.'
+      operationId: concord.core.v1.ContactService.GetImportJob
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetImportJobRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetImportJobResponse'
+  /concord.core.v1.ContactService/ImportContacts:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: ImportContacts
+      description: |-
+        ImportContacts queues a CSV import and returns the job at once. The file
+         has a header with email, consent_source and consent_at (and optionally
+         consent_ip and timezone; every other column becomes an attribute) and
+         at most 100000 rows and 8 MiB. Rows are validated by the job; see
+         GetImportJob.
+      operationId: concord.core.v1.ContactService.ImportContacts
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ImportContactsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ImportContactsResponse'
+  /concord.core.v1.ContactService/IssueConfirmationToken:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: IssueConfirmationToken
+      description: |-
+        IssueConfirmationToken returns the token of the confirmation link of a
+         pending contact, for the customer's own double opt-in email (to let
+         Concord send it, use RequestConfirmation). Errors: NOT_FOUND; ALREADY_EXISTS when
+         the contact is not pending; UNAVAILABLE when the keyring is not
+         configured.
+      operationId: concord.core.v1.ContactService.IssueConfirmationToken
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.IssueConfirmationTokenRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.IssueConfirmationTokenResponse'
+  /concord.core.v1.ContactService/ListAudiences:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: ListAudiences
+      description: ListAudiences lists audiences, newest first.
+      operationId: concord.core.v1.ContactService.ListAudiences
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListAudiencesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListAudiencesResponse'
+  /concord.core.v1.ContactService/ListContacts:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: ListContacts
+      description: ListContacts lists contacts, newest first, optionally of one status.
+      operationId: concord.core.v1.ContactService.ListContacts
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListContactsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListContactsResponse'
+  /concord.core.v1.ContactService/PreviewSegment:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: PreviewSegment
+      description: |-
+        PreviewSegment counts the contacts a segment filter (or an existing
+         audience) selects and returns a few of them.
+      operationId: concord.core.v1.ContactService.PreviewSegment
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.PreviewSegmentRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.PreviewSegmentResponse'
+  /concord.core.v1.ContactService/RemoveAudienceMembers:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: RemoveAudienceMembers
+      description: RemoveAudienceMembers removes contacts from a static audience.
+      operationId: concord.core.v1.ContactService.RemoveAudienceMembers
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RemoveAudienceMembersRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RemoveAudienceMembersResponse'
+  /concord.core.v1.ContactService/RequestConfirmation:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: RequestConfirmation
+      description: |-
+        RequestConfirmation sends the double opt-in confirmation email of a
+         pending contact. The message is a transactional send (a reply to the
+         person's own sign-up, no promotion) that passes the normal send policy,
+         so the caller needs the send:tx scope as well, and the from address must
+         be on a verified domain of the organization. At most one email per
+         contact every 10 minutes and five per day. Errors: NOT_FOUND;
+         ALREADY_EXISTS when the contact is not pending; SUPPRESSED; RATE_LIMITED
+         (with retry_after); UNAVAILABLE when confirmation is not configured;
+         the send policy's reasons (for example SENDER_NOT_VERIFIED).
+      operationId: concord.core.v1.ContactService.RequestConfirmation
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RequestConfirmationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RequestConfirmationResponse'
+  /concord.core.v1.ContactService/UpsertAudience:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: UpsertAudience
+      description: |-
+        UpsertAudience creates an audience, or updates the name and filter of the
+         one named by audience_id. Errors: ALREADY_EXISTS for a duplicate name.
+      operationId: concord.core.v1.ContactService.UpsertAudience
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UpsertAudienceRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UpsertAudienceResponse'
+  /concord.core.v1.ContactService/UpsertContact:
+    post:
+      tags:
+        - concord.core.v1.ContactService
+      summary: UpsertContact
+      description: |-
+        UpsertContact creates or updates a contact by address. Idempotent per
+         idempotency_key.
+      operationId: concord.core.v1.ContactService.UpsertContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UpsertContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UpsertContactResponse'
+components:
+  schemas:
+    concord.core.v1.AddAudienceMembersRequest:
+      type: object
+      properties:
+        audienceId:
+          type: string
+          title: audience_id
+          description: Static audience ID.
+        contactIds:
+          type: array
+          items:
+            type: string
+          title: contact_ids
+          description: Contact IDs, 1 to 1000.
+      title: AddAudienceMembersRequest
+      additionalProperties: false
+      description: AddAudienceMembersRequest names the contacts to add.
+    concord.core.v1.AddAudienceMembersResponse:
+      type: object
+      properties:
+        added:
+          type: integer
+          title: added
+          format: int32
+          description: Contacts that were not members before.
+      title: AddAudienceMembersResponse
+      additionalProperties: false
+      description: AddAudienceMembersResponse reports how many were new.
+    concord.core.v1.Audience:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Audience ID ("aun_...").
+        name:
+          type: string
+          title: name
+          description: Name, unique per organization.
+        kind:
+          title: kind
+          description: Static or segment.
+          $ref: '#/components/schemas/concord.core.v1.AudienceKind'
+        filter:
+          title: filter
+          description: |-
+            The segment filter of a segment audience: {"and":[...]}, {"or":[...]},
+             {"not":{...}} or {"field","op","value"}; fields are email, status,
+             timezone, consent_source, consent_at, created_at and attributes.<key>;
+             operators are eq, neq, in, contains, starts_with, gt, gte, lt, lte,
+             exists, missing. At most 5 levels, 50 conditions and 8 KiB.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          description: Last change.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Audience
+      additionalProperties: false
+      description: Audience is a named set of contacts.
+    concord.core.v1.AudienceKind:
+      type: string
+      title: AudienceKind
+      enum:
+        - AUDIENCE_KIND_UNSPECIFIED
+        - AUDIENCE_KIND_STATIC
+        - AUDIENCE_KIND_SEGMENT
+      description: AudienceKind is how an audience selects its contacts.
+    concord.core.v1.Consent:
+      type: object
+      properties:
+        source:
+          type: string
+          title: source
+          description: |-
+            Where consent was collected: lower-case letters, digits, '_', '.' or
+             '-', starting with a letter, at most 64 characters ("signup_form",
+             "import", "api").
+        time:
+          title: time
+          description: When the person consented; not in the future.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        ip:
+          type: string
+          title: ip
+          description: IPv4 or IPv6 address the consent came from; optional.
+      title: Consent
+      additionalProperties: false
+      description: Consent is the provenance of a contact's consent.
+    concord.core.v1.ConsentProvenance:
+      type: string
+      title: ConsentProvenance
+      enum:
+        - CONSENT_PROVENANCE_UNSPECIFIED
+        - CONSENT_PROVENANCE_KNOWN
+        - CONSENT_PROVENANCE_UNKNOWN
+      description: ConsentProvenance says whether the customer vouches for the consent.
+    concord.core.v1.Contact:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Contact ID ("ctc_...").
+        email:
+          type: string
+          title: email
+          description: Normalized address.
+        attributes:
+          title: attributes
+          description: 'Merge fields: at most 100 keys, 16 KB of JSON in total.'
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        timezone:
+          type: string
+          title: timezone
+          description: IANA time zone name; empty when unknown.
+        status:
+          title: status
+          description: Marketing state.
+          $ref: '#/components/schemas/concord.core.v1.ContactStatus'
+        consent:
+          title: consent
+          description: Consent provenance.
+          $ref: '#/components/schemas/concord.core.v1.Consent'
+        doubleOptInTime:
+          title: double_opt_in_time
+          description: When the address confirmed (double opt-in); unset until then.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          description: Last change.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Contact
+      additionalProperties: false
+      description: Contact is one person's address in the contact book.
+    concord.core.v1.ContactStatus:
+      type: string
+      title: ContactStatus
+      enum:
+        - CONTACT_STATUS_UNSPECIFIED
+        - CONTACT_STATUS_PENDING
+        - CONTACT_STATUS_SUBSCRIBED
+        - CONTACT_STATUS_UNSUBSCRIBED
+        - CONTACT_STATUS_BOUNCED
+        - CONTACT_STATUS_COMPLAINED
+      description: ContactStatus is the marketing state of a contact.
+    concord.core.v1.DeleteAudienceRequest:
+      type: object
+      properties:
+        audienceId:
+          type: string
+          title: audience_id
+          description: Audience ID.
+      title: DeleteAudienceRequest
+      additionalProperties: false
+      description: DeleteAudienceRequest names an audience.
+    concord.core.v1.DeleteAudienceResponse:
+      type: object
+      title: DeleteAudienceResponse
+      additionalProperties: false
+      description: DeleteAudienceResponse is empty on success.
+    concord.core.v1.DeleteContactRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID.
+      title: DeleteContactRequest
+      additionalProperties: false
+      description: DeleteContactRequest names a contact.
+    concord.core.v1.DeleteContactResponse:
+      type: object
+      title: DeleteContactResponse
+      additionalProperties: false
+      description: DeleteContactResponse is empty on success.
+    concord.core.v1.EraseContactRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: EraseContactRequest
+      additionalProperties: false
+      description: EraseContactRequest names a contact.
+    concord.core.v1.EraseContactResponse:
+      type: object
+      title: EraseContactResponse
+      additionalProperties: false
+      description: EraseContactResponse is empty on success.
+    concord.core.v1.ExportContactRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID.
+      title: ExportContactRequest
+      additionalProperties: false
+      description: ExportContactRequest names a contact.
+    concord.core.v1.ExportContactResponse:
+      type: object
+      properties:
+        contact:
+          title: contact
+          description: The contact.
+          $ref: '#/components/schemas/concord.core.v1.Contact'
+      title: ExportContactResponse
+      additionalProperties: false
+      description: ExportContactResponse carries everything stored about the contact.
+    concord.core.v1.GetAudienceRequest:
+      type: object
+      properties:
+        audienceId:
+          type: string
+          title: audience_id
+          description: Audience ID.
+      title: GetAudienceRequest
+      additionalProperties: false
+      description: GetAudienceRequest names an audience.
+    concord.core.v1.GetAudienceResponse:
+      type: object
+      properties:
+        audience:
+          title: audience
+          description: The audience.
+          $ref: '#/components/schemas/concord.core.v1.Audience'
+      title: GetAudienceResponse
+      additionalProperties: false
+      description: GetAudienceResponse returns the audience.
+    concord.core.v1.GetContactRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID.
+      title: GetContactRequest
+      additionalProperties: false
+      description: GetContactRequest names a contact.
+    concord.core.v1.GetContactResponse:
+      type: object
+      properties:
+        contact:
+          title: contact
+          description: The contact.
+          $ref: '#/components/schemas/concord.core.v1.Contact'
+      title: GetContactResponse
+      additionalProperties: false
+      description: GetContactResponse returns the contact.
+    concord.core.v1.GetImportJobRequest:
+      type: object
+      properties:
+        importId:
+          type: string
+          title: import_id
+          description: Job ID.
+      title: GetImportJobRequest
+      additionalProperties: false
+      description: GetImportJobRequest names a job.
+    concord.core.v1.GetImportJobResponse:
+      type: object
+      properties:
+        job:
+          title: job
+          description: The job.
+          $ref: '#/components/schemas/concord.core.v1.ImportJob'
+      title: GetImportJobResponse
+      additionalProperties: false
+      description: GetImportJobResponse returns the job.
+    concord.core.v1.ImportContactsRequest:
+      type: object
+      properties:
+        csv:
+          type: string
+          title: csv
+          format: byte
+          description: The CSV file, at most 8 MiB.
+        provenance:
+          title: provenance
+          description: Whether the customer vouches for the consent of every row.
+          $ref: '#/components/schemas/concord.core.v1.ConsentProvenance'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: ImportContactsRequest
+      additionalProperties: false
+      description: ImportContactsRequest carries the CSV file.
+    concord.core.v1.ImportContactsResponse:
+      type: object
+      properties:
+        job:
+          title: job
+          description: The job.
+          $ref: '#/components/schemas/concord.core.v1.ImportJob'
+      title: ImportContactsResponse
+      additionalProperties: false
+      description: ImportContactsResponse returns the queued job.
+    concord.core.v1.ImportJob:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Job ID ("cij_...").
+        status:
+          title: status
+          description: State.
+          $ref: '#/components/schemas/concord.core.v1.ImportStatus'
+        provenance:
+          title: provenance
+          description: Provenance the job was submitted with.
+          $ref: '#/components/schemas/concord.core.v1.ConsentProvenance'
+        totalRows:
+          type: integer
+          title: total_rows
+          format: int32
+          description: Rows read.
+        created:
+          type: integer
+          title: created
+          format: int32
+          description: New contacts.
+        updated:
+          type: integer
+          title: updated
+          format: int32
+          description: Existing contacts updated.
+        duplicates:
+          type: integer
+          title: duplicates
+          format: int32
+          description: Rows repeating an earlier address of the file.
+        invalid:
+          type: integer
+          title: invalid
+          format: int32
+          description: Rejected rows.
+        suppressed:
+          type: integer
+          title: suppressed
+          format: int32
+          description: |-
+            Rows whose address is suppressed (stored as unsubscribed, bounced or
+             complained, never subscribed).
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.ImportRowError'
+          title: errors
+          description: The first rejected rows (at most 20).
+        failureCode:
+          type: string
+          title: failure_code
+          description: |-
+            Set on a failed job: missing_columns, too_many_rows, file_too_large,
+             file_unreadable, no_data or abandoned.
+        createTime:
+          title: create_time
+          description: Submission time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        startTime:
+          title: start_time
+          description: Time the job started; unset while queued.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        finishTime:
+          title: finish_time
+          description: Time the job finished; unset until then.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: ImportJob
+      additionalProperties: false
+      description: ImportJob is the state of an import.
+    concord.core.v1.ImportRowError:
+      type: object
+      properties:
+        row:
+          type: integer
+          title: row
+          format: int32
+          description: 1-based line of the file (the header is line 1).
+        field:
+          type: string
+          title: field
+          description: Column at fault; empty for a malformed row.
+        code:
+          type: string
+          title: code
+          description: |-
+            invalid_email, invalid_consent, invalid_timezone, invalid_attributes,
+             malformed_row or duplicate_email.
+      title: ImportRowError
+      additionalProperties: false
+      description: ImportRowError is one rejected row.
+    concord.core.v1.ImportStatus:
+      type: string
+      title: ImportStatus
+      enum:
+        - IMPORT_STATUS_UNSPECIFIED
+        - IMPORT_STATUS_QUEUED
+        - IMPORT_STATUS_RUNNING
+        - IMPORT_STATUS_SUCCEEDED
+        - IMPORT_STATUS_FAILED
+      description: ImportStatus is the state of an import job.
+    concord.core.v1.IssueConfirmationTokenRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID.
+      title: IssueConfirmationTokenRequest
+      additionalProperties: false
+      description: IssueConfirmationTokenRequest names a pending contact.
+    concord.core.v1.IssueConfirmationTokenResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+          description: The token for the confirmation link /c/{token} on the edge
+            host.
+        expireTime:
+          title: expire_time
+          description: When the link stops working.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: IssueConfirmationTokenResponse
+      additionalProperties: false
+      description: IssueConfirmationTokenResponse carries the link token.
+    concord.core.v1.ListAudiencesRequest:
+      type: object
+      properties:
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListAudiencesRequest
+      additionalProperties: false
+      description: ListAudiencesRequest pages through audiences.
+    concord.core.v1.ListAudiencesResponse:
+      type: object
+      properties:
+        audiences:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Audience'
+          title: audiences
+          description: Audiences, newest first.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListAudiencesResponse
+      additionalProperties: false
+      description: ListAudiencesResponse is one page of audiences.
+    concord.core.v1.ListContactsRequest:
+      type: object
+      properties:
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+        status:
+          title: status
+          description: Only contacts of this status; UNSPECIFIED means all.
+          $ref: '#/components/schemas/concord.core.v1.ContactStatus'
+        audienceId:
+          type: string
+          title: audience_id
+          description: Only members of this static audience, or matching this segment
+            audience.
+      title: ListContactsRequest
+      additionalProperties: false
+      description: ListContactsRequest pages through contacts.
+    concord.core.v1.ListContactsResponse:
+      type: object
+      properties:
+        contacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Contact'
+          title: contacts
+          description: Contacts, newest first.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListContactsResponse
+      additionalProperties: false
+      description: ListContactsResponse is one page of contacts.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.PreviewSegmentRequest:
+      type: object
+      properties:
+        audienceId:
+          type: string
+          title: audience_id
+          description: Existing audience to preview; when set, filter is ignored.
+        filter:
+          title: filter
+          description: Segment filter to preview without saving it.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+      title: PreviewSegmentRequest
+      additionalProperties: false
+      description: PreviewSegmentRequest names what to count.
+    concord.core.v1.PreviewSegmentResponse:
+      type: object
+      properties:
+        count:
+          type: integer
+          title: count
+          format: int32
+          description: Contacts matching.
+        sample:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Contact'
+          title: sample
+          description: Up to five of them, newest first.
+      title: PreviewSegmentResponse
+      additionalProperties: false
+      description: PreviewSegmentResponse is the count and a sample.
+    concord.core.v1.RemoveAudienceMembersRequest:
+      type: object
+      properties:
+        audienceId:
+          type: string
+          title: audience_id
+          description: Static audience ID.
+        contactIds:
+          type: array
+          items:
+            type: string
+          title: contact_ids
+          description: Contact IDs, 1 to 1000.
+      title: RemoveAudienceMembersRequest
+      additionalProperties: false
+      description: RemoveAudienceMembersRequest names the contacts to remove.
+    concord.core.v1.RemoveAudienceMembersResponse:
+      type: object
+      properties:
+        removed:
+          type: integer
+          title: removed
+          format: int32
+          description: Contacts that were members.
+      title: RemoveAudienceMembersResponse
+      additionalProperties: false
+      description: RemoveAudienceMembersResponse reports how many were members.
+    concord.core.v1.RequestConfirmationRequest:
+      type: object
+      properties:
+        contactId:
+          type: string
+          title: contact_id
+          description: Contact ID; the contact must be PENDING.
+        from:
+          type: string
+          title: from
+          description: |-
+            Sender address, on a verified domain of the organization ("addr" or
+             "Name <addr>").
+        templateSlug:
+          type: string
+          title: template_slug
+          description: |-
+            Slug of a published template to send instead of the built-in text. It
+             is rendered with the variables confirmation_url and
+             confirmation_expires_at (RFC 3339); it must not be a marketing template.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: RequestConfirmationRequest
+      additionalProperties: false
+      description: RequestConfirmationRequest asks Concord to send the confirmation
+        email.
+    concord.core.v1.RequestConfirmationResponse:
+      type: object
+      properties:
+        messageId:
+          type: string
+          title: message_id
+          description: ID of the confirmation message ("msg_...").
+        expireTime:
+          title: expire_time
+          description: When the link in the email stops working.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: RequestConfirmationResponse
+      additionalProperties: false
+      description: RequestConfirmationResponse says the email was accepted.
+    concord.core.v1.UpsertAudienceRequest:
+      type: object
+      properties:
+        audienceId:
+          type: string
+          title: audience_id
+          description: Audience to update; empty creates one.
+        name:
+          type: string
+          title: name
+          description: Name, unique per organization.
+        kind:
+          title: kind
+          description: Static or segment; fixed after creation.
+          $ref: '#/components/schemas/concord.core.v1.AudienceKind'
+        filter:
+          title: filter
+          description: Segment filter; set exactly for segment audiences.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries of a create.
+      title: UpsertAudienceRequest
+      additionalProperties: false
+      description: UpsertAudienceRequest describes an audience.
+    concord.core.v1.UpsertAudienceResponse:
+      type: object
+      properties:
+        audience:
+          title: audience
+          description: The audience.
+          $ref: '#/components/schemas/concord.core.v1.Audience'
+      title: UpsertAudienceResponse
+      additionalProperties: false
+      description: UpsertAudienceResponse returns the audience.
+    concord.core.v1.UpsertContactRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          title: email
+          description: E-mail address.
+        attributes:
+          title: attributes
+          description: Merge fields.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        timezone:
+          type: string
+          title: timezone
+          description: IANA time zone name; optional.
+        consent:
+          title: consent
+          description: Required consent provenance.
+          $ref: '#/components/schemas/concord.core.v1.Consent'
+        provenance:
+          title: provenance
+          description: Whether the customer vouches for the consent.
+          $ref: '#/components/schemas/concord.core.v1.ConsentProvenance'
+        status:
+          title: status
+          description: |-
+            Optionally ask for PENDING, SUBSCRIBED (honoured as PENDING for unknown
+             provenance) or UNSUBSCRIBED; UNSPECIFIED keeps an existing status.
+          $ref: '#/components/schemas/concord.core.v1.ContactStatus'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: UpsertContactRequest
+      additionalProperties: false
+      description: UpsertContactRequest describes a contact to create or update by
+        address.
+    concord.core.v1.UpsertContactResponse:
+      type: object
+      properties:
+        contact:
+          title: contact
+          description: The contact after the upsert.
+          $ref: '#/components/schemas/concord.core.v1.Contact'
+        created:
+          type: boolean
+          title: created
+          description: True when the call created it.
+      title: UpsertContactResponse
+      additionalProperties: false
+      description: UpsertContactResponse returns the stored contact.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.ListValue:
+      type: object
+      properties:
+        values:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Value'
+          title: values
+          description: Repeated field of dynamically typed values.
+      title: ListValue
+      additionalProperties: false
+      description: |-
+        `ListValue` is a wrapper around a repeated field of values.
+
+         The JSON representation for `ListValue` is JSON array.
+    google.protobuf.NullValue:
+      type: string
+      title: NullValue
+      enum:
+        - NULL_VALUE
+      description: |-
+        `NullValue` is a singleton enumeration to represent the null value for the
+         `Value` type union.
+
+         The JSON representation for `NullValue` is JSON `null`.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: |-
+        `Struct` represents a structured data value, consisting of fields
+         which map to dynamically typed values. In some languages, `Struct`
+         might be supported by a native representation. For example, in
+         scripting languages like JS a struct is represented as an
+         object. The details of that representation are described together
+         with the proto support for the language.
+
+         The JSON representation for `Struct` is JSON object.
+    google.protobuf.Struct.FieldsEntry:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        value:
+          title: value
+          $ref: '#/components/schemas/google.protobuf.Value'
+      title: FieldsEntry
+      additionalProperties: false
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: |-
+        `Value` represents a dynamically typed value which can be either
+         null, a number, a string, a boolean, a recursive struct value, or a
+         list of values. A producer of value is expected to set one of these
+         variants. Absence of any variant indicates an error.
+
+         The JSON representation for `Value` is JSON value.
+security: []
+tags:
+  - name: concord.core.v1.ContactService
+    description: |-
+      ContactService is the marketing contact book of one organization:
+       contacts with the provenance of their consent, static and segment
+       audiences, asynchronous CSV imports and double opt-in. Reads need the
+       contact:read scope, writes contact:write.
+
+       Three rules hold on every write:
+         - Consent provenance (source, time, optional IP) is required; a contact
+           without a vouched-for provenance stays PENDING until its address
+           confirms (double opt-in): Concord sends the confirmation email
+           (RequestConfirmation), or the customer puts the signed token of
+           IssueConfirmationToken in its own email; either way the person
+           confirms on the edge's /c/{token} page (EdgeService.ConfirmContact).
+         - A suppressed address never becomes SUBSCRIBED: a new contact takes the
+           status its suppression implies (UNSUBSCRIBED, BOUNCED, COMPLAINED).
+         - Unsubscribes, hard bounces and complaints move the contact's status;
+           COMPLAINED is terminal.
+
+       Errors (ErrorInfo.reason): INVALID_ARGUMENT (bad address, consent,
+       attributes over 16 KB, timezone that is not an IANA name, filter that
+       does not validate), NOT_FOUND, ALREADY_EXISTS (audience name),
+       IDEMPOTENCY_CONFLICT, MESSAGE_TOO_LARGE (import over 8 MiB),
+       UNAUTHORIZED_SCOPE.

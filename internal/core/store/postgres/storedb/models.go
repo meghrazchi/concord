@@ -33,6 +33,23 @@ type AppPassword struct {
 	RevokedAt  *time.Time
 }
 
+type Audience struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	Name       string
+	Kind       string
+	FilterJson []byte
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type AudienceMember struct {
+	OrgID      uuid.UUID
+	AudienceID uuid.UUID
+	ContactID  uuid.UUID
+	CreatedAt  time.Time
+}
+
 type AuditLog struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID
@@ -45,6 +62,110 @@ type AuditLog struct {
 	DurationNs   int64
 	RequestID    string
 	OccurredAt   time.Time
+}
+
+type BillingCustomer struct {
+	OrgID       uuid.UUID
+	CustomerRef string
+	Provider    string
+	SyncedAt    time.Time
+}
+
+type BillingExport struct {
+	OrgID          uuid.UUID
+	UsageDay       pgtype.Date
+	Metric         string
+	Revision       int64
+	Quantity       int64
+	IdempotencyKey string
+	Provider       string
+	ExportedAt     time.Time
+}
+
+type BillingPaymentState struct {
+	OrgID        uuid.UUID
+	Status       string
+	FailedAt     time.Time
+	PreviousPlan string
+	RestrictedAt *time.Time
+	UpdatedAt    time.Time
+}
+
+type BillingWebhookEvent struct {
+	Provider   string
+	EventID    string
+	ReceivedAt time.Time
+}
+
+type Campaign struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	DomainID        uuid.UUID
+	AudienceID      *uuid.UUID
+	ScheduleID      *uuid.UUID
+	Name            string
+	TemplateSlug    string
+	FromAddress     string
+	Variables       []byte
+	Status          string
+	Cursor          string
+	FailureReason   *string
+	TotalCount      int64
+	SentCount       int64
+	SuppressedCount int64
+	SkippedCount    int64
+	ScheduledAt     *time.Time
+	StartedAt       *time.Time
+	CompletedAt     *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type CampaignRecipient struct {
+	OrgID      uuid.UUID
+	CampaignID uuid.UUID
+	ContactID  uuid.UUID
+	Outcome    string
+	Reason     *string
+	MessageID  *uuid.UUID
+	CreatedAt  time.Time
+}
+
+type Contact struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	Email         string
+	Attributes    []byte
+	Timezone      *string
+	Status        string
+	ConsentSource string
+	ConsentAt     time.Time
+	ConsentIp     *netip.Addr
+	DoubleOptInAt *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type ContactImportJob struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	Status          string
+	Provenance      string
+	BlobKey         string
+	SizeBytes       int64
+	Attempts        int64
+	LeaseUntil      time.Time
+	TotalRows       int64
+	CreatedCount    int64
+	UpdatedCount    int64
+	DuplicateCount  int64
+	InvalidCount    int64
+	SuppressedCount int64
+	ErrorsJson      []byte
+	FailureCode     *string
+	CreatedAt       time.Time
+	StartedAt       *time.Time
+	FinishedAt      *time.Time
 }
 
 type Credential struct {
@@ -60,6 +181,24 @@ type Credential struct {
 	CreatedAt   time.Time
 	LastUsedAt  *time.Time
 	RevokedAt   *time.Time
+}
+
+type CreditLedger struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	Seq            int64
+	Kind           string
+	Amount         int64
+	Currency       string
+	BalanceAfter   int64
+	ActorType      string
+	Actor          string
+	Reason         string
+	Ticket         string
+	Reverses       *uuid.UUID
+	ExpiresAt      *time.Time
+	IdempotencyKey string
+	CreatedAt      time.Time
 }
 
 type DkimKey struct {
@@ -147,6 +286,9 @@ type Domain struct {
 	TrackingCertificateReady bool
 	BimiLogoUrl              string
 	BimiCertificateUrl       string
+	OwnershipInherited       bool
+	OwnershipMissingSince    *time.Time
+	PausedReason             string
 }
 
 type DomainCertificate struct {
@@ -165,6 +307,29 @@ type DomainCertificate struct {
 	NextAttemptAt *time.Time
 	LastFailure   *string
 	CreatedAt     time.Time
+}
+
+type DomainClaim struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	Name      string
+	Token     string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+type DomainDispute struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	Name             string
+	Contact          string
+	Token            string
+	Status           string
+	CreatedAt        time.Time
+	ResolvedAt       *time.Time
+	ResolvedBy       string
+	ResolutionReason string
+	ResolutionTicket string
 }
 
 type EgressIp struct {
@@ -428,6 +593,15 @@ type Organization struct {
 	SuspensionCode            *string
 	TrustTierBeforeSuspension *string
 	DeletedAt                 *time.Time
+	Plan                      string
+}
+
+type OrganizationSetting struct {
+	OrgID     uuid.UUID
+	Key       string
+	Value     string
+	UpdatedBy string
+	UpdatedAt time.Time
 }
 
 type OutboxMessage struct {
@@ -441,10 +615,60 @@ type OutboxMessage struct {
 	CreatedAt   time.Time
 }
 
+type PlatformSetting struct {
+	Key       string
+	Value     string
+	UpdatedBy string
+	UpdatedAt time.Time
+}
+
 type PurgedOrganization struct {
 	OrganizationID        uuid.UUID
 	PurgedAt              time.Time
 	ExternalCleanupDoneAt *time.Time
+}
+
+type Schedule struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	DomainID       uuid.UUID
+	Kind           string
+	CronExpr       *string
+	Timezone       string
+	LocalRunAt     pgtype.Timestamp
+	NextRunAt      time.Time
+	LeaseEpoch     int64
+	LeaseUntil     *time.Time
+	RunAttempts    int32
+	CompletedEpoch int64
+	Status         string
+	PayloadJson    []byte
+	RunCount       int64
+	LastRunAt      *time.Time
+	LastRunOutcome *string
+	LastRunReason  *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type ScheduleSlot struct {
+	OrgID          uuid.UUID
+	ScheduleID     uuid.UUID
+	Timezone       string
+	DueAt          time.Time
+	CompletedAt    *time.Time
+	CompletedEpoch *int64
+}
+
+type SettingOverride struct {
+	OrgID     uuid.UUID
+	Key       string
+	Value     string
+	Reason    string
+	Ticket    string
+	ExpiresAt *time.Time
+	CreatedBy string
+	CreatedAt time.Time
 }
 
 type SuppressionList struct {
@@ -456,6 +680,29 @@ type SuppressionList struct {
 	Stream       string
 	SourceDetail *string
 	CreatedAt    time.Time
+}
+
+type Template struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	Slug            string
+	Name            string
+	Stream          string
+	ActiveVersionID *uuid.UUID
+	CreatedAt       time.Time
+}
+
+type TemplateVersion struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	TemplateID    uuid.UUID
+	VersionNum    int64
+	SubjectLiquid string
+	MjmlSource    *string
+	CompiledHtml  string
+	PlainText     string
+	RequiredVars  []string
+	CreatedAt     time.Time
 }
 
 type TlsReportRow struct {

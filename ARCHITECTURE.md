@@ -85,7 +85,7 @@ flowchart LR
 | `concord-smtp` | Edge adapter | Nothing (streams DATA to core) | core | Connections |
 | `concord-inbox` | Domain adapter | Meilisearch index, Stalwart provisioning | core, Stalwart, Meilisearch | Inbound events lag (KEDA) |
 | `concord-dns` | Reconciler | Nothing (desired state from core) | core, libdns providers, authoritative DNS | Domain count (sharded leases) |
-| `concord-scheduler` | Reconciler | Leases only | core | Singleton-per-shard |
+| `concord-scheduler` | Poller | Nothing (leases live in the core) | core | Replicas (a lease per schedule; stale ones fenced) |
 | `concord-worker` | Async adapter | Nothing | NATS, KumoMTA, core | NATS consumer lag (KEDA) |
 
 **Boundary enforcement (automated, not by convention):**
@@ -278,6 +278,7 @@ Scanning identical marketing attachments repeatedly wastes CPU:
   - `CONCORD_MKT` (`mkt.batch.<org_id>.<campaign_id>`) uses a **Weighted Fair-Share Coordinator** in the marketing lane of `concord-worker`: each active `org_id` can occupy at most `N` concurrent worker slots, round-robining across tenants so a 5M-email enterprise blast progresses smoothly while a small business's 500-email newsletter finishes immediately alongside it.
 - **Split-Brain-Proof Distributed Scheduler (`concord-scheduler`):**
   - Uses **fencing tokens** (`monotonic lease_epoch` in PostgreSQL + Valkey distributed lock) when claiming due `schedules` rows (`one_off`, `recipient_tz`, `cron`). If a scheduler pod stalls during a GC/network pause, its stale `lease_epoch` is rejected by downstream state transitions—preventing duplicate campaign fan-outs.
+  - As built: `concord-scheduler` has no database. It polls `SchedulerService.ClaimDueSchedules`; the core bumps `lease_epoch` as it leases a row for two minutes and every later call (`ExecuteScheduleRun`, `RenewScheduleLease`, the completion) must name the epoch, which the store compares in the same statement that changes the row. A Valkey lock on the schedule is the first line, the epoch the authority. Runs send through `message.SendScheduled`, the normal send path, so policy applies at run time. Details: [OPERATIONS.md](./docs/OPERATIONS.md#scheduled-sends), [API.md §3a](./docs/API.md#3a-scheduled-sends).
 
 ---
 

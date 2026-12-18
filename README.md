@@ -56,7 +56,7 @@ curl https://api.concord.example/v1/send/transactional \
 ### 📥 Business inboxes
 
 - Full **IMAP, POP3, JMAP, and MX** on custom domains (`you@yourcompany.com`), plus shared team mailboxes, Sieve rules, and aliases.
-- **Fast mobile webmail PWA** (< 90 KB entry) with sub-50 ms full-text search: `from:stripe.com has:attachment type:pdf after:2026-01-01`.
+- **Fast mobile webmail PWA** (< 150 KB entry) with sub-50 ms full-text search: `from:stripe.com has:attachment type:pdf after:2026-01-01`.
 - **Inbound parse routes**: turn `reply+*@tickets.acme.com` into clean JSON webhooks.
 - Even webmail-sent mail goes through the Mail Core policy, so a stolen password can't turn an inbox into a spam cannon.
 
@@ -164,7 +164,7 @@ flowchart LR
 | **Supply chain** | ko, Chainguard static, cosign, Syft, SLSA provenance, Renovate | Signed, minimal, verifiable images |
 | **Observability** | OpenTelemetry, VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Sloth | Full visibility, SLOs as code |
 | **Quality** | golangci-lint v2, testcontainers-go, native fuzzing, k6, gremlins, CodeQL, govulncheck | ≥ 85% coverage (≥ 95% on policy code) |
-| **Frontend** | React 19, Vite, Tailwind, MJML | Installable PWA, responsive templates |
+| **Frontend** | React 19, Next.js (static export), Tailwind, MJML | Installable PWA, responsive templates |
 
 Every choice is justified in an [Architecture Decision Record](./docs/adr/README.md).
 
@@ -224,7 +224,7 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 | [docs/CI_CD.md](./docs/CI_CD.md) | Workflows, required checks, workflow security, release flow |
 | [docs/TESTING.md](./docs/TESTING.md) | Test pyramid, coverage policy, linting, e2e scenarios |
 | [docs/API.md](./docs/API.md) · [docs/SMTP.md](./docs/SMTP.md) · [docs/INBOX.md](./docs/INBOX.md) | REST conventions and webhooks, SMTP submission settings and reply codes, mailboxes and inbound pipeline |
-| [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) | Local setup, daily commands, how to make common changes |
+| [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) | Local setup, daily commands, how to make common changes, building the developer documentation site (`make docs-site`) |
 | [docs/THREAT_MODEL.md](./docs/THREAT_MODEL.md) | Assets, attackers, threats, and the control and test for each |
 | [docs/runbooks/](./docs/runbooks/README.md) | Step-by-step response for each alert, bootstrap record, postmortem template |
 | [docs/SLA.md](./docs/SLA.md) · [docs/legal/](./docs/legal/README.md) | Service-level and policy drafts (AUP, Privacy, Terms, DPA, sub-processors) |
@@ -246,11 +246,11 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 | 3 | DNS automation + deliverability engine | 🟡 Partly built: DNS runs inside the core, provider writes for Cloudflare, Hetzner, Route 53, DigitalOcean and Azure (not Google Cloud DNS yet), CNAME-delegated DKIM, seed-inbox test built (needs the real seed mailboxes), opt-in click and open tracking built, BIMI in the DNS plan once DMARC is enforced, per-domain customer certificates obtained and renewed by the edge (built, not yet run against a live CA) |
 | 4 | Business inboxes + search | 🟡 Mostly built: Stalwart in the cluster (dev), search, app passwords, import, webmail JMAP proxy, shared mailboxes, Sieve, retention, erase and export; Stalwart backups not running, nothing run against a live Stalwart yet |
 | 5 | MCP + tool calling | 🟢 Built: MCP conformance and the e2e agent loop pass in CI; the private beta remains |
-| 6 | Templates, marketing, scheduler, web UI | ⚪ Not started (only fair-share lanes, unsubscribe and metering) |
+| 6 | Templates, marketing, scheduler, web UI | 🟡 Mostly built: templates, contacts, scheduler, campaigns, settings catalog, domain claim rules, Stripe billing, credits ledger, docs site, the organization console with webmail and the staff console; not yet run against a real Stripe account, credit `usage` entries, console gaps (sign-up screens, `/jmap` on the console host, a chart that serves the pages) |
 | 7 | Production hardening and launch | ⚪ Early: no backups, DR, chaos or load tests |
 | 8 | Self-hosted AI (on-prem only) | ⚪ |
 
-Latest release: [v0.6.0](https://github.com/meghrazchi/concord/releases/tag/v0.6.0). What each phase still lacks, item by item, is in the status notes of [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
+Latest release: [v0.8.0](https://github.com/meghrazchi/concord/releases/tag/v0.8.0). What each phase still lacks, item by item, is in the status notes of [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
 
 ---
 

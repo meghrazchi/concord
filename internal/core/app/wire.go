@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -11,9 +12,14 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/meghrazchi/concord/internal/billing"
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/billingaccount"
+	"github.com/meghrazchi/concord/internal/core/billingexport"
 	"github.com/meghrazchi/concord/internal/core/certificate"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/credential"
+	"github.com/meghrazchi/concord/internal/core/credits"
 	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
@@ -28,13 +34,16 @@ import (
 	"github.com/meghrazchi/concord/internal/core/oauth"
 	"github.com/meghrazchi/concord/internal/core/organization"
 	"github.com/meghrazchi/concord/internal/core/outbox"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/ratelimit"
 	"github.com/meghrazchi/concord/internal/core/reputation"
 	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/rpc"
+	"github.com/meghrazchi/concord/internal/core/settings"
 	"github.com/meghrazchi/concord/internal/core/suppression"
+	"github.com/meghrazchi/concord/internal/core/template"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
 	"github.com/meghrazchi/concord/internal/core/tracking"
 	"github.com/meghrazchi/concord/internal/core/transport"
@@ -74,6 +83,28 @@ type Core struct {
 	// Usage reads the usage record (GetUsage, and the day and
 	// month-to-date totals for the quota gate).
 	Usage *metering.Service
+	// Plans is the catalog of plans (internal/core/plan) the settings
+	// catalog, GetPlanLimits and SetOrganizationPlan read.
+	Plans *plan.Catalog
+	// Settings is the settings catalog (ADR-032): the quota and MCP budget
+	// gates read their limits through it, and SettingsService and the
+	// settings RPCs of AdminService serve it.
+	Settings *settings.Service
+	// BillingExporter reports closed usage days to the billing provider; nil
+	// when CONCORD_BILLING_DRIVER is empty. Start runs it.
+	BillingExporter *billingexport.Exporter
+	// BillingAccount runs the payment grace and the hosted billing pages and
+	// handles the provider's webhooks; nil when CONCORD_BILLING_DRIVER is
+	// empty.
+	BillingAccount *billingaccount.Service
+	// Credits is the credit ledger service (staff gifts and reversals,
+	// purchases, expiry, the consistency check); nil when the settings
+	// catalog is not wired.
+	Credits *credits.Service
+	// billingProvider is the billing driver (nil when billing is off).
+	billingProvider billing.Provider
+	// billingCloser closes the billing driver (the file driver holds a file).
+	billingCloser io.Closer
 	// Aggregator rolls the message ledger up into the usage record; nil
 	// when CONCORD_USAGE_AGGREGATOR is false.
 	Aggregator *metering.Aggregator
@@ -109,6 +140,10 @@ type Core struct {
 	// OAuth is the OAuth authorization server; nil when OAuth is off.
 	// Start runs its purge job.
 	OAuth *oauth.Service
+	// Contacts is the contact book use case; nil without a blob store.
+	Contacts *contact.Service
+	// ContactImports runs queued contact imports; Start runs it.
+	ContactImports *contact.Runner
 	// OrgPurger removes organizations after their deletion grace period; nil
 	// when CONCORD_ORG_PURGE is off. Start runs it.
 	OrgPurger *organization.Purger
@@ -141,11 +176,11 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	doms, sups, tokens, certs, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
+	core := &Core{Credentials: creds}
+	sups, tokens, certs, err := core.buildDomainServices(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
 	if err != nil {
 		return nil, err
 	}
-	core := &Core{Credentials: creds, Domains: doms}
 	pol, err := core.buildPolicy(cfg, drivers, reputationEvents(fanout), ids, clk, log)
 	if err != nil {
 		return nil, err
@@ -174,32 +209,30 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		return nil, err
 	}
 
-	msgs, err := message.NewService(message.Deps{
-		Authorize: rpc.RequirePrincipal, Messages: stores.Messages, Idempotency: stores.Idempotency,
-		Transactor: drivers.Tx, Blobs: drivers.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
-		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify, Lint: engine,
-	})
+	msgs, templates, err := buildMessages(cfg, drivers, ids, clk, rec, engine, notify, log)
 	if err != nil {
-		return nil, fmt.Errorf("app: messages: %w", err)
+		return nil, err
 	}
 
 	services := rpc.Services{
 		Authenticator: creds,
 		Credentials:   rpc.NewCredentialHandler(creds, log),
-		Domains:       rpc.NewDomainHandler(doms, log),
+		Domains:       rpc.NewDomainHandler(core.Domains, log),
 		Suppressions:  rpc.NewSuppressionHandler(sups, log),
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      rpc.NewMessageHandler(msgs, log),
 		Usage:         rpc.NewUsageHandler(core.Usage, log),
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
+		Templates:     rpc.NewTemplateHandler(templates, log),
+		Settings:      rpc.NewSettingsHandler(core.Settings, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{
-		msgs: msgs, tokens: tokens, hosts: hosts, limiter: limiter, creds: creds, ids: ids, clk: clk, rec: rec, log: log,
+		msgs: msgs, templates: templates, tokens: tokens, hosts: hosts, limiter: limiter, creds: creds, ids: ids, clk: clk, rec: rec, log: log,
 	}); err != nil {
 		return nil, err
 	}
-	if err := addEdgeService(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
+	if err := core.addContactsAndEdge(cfg, &services, drivers, core.Domains, certs, unsubCodec, trackingSvc, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -207,7 +240,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}
 	core.bootstrap = tenancy.Deps{
 		Organizations: stores.Organizations, Credentials: stores.Credentials, Domains: stores.Domains,
-		Tx: drivers.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
+		Tx: drivers.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: core.Domains, Audit: rec,
 	}
 	return core, nil
 }
@@ -215,15 +248,16 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 // accountDeps are the collaborators the inbound, console and organization
 // services share.
 type accountDeps struct {
-	msgs    *message.Service
-	tokens  *feedback.Tokens
-	hosts   ports.HostResolver
-	limiter ports.RateLimiter
-	creds   *credential.Service
-	ids     ports.IDGenerator
-	clk     clock.Clock
-	rec     *audit.Recorder
-	log     *slog.Logger
+	msgs      *message.Service
+	templates *template.Service
+	tokens    *feedback.Tokens
+	hosts     ports.HostResolver
+	limiter   ports.RateLimiter
+	creds     *credential.Service
+	ids       ports.IDGenerator
+	clk       clock.Clock
+	rec       *audit.Recorder
+	log       *slog.Logger
 }
 
 // addAccountServices mounts the inbound, console and organization services.
@@ -232,6 +266,9 @@ func (c *Core) addAccountServices(cfg Config, d Drivers, services *rpc.Services,
 		return err
 	}
 	if err := c.addConsoleServices(cfg, d, services, deps.msgs, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+		return err
+	}
+	if err := addSchedules(cfg, d, services, deps.msgs, deps.templates, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
 		return err
 	}
 	return c.addOrganization(cfg, d, services, deps.creds, deps.clk, deps.rec, deps.log)
@@ -243,7 +280,7 @@ func (c *Core) addConsoleServices(cfg Config, d Drivers, services *rpc.Services,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	var err error
-	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log); err != nil {
+	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans); err != nil {
 		return err
 	}
 	c.OAuth, err = addOAuthService(cfg, d, services, c.identity, limiter, ids, clk, rec, log)
@@ -284,7 +321,7 @@ func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationE
 	parts.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
 		Limiter: parts.limiter, Scanner: drivers.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: drivers.Meter,
-		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox,
+		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox, Settings: c.Settings,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 		PlatformUnsubscribe: parts.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,
@@ -309,6 +346,10 @@ func (c *Core) addLoops(cfg Config, drivers Drivers, clk clock.Clock, log *slog.
 	}
 	if c.Usage, err = metering.New(metering.Deps{Usage: drivers.Stores.Usage, Clock: clk}); err != nil {
 		return fmt.Errorf("app: usage: %w", err)
+	}
+	c.Usage.WithPlans(drivers.Stores.Organizations, c.Plans)
+	if err := c.addBilling(cfg, drivers, clk, log); err != nil {
+		return err
 	}
 	if cfg.UsageAggregator {
 		c.Aggregator, err = metering.NewAggregator(metering.AggregatorDeps{
@@ -538,8 +579,8 @@ func buildDelivery(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock
 	s := drivers.Stores
 	disp, err := delivery.New(delivery.Deps{
 		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
-		Organizations: s.Organizations,
-		Blobs:         drivers.Blobs, Signer: dkim.NewSigner(s.Domains, drivers.Keys), Transport: next,
+		Organizations: s.Organizations, Contacts: s.Contacts,
+		Blobs: drivers.Blobs, Signer: dkim.NewSigner(s.Domains, drivers.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
 		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Tracking: rewriter, Meter: drivers.Meter,
 	})
@@ -623,10 +664,11 @@ func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(contex
 	return func(ctx context.Context) error {
 		cancel()
 		wg.Wait()
+		closeErr := c.closeBilling()
 		if c.identity != nil {
-			return c.identity.Close(ctx)
+			return errors.Join(closeErr, c.identity.Close(ctx))
 		}
-		return nil
+		return closeErr
 	}
 }
 
@@ -654,12 +696,7 @@ func (c *Core) loops() []loop {
 	if c.Reconciler != nil {
 		wired = append(wired, loop{"dns reconciler", c.Reconciler.Run})
 	}
-	if c.Aggregator != nil {
-		wired = append(wired, loop{"usage aggregator", c.Aggregator.Run})
-	}
-	if c.Purger != nil {
-		wired = append(wired, loop{"body purge", c.Purger.Run})
-	}
+	wired = append(wired, c.meteringLoops()...)
 	if c.Rotator != nil {
 		wired = append(wired, loop{"dkim rotator", c.Rotator.Run})
 	}
@@ -672,11 +709,36 @@ func (c *Core) loops() []loop {
 	if c.FeedbackPurger != nil {
 		wired = append(wired, loop{"feedback purge", c.FeedbackPurger.Run})
 	}
+	if c.ContactImports != nil {
+		wired = append(wired, loop{"contact import", c.ContactImports.Run})
+	}
 	if c.OrgPurger != nil {
 		wired = append(wired, loop{"organization purge", c.OrgPurger.Run})
 	}
 	if c.Watchdog != nil {
 		wired = append(wired, loop{"dnsbl watchdog", c.Watchdog.Run})
+	}
+	return wired
+}
+
+// meteringLoops lists the usage aggregator, the billing export and the body
+// purge, whichever are wired.
+func (c *Core) meteringLoops() []loop {
+	var wired []loop
+	if c.Aggregator != nil {
+		wired = append(wired, loop{"usage aggregator", c.Aggregator.Run})
+	}
+	if c.BillingExporter != nil {
+		wired = append(wired, loop{"billing export", c.BillingExporter.Run})
+	}
+	if c.BillingAccount != nil {
+		wired = append(wired, loop{"billing payment grace", c.BillingAccount.Run})
+	}
+	if c.Credits != nil {
+		wired = append(wired, loop{"credit ledger", c.Credits.Run})
+	}
+	if c.Purger != nil {
+		wired = append(wired, loop{"body purge", c.Purger.Run})
 	}
 	return wired
 }
@@ -722,11 +784,27 @@ func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenanc
 	return res, nil
 }
 
+// buildDomainServices builds the plan catalog and the settings service, which
+// the domain service reads domains.inherit_parent_ownership from, then the
+// domain service itself (c.Domains) and the suppression service.
+func (c *Core) buildDomainServices(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+	events ports.DomainEvents, creds domain.CredentialInvalidator,
+) (sups *suppression.Service, tokens *feedback.Tokens, certs *certificate.Service, err error) {
+	if c.Plans, err = plan.Default(); err != nil {
+		return nil, nil, nil, fmt.Errorf("app: plans: %w", err)
+	}
+	if c.Settings, err = buildSettings(cfg, drivers, c.Plans, clk, rec, log); err != nil {
+		return nil, nil, nil, err
+	}
+	c.Domains, sups, tokens, certs, err = buildDomains(cfg, drivers, ids, clk, rec, log, events, creds, c.Settings)
+	return sups, tokens, certs, err
+}
+
 // buildDomains builds the domain service (its DNS plans naming each
 // domain's own report addresses when CONCORD_REPORT_TOKEN_SECRETS is set)
 // and the suppression service. tokens is nil without secrets.
 func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
-	events ports.DomainEvents, creds domain.CredentialInvalidator,
+	events ports.DomainEvents, creds domain.CredentialInvalidator, catalog *settings.Service,
 ) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, certs *certificate.Service, err error) {
 	if tokens, err = cfg.reportTokens(); err != nil {
 		return nil, nil, nil, nil, err
@@ -736,7 +814,8 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 		TLSRPTRUA: cfg.DNSTLSRPTRUA, MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
 		AutoconfigHost: strings.TrimSpace(cfg.DNSAutoconfigHost), IMAPHost: strings.TrimSpace(cfg.DNSIMAPHost),
 		POP3Host: strings.TrimSpace(cfg.DNSPOP3Host), SubmissionHost: strings.TrimSpace(cfg.DNSSubmissionHost),
-		TrackingHost: strings.TrimSpace(cfg.DNSTrackingHost),
+		TrackingHost:  strings.TrimSpace(cfg.DNSTrackingHost),
+		OwnershipZone: strings.TrimSpace(cfg.DNSOwnershipZone), OwnershipLossAfter: cfg.DNSOwnershipLossAfter,
 	}
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens
@@ -756,6 +835,10 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.
 		Events: events, Meter: drivers.Meter,
+		Disputes: stores.Disputes,
+	}
+	if catalog != nil {
+		deps.Settings = catalog // never a typed nil: the domain service checks the interface
 	}
 	if keyZone != nil {
 		deps.KeyZone = keyZone // never a typed nil: domain.New checks the interface

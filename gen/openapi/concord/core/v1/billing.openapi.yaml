@@ -1,0 +1,317 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.BillingService/CreateCheckoutSession:
+    post:
+      tags:
+        - concord.core.v1.BillingService
+      summary: CreateCheckoutSession
+      description: |-
+        CreateCheckoutSession returns the URL of a hosted checkout where the
+         organization subscribes to a plan or changes it. Errors:
+         INVALID_ARGUMENT for an unknown plan or interval; FAILED_PRECONDITION
+         (BILLING_NOT_ENABLED) when this deployment has no hosted billing;
+         FAILED_PRECONDITION (PLAN_NOT_PURCHASABLE) for a plan with no price for
+         the interval; CONFLICT (BILLING_BY_INVOICE) when the organization's
+         payment methods allow invoice terms only, which staff arrange;
+         UNAVAILABLE when the provider fails (retry).
+      operationId: concord.core.v1.BillingService.CreateCheckoutSession
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateCheckoutSessionRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateCheckoutSessionResponse'
+  /concord.core.v1.BillingService/CreateCreditCheckoutSession:
+    post:
+      tags:
+        - concord.core.v1.BillingService
+      summary: CreateCreditCheckoutSession
+      description: |-
+        CreateCreditCheckoutSession returns the URL of a hosted checkout where
+         the organization buys credits (ADR-027 addendum, credits). The credits
+         enter the ledger only when the provider confirms the payment, never
+         while it is pending. Errors: INVALID_ARGUMENT for an amount outside
+         billing.credit_purchase_min and billing.credit_purchase_max;
+         FAILED_PRECONDITION (BILLING_NOT_ENABLED); CONFLICT (BILLING_BY_INVOICE);
+         UNAVAILABLE when the provider fails (retry).
+      operationId: concord.core.v1.BillingService.CreateCreditCheckoutSession
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateCreditCheckoutSessionRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateCreditCheckoutSessionResponse'
+  /concord.core.v1.BillingService/CreatePortalSession:
+    post:
+      tags:
+        - concord.core.v1.BillingService
+      summary: CreatePortalSession
+      description: |-
+        CreatePortalSession returns the URL of the hosted customer portal where
+         the organization adds and removes saved payment methods, picks the
+         default one and reads invoices. Errors: FAILED_PRECONDITION
+         (BILLING_NOT_ENABLED); UNAVAILABLE.
+      operationId: concord.core.v1.BillingService.CreatePortalSession
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreatePortalSessionRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreatePortalSessionResponse'
+components:
+  schemas:
+    concord.core.v1.BillingDrift:
+      type: object
+      properties:
+        plan:
+          type: string
+          title: plan
+          description: The plan name.
+        kind:
+          type: string
+          title: kind
+          description: '"missing" (the provider has no configuration for the plan)
+            or "changed".'
+        detail:
+          type: string
+          title: detail
+          description: What differs, in words; it names payment methods and never
+            a customer.
+      title: BillingDrift
+      additionalProperties: false
+      description: |-
+        BillingDrift is one plan whose configuration at the billing provider
+         differs from the catalog.
+    concord.core.v1.CreateCheckoutSessionRequest:
+      type: object
+      properties:
+        plan:
+          type: string
+          title: plan
+          description: The plan name from the catalog (for example "growth"). Required.
+        interval:
+          type: string
+          title: interval
+          description: '"monthly" (the default when empty) or "yearly".'
+      title: CreateCheckoutSessionRequest
+      additionalProperties: false
+      description: CreateCheckoutSessionRequest names the plan to buy.
+    concord.core.v1.CreateCheckoutSessionResponse:
+      type: object
+      properties:
+        url:
+          type: string
+          title: url
+          description: |-
+            The hosted checkout URL. It is single-use and expires shortly: open it
+             at once and never store it.
+      title: CreateCheckoutSessionResponse
+      additionalProperties: false
+      description: CreateCheckoutSessionResponse carries the provider's page.
+    concord.core.v1.CreateCreditCheckoutSessionRequest:
+      type: object
+      properties:
+        amount:
+          type:
+            - integer
+            - string
+          title: amount
+          format: int64
+          description: |-
+            The amount in the smallest unit of the organization's ledger currency
+             (cents for USD or EUR); one credit costs one unit. Required.
+      title: CreateCreditCheckoutSessionRequest
+      additionalProperties: false
+      description: CreateCreditCheckoutSessionRequest names the amount to buy.
+    concord.core.v1.CreateCreditCheckoutSessionResponse:
+      type: object
+      properties:
+        url:
+          type: string
+          title: url
+          description: |-
+            The hosted checkout URL. It is single-use and expires shortly: open it
+             at once and never store it.
+      title: CreateCreditCheckoutSessionResponse
+      additionalProperties: false
+      description: CreateCreditCheckoutSessionResponse carries the provider's page.
+    concord.core.v1.CreatePortalSessionRequest:
+      type: object
+      title: CreatePortalSessionRequest
+      additionalProperties: false
+      description: |-
+        CreatePortalSessionRequest has no fields: the organization is the
+         caller's.
+    concord.core.v1.CreatePortalSessionResponse:
+      type: object
+      properties:
+        url:
+          type: string
+          title: url
+          description: |-
+            The hosted customer portal URL. It expires shortly: open it at once and
+             never store it.
+      title: CreatePortalSessionResponse
+      additionalProperties: false
+      description: CreatePortalSessionResponse carries the provider's page.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+security: []
+tags:
+  - name: concord.core.v1.BillingService
+    description: |-
+      BillingService opens the billing provider's hosted pages for the
+       caller's organization (ADR-027 "Stripe is the billing provider"). The
+       pages are the provider's: Concord never sees a card or a bank account, it
+       only sends the customer to a URL the provider creates. Scope:
+       billing:write (the owner and admin roles). Opening a page changes nothing
+       in Concord until the provider's webhook reports the result.

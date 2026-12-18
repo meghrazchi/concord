@@ -38,10 +38,12 @@ type fakeEdgeCore struct {
 	mu           sync.Mutex
 	checks       int
 	unsubscribed []string
+	confirmed    []string
 	requestIDs   []string
 	auth         []string
 	domains      []string
 	tracking     []*corev1.TrackingRequest
+	webhooks     []*corev1.HandleBillingWebhookRequest
 	destination  string
 	err          error
 }
@@ -79,6 +81,43 @@ func (f *fakeEdgeCore) Unsubscribe(_ context.Context, r *connect.Request[corev1.
 	f.requestIDs = append(f.requestIDs, r.Msg.GetRequestId())
 	return connect.NewResponse(&corev1.UnsubscribeResponse{AlreadyUnsubscribed: len(f.unsubscribed) > 1}), nil
 }
+
+// refusedToken is a token whose contact can no longer be subscribed.
+var refusedToken = strings.Repeat("Cd", 42)
+
+func (f *fakeEdgeCore) ConfirmContact(_ context.Context, request *connect.Request[corev1.ConfirmContactRequest]) (*connect.Response[corev1.ConfirmContactResponse], error) {
+	if err := f.record(request.Header()); err != nil {
+		return nil, err
+	}
+	switch request.Msg.GetToken() {
+	case goodToken:
+	case refusedToken:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, nil)
+	default:
+		return nil, connect.NewError(connect.CodeNotFound, nil)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.confirmed = append(f.confirmed, request.Msg.GetToken())
+	return connect.NewResponse(&corev1.ConfirmContactResponse{AlreadyConfirmed: len(f.confirmed) > 1}), nil
+}
+
+// HandleBillingWebhook accepts the signature "t=1,v1=good" and refuses any
+// other with INVALID_ARGUMENT, as the core does for one that does not verify.
+func (f *fakeEdgeCore) HandleBillingWebhook(_ context.Context, r *connect.Request[corev1.HandleBillingWebhookRequest]) (*connect.Response[corev1.HandleBillingWebhookResponse], error) {
+	if err := f.record(r.Header()); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.webhooks = append(f.webhooks, r.Msg)
+	f.mu.Unlock()
+	if r.Msg.GetSignature() != goodSignature {
+		return nil, connect.NewError(connect.CodeInvalidArgument, nil)
+	}
+	return connect.NewResponse(&corev1.HandleBillingWebhookResponse{EventType: "payment_failed", Outcome: "applied"}), nil
+}
+
+const goodSignature = "t=1,v1=good"
 
 func (f *fakeEdgeCore) GetMTASTSPolicy(_ context.Context, r *connect.Request[corev1.GetMTASTSPolicyRequest]) (*connect.Response[corev1.GetMTASTSPolicyResponse], error) {
 	if err := f.record(r.Header()); err != nil {
@@ -200,6 +239,36 @@ func TestEdgeOneClickPost(t *testing.T) {
 	assert.Len(t, env.core.unsubscribed, 3)
 	assert.NotContains(t, env.logs.String(), goodToken, "tokens are never logged")
 	assert.Contains(t, env.logs.String(), `"route":"POST /u/{token}"`)
+}
+
+func TestEdgeContactConfirmation(t *testing.T) {
+	t.Parallel()
+	env := newEdgeEnv(t, nil)
+	recorder := env.do(t, http.MethodGet, unsubHost, "/c/"+goodToken, "", nil)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), `<form method="post" action="/c/`+goodToken+`">`)
+	assert.Empty(t, env.core.confirmed, "GET never confirms (link scanners prefetch)")
+
+	recorder = env.do(t, http.MethodPost, unsubHost, "/c/"+goodToken, "", nil)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "Subscription confirmed")
+	recorder = env.do(t, http.MethodPost, unsubHost, "/c/"+goodToken, "", nil)
+	assert.Equal(t, http.StatusOK, recorder.Code, "a second click answers the same")
+	assert.Len(t, env.core.confirmed, 2)
+
+	recorder = env.do(t, http.MethodPost, unsubHost, "/c/"+refusedToken, "", nil)
+	assert.Equal(t, http.StatusConflict, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "can no longer be subscribed")
+	recorder = env.do(t, http.MethodPost, unsubHost, "/c/"+strings.Repeat("Zz", 42), "", nil)
+	assert.Equal(t, http.StatusNotFound, recorder.Code, "every unknown token is the same 404")
+	recorder = env.do(t, http.MethodPost, unsubHost, "/c/"+strings.Repeat("a", httpapi.MaxUnsubscribeToken+1), "", nil)
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+	recorder = env.do(t, http.MethodPost, "other.example", "/c/"+goodToken, "", nil)
+	assert.Equal(t, http.StatusNotFound, recorder.Code, "only the unsubscribe host serves it")
+
+	env.core.err = connect.NewError(connect.CodeUnavailable, nil)
+	recorder = env.do(t, http.MethodPost, unsubHost, "/c/"+goodToken, "", nil)
+	assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 }
 
 func TestEdgeOneClickBodyIsRequired(t *testing.T) {

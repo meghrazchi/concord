@@ -43,6 +43,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CheckUnsubscribeTokenResponse'
+  /concord.core.v1.EdgeService/ConfirmContact:
+    post:
+      tags:
+        - concord.core.v1.EdgeService
+      summary: ConfirmContact
+      description: |-
+        ConfirmContact completes the double opt-in of the contact a confirmation
+         token names (the POST of /c/{token}): a pending contact becomes
+         subscribed and records the confirmation time. It is idempotent: a
+         contact that already confirmed stays as it is. Errors: NOT_FOUND for any
+         token that is not valid (malformed, forged, expired, signed by a secret
+         no longer in the keyring, or naming a contact that is gone), with the
+         same answer for every such token; SUPPRESSED when the address is on the
+         suppression list; ALREADY_EXISTS for a contact that unsubscribed,
+         bounced or complained since; UNAUTHENTICATED without the edge token.
+      operationId: concord.core.v1.EdgeService.ConfirmContact
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ConfirmContactRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ConfirmContactResponse'
   /concord.core.v1.EdgeService/GetMTASTSPolicy:
     post:
       tags:
@@ -127,6 +172,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.GetMailClientConfigResponse'
+  /concord.core.v1.EdgeService/HandleBillingWebhook:
+    post:
+      tags:
+        - concord.core.v1.EdgeService
+      summary: HandleBillingWebhook
+      description: |-
+        HandleBillingWebhook hands the billing provider's webhook (POST
+         /webhooks/stripe) to the core, which verifies the provider's signature
+         over the raw body, drops replays by event ID, and applies the event to
+         the organization its customer reference names (ADR-027). The edge
+         forwards the body untouched and decides nothing. It is idempotent: an
+         event already applied is acknowledged and changes nothing. Errors:
+         INVALID_ARGUMENT when the signature does not verify; NOT_FOUND when the
+         deployment's billing driver has no webhooks; UNAUTHENTICATED without
+         the edge token; UNAVAILABLE when the store is down (the provider
+         retries).
+      operationId: concord.core.v1.EdgeService.HandleBillingWebhook
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.HandleBillingWebhookRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.HandleBillingWebhookResponse'
   /concord.core.v1.EdgeService/RecordClick:
     post:
       tags:
@@ -281,6 +372,29 @@ components:
       description: |-
         CheckUnsubscribeTokenResponse is returned for a valid token. It carries no
          tenant data.
+    concord.core.v1.ConfirmContactRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+          description: |-
+            The token: the last path segment of the /c/{token} URL, at most 256
+             bytes.
+      title: ConfirmContactRequest
+      additionalProperties: false
+      description: ConfirmContactRequest carries the token of a confirmation link.
+    concord.core.v1.ConfirmContactResponse:
+      type: object
+      properties:
+        alreadyConfirmed:
+          type: boolean
+          title: already_confirmed
+          description: True when the contact had already confirmed; nothing changed.
+      title: ConfirmContactResponse
+      additionalProperties: false
+      description: ConfirmContactResponse reports the outcome. It carries no tenant
+        data.
     concord.core.v1.GetMTASTSPolicyRequest:
       type: object
       properties:
@@ -343,6 +457,40 @@ components:
       description: |-
         GetMailClientConfigResponse lists the servers of a domain, most preferred
          first within each protocol.
+    concord.core.v1.HandleBillingWebhookRequest:
+      type: object
+      properties:
+        body:
+          type: string
+          title: body
+          format: byte
+          description: |-
+            The request body, byte for byte: the signature covers it, so it must
+             not be parsed or re-encoded on the way. At most 256 KiB.
+        signature:
+          type: string
+          title: signature
+          description: The Stripe-Signature header value, at most 2048 bytes.
+      title: HandleBillingWebhookRequest
+      additionalProperties: false
+      description: HandleBillingWebhookRequest carries one webhook request as received.
+    concord.core.v1.HandleBillingWebhookResponse:
+      type: object
+      properties:
+        eventType:
+          type: string
+          title: event_type
+          description: The provider's event type, or empty when the core ignored it.
+        outcome:
+          type: string
+          title: outcome
+          description: |-
+            What the core did with it: "applied", "duplicate", "ignored", "pending",
+             "unchanged", "unknown_customer", "no_customer" or "unknown_price".
+      title: HandleBillingWebhookResponse
+      additionalProperties: false
+      description: HandleBillingWebhookResponse says what the core did, for the edge's
+        log.
     concord.core.v1.MailClientProtocol:
       type: string
       title: MailClientProtocol

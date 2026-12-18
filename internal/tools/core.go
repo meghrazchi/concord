@@ -35,6 +35,18 @@ type Core struct {
 	Feedback corev1connect.FeedbackServiceClient
 	// Inbox manages mailboxes, aliases and inbound routes.
 	Inbox corev1connect.InboxServiceClient
+	// Schedules creates, lists and cancels scheduled sends.
+	Schedules corev1connect.ScheduleServiceClient
+	// Contacts manages the contact book and audiences.
+	Contacts corev1connect.ContactServiceClient
+	// Templates validates email templates.
+	Templates corev1connect.TemplateServiceClient
+	// Campaigns creates campaign drafts and reads campaigns.
+	Campaigns corev1connect.CampaignServiceClient
+	// Settings reads and changes the organization's settings.
+	Settings corev1connect.SettingsServiceClient
+	// Credits reads the organization's credit balance.
+	Credits corev1connect.CreditServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -56,6 +68,12 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Reputation:   corev1connect.NewReputationServiceClient(httpClient, baseURL, opts...),
 		Feedback:     corev1connect.NewFeedbackServiceClient(httpClient, baseURL, opts...),
 		Inbox:        corev1connect.NewInboxServiceClient(httpClient, baseURL, opts...),
+		Schedules:    corev1connect.NewScheduleServiceClient(httpClient, baseURL, opts...),
+		Contacts:     corev1connect.NewContactServiceClient(httpClient, baseURL, opts...),
+		Templates:    corev1connect.NewTemplateServiceClient(httpClient, baseURL, opts...),
+		Campaigns:    corev1connect.NewCampaignServiceClient(httpClient, baseURL, opts...),
+		Settings:     corev1connect.NewSettingsServiceClient(httpClient, baseURL, opts...),
+		Credits:      corev1connect.NewCreditServiceClient(httpClient, baseURL, opts...),
 	}
 }
 

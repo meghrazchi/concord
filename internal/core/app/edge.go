@@ -7,6 +7,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/certificate"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
@@ -129,8 +130,8 @@ func (c *Config) validateUnsubscribe() error {
 // one-click unsubscribe use case (when the unsubscribe variables are set
 // too), click and open tracking (when the tracking variables are set) and
 // MTA-STS policies of verified domains.
-func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, certs *certificate.Service, codec *unsubscribe.Codec,
-	trackingSvc *tracking.Service, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+func (c *Core) addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, certs *certificate.Service, codec *unsubscribe.Codec,
+	trackingSvc *tracking.Service, contacts *contact.Service, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if cfg.EdgeToken == "" {
 		return nil
@@ -153,6 +154,12 @@ func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *d
 	handler := rpc.NewEdgeHandler(unsub, doms, doms, log)
 	if trackingSvc != nil {
 		handler.WithTracking(trackingSvc)
+	}
+	if codec != nil && contacts != nil {
+		handler.WithContactConfirmation(contacts)
+	}
+	if c.BillingAccount != nil {
+		handler.WithBillingWebhook(c.BillingAccount)
 	}
 	services.Edge = handler
 	if certs != nil {

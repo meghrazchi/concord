@@ -36,17 +36,43 @@ const (
 	DomainNotVerified   Reason = "DOMAIN_NOT_VERIFIED"
 	DomainNotAligned    Reason = "DOMAIN_NOT_ALIGNED"
 	DomainInUse         Reason = "DOMAIN_IN_USE"
-	TrackingNotReady    Reason = "TRACKING_NOT_READY"
-	Suppressed          Reason = "SUPPRESSED"
-	QuotaExceeded       Reason = "QUOTA_EXCEEDED"
-	RateLimited         Reason = "RATE_LIMITED"
-	SendingPaused       Reason = "SENDING_PAUSED"
-	MalwareDetected     Reason = "MALWARE_DETECTED"
-	ContentRejected     Reason = "CONTENT_REJECTED"
-	ComplianceMissing   Reason = "COMPLIANCE_MISSING"
-	SpamScoreTooHigh    Reason = "SPAM_SCORE_TOO_HIGH"
-	Unavailable         Reason = "UNAVAILABLE"
-	Internal            Reason = "INTERNAL"
+	// DomainAlreadyVerified: another organization already verified the name.
+	DomainAlreadyVerified Reason = "DOMAIN_ALREADY_VERIFIED"
+	// DisputeState: the dispute's state or evidence does not allow the decision.
+	DisputeState     Reason = "DISPUTE_STATE_CONFLICT"
+	LeaseStale       Reason = "LEASE_STALE"
+	ScheduleState    Reason = "SCHEDULE_STATE_CONFLICT"
+	CampaignState    Reason = "CAMPAIGN_STATE_CONFLICT"
+	TrackingNotReady Reason = "TRACKING_NOT_READY"
+	// SettingOutOfRange: a settings value is outside the range the plan allows.
+	SettingOutOfRange Reason = "SETTING_OUT_OF_RANGE"
+	// SettingNotEditable: the catalog does not let the caller change this setting.
+	SettingNotEditable Reason = "SETTING_NOT_EDITABLE"
+	TemplateInvalid    Reason = "TEMPLATE_INVALID"
+	TemplateNotFound   Reason = "TEMPLATE_NOT_FOUND"
+	// TemplateVariableMissing: a send did not supply every variable of the template.
+	TemplateVariableMissing Reason = "TEMPLATE_VARIABLE_MISSING"
+	Suppressed              Reason = "SUPPRESSED"
+	QuotaExceeded           Reason = "QUOTA_EXCEEDED"
+	RateLimited             Reason = "RATE_LIMITED"
+	SendingPaused           Reason = "SENDING_PAUSED"
+	MalwareDetected         Reason = "MALWARE_DETECTED"
+	ContentRejected         Reason = "CONTENT_REJECTED"
+	ComplianceMissing       Reason = "COMPLIANCE_MISSING"
+	SpamScoreTooHigh        Reason = "SPAM_SCORE_TOO_HIGH"
+	// BillingNotEnabled: this deployment has no billing provider that hosts payment pages.
+	BillingNotEnabled Reason = "BILLING_NOT_ENABLED"
+	// PlanNotPurchasable: the plan cannot be bought through checkout.
+	PlanNotPurchasable Reason = "PLAN_NOT_PURCHASABLE"
+	// BillingByInvoice: the organization is billed by invoice, not on a payment page.
+	BillingByInvoice Reason = "BILLING_BY_INVOICE"
+	// CreditGrantTooLarge: a gift credit above billing.max_gift_credit_per_grant.
+	CreditGrantTooLarge Reason = "CREDIT_GRANT_TOO_LARGE"
+	// CreditEntryNotReversible: the ledger entry cannot be reversed (it is a
+	// reversal, an expiry or a usage entry, or it was reversed already).
+	CreditEntryNotReversible Reason = "CREDIT_ENTRY_NOT_REVERSIBLE"
+	Unavailable              Reason = "UNAVAILABLE"
+	Internal                 Reason = "INTERNAL"
 )
 
 // SMTPReply is an SMTP reply code with its RFC 3463 enhanced status code.
@@ -142,9 +168,74 @@ var table = []Info{
 		"Delete the domain's mailboxes, aliases and inbound routes first, then delete the domain.",
 	},
 	{
+		// 409 like DomainInUse: the request is fine, the state of the name
+		// refuses it. The answer is the same whichever organization owns the
+		// name, so it is not an oracle for who that is.
+		DomainAlreadyVerified, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The name already belongs to a verified domain. Add a domain you own, or open a dispute (POST /v1/domain-disputes) and publish the token it returns.",
+	},
+	{
+		DisputeState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The dispute is already resolved, or the published tokens do not decide it: read the dispute, ask for more evidence and decide again.",
+	},
+	{
+		// Aborted, not FailedPrecondition: the caller (concord-scheduler)
+		// holds a claim that another claim replaced, and drops it.
+		LeaseStale, connect.CodeAborted, http.StatusConflict, smtpPermanentOther, false,
+		"The lease epoch is no longer the schedule's: another scheduler claimed it, or it was paused or canceled; drop this run.",
+	},
+	{
+		ScheduleState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The schedule's status does not allow this change; read it, then pause, resume or cancel only from a status that allows it.",
+	},
+	{
+		CampaignState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The campaign's status does not allow this change; read it first: only a draft can be edited, and a finished (completed, canceled or failed) campaign cannot be scheduled, paused, resumed or canceled again.",
+	},
+	{
+		SettingOutOfRange, connect.CodeFailedPrecondition, 422, smtpBadArguments, false,
+		"Send a value inside the range named in the error detail: the plan's allowed range for this setting.",
+	},
+	{
+		SettingNotEditable, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
+		"The catalog does not let organizations change this setting, or a staff override is in force; the error detail names the source.",
+	},
+	{
+		BillingNotEnabled, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Billing is not turned on for this deployment, so there is no hosted payment page to open.",
+	},
+	{
+		PlanNotPurchasable, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Choose a plan that is sold through checkout: the free and restricted plans are not, and a plan needs a price before it is.",
+	},
+	{
+		BillingByInvoice, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The organization is billed by invoice with net terms, so checkout is not offered; contact support to change the plan.",
+	},
+	{
+		CreditGrantTooLarge, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Grant at most billing.max_gift_credit_per_grant in one grant, or grant it in several steps with a ticket for each.",
+	},
+	{
+		CreditEntryNotReversible, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"Only a gift or a purchase that was not reversed yet can be reversed: read the ledger and reverse the original entry once.",
+	},
+	{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
 		"Publish the links.<domain> CNAME of the domain's DNS plan and verify the domain; tracking also needs the " +
 			"platform to have installed the certificate for that host.",
+	},
+	{
+		TemplateInvalid, connect.CodeInvalidArgument, 422, smtpBadArguments, false,
+		"Fix the template source named in the error detail: it does not compile, breaks a sandbox limit or renders unsafe HTML.",
+	},
+	{
+		TemplateNotFound, connect.CodeNotFound, http.StatusNotFound, smtpPermanentOther, false,
+		"Check the template ID or slug, and publish a version of the template before sending with it.",
+	},
+	{
+		TemplateVariableMissing, connect.CodeInvalidArgument, 422, smtpBadArguments, false,
+		"Send a value for each variable named in the error detail (null counts as a value).",
 	},
 	{
 		Suppressed, connect.CodeFailedPrecondition, 422, smtpPolicy, false,

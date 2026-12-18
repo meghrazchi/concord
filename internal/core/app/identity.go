@@ -12,6 +12,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/identity"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
@@ -160,7 +161,7 @@ func (m discardMailer) Send(ctx context.Context, mail identity.Mail) error {
 // It returns the service (nil when the console is off), whose background
 // steps the shutdown waits for.
 func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msgs sender, limiter ports.RateLimiter,
-	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger, plans *plan.Catalog,
 ) (*identity.Service, error) {
 	if !cfg.consoleEnabled() {
 		return nil, nil //nolint:nilnil // no console, no service and no error.
@@ -174,7 +175,7 @@ func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msg
 	}
 	svc, err := identity.New(identity.Deps{
 		Store: drivers.Identity, Tx: drivers.Tx, Audit: rec, Keys: drivers.Keys,
-		Limiter: limiter, Mailer: mailer, IDs: ids, Clock: clk, Logger: log,
+		Limiter: limiter, Mailer: mailer, IDs: ids, Clock: clk, Logger: log, Plans: plans,
 	}, identity.Config{ConsoleURL: cfg.ConsoleURL})
 	if err != nil {
 		return nil, fmt.Errorf("app: identity: %w", err)
@@ -184,6 +185,41 @@ func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msg
 		return nil, fmt.Errorf("CONCORD_CONSOLE_TOKEN: %w", err)
 	}
 	services.ConsoleAuthenticator = auth
+	services.Sessions = usableOrganizationSessions{sessions: svc, orgs: drivers.Stores.Organizations}
 	services.Identity = rpc.NewConsoleHandler(svc, log)
 	return svc, nil
+}
+
+// usableOrganizationSessions resolves console sessions for the REST API and,
+// like a key, refuses an organization that is suspended or has a pending
+// deletion (ErrUnauthenticated, so a locked organization is not told apart
+// from a session that does not work).
+type usableOrganizationSessions struct {
+	sessions rpc.SessionAuthenticator
+	orgs     organizationLookup
+}
+
+// organizationLookup is the part of ports.OrganizationStore sessions need.
+type organizationLookup interface {
+	GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+}
+
+var _ rpc.SessionAuthenticator = usableOrganizationSessions{}
+
+// SessionPrincipal implements rpc.SessionAuthenticator.
+func (u usableOrganizationSessions) SessionPrincipal(ctx context.Context, token string, org model.OrgID) (model.Principal, error) {
+	principal, err := u.sessions.SessionPrincipal(ctx, token, org)
+	if err != nil {
+		return model.Principal{}, fmt.Errorf("session principal: %w", err)
+	}
+	organization, err := u.orgs.GetOrganization(ctx, principal.OrgID)
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		return model.Principal{}, model.ErrUnauthenticated
+	case err != nil:
+		return model.Principal{}, fmt.Errorf("session organization: %w", model.ErrUnavailable)
+	case organization.Locked():
+		return model.Principal{}, model.ErrUnauthenticated
+	}
+	return principal, nil
 }

@@ -27,6 +27,8 @@ const (
 	Inbox Workload = "concord-inbox"
 	// InboxReconciler is the reconciler role of concord-inbox.
 	InboxReconciler Workload = "concord-inbox-reconciler"
+	// Scheduler is concord-scheduler: it claims due schedules and runs them.
+	Scheduler Workload = "concord-scheduler"
 	// Operator is the identity of staff running concordctl from outside the
 	// cluster (kubectl port-forward). Its token is minted on demand with
 	// `kubectl create token`, so it never reaches the core through the mesh
@@ -53,7 +55,18 @@ var allowList = map[string][]Workload{
 	corev1connect.AdminServiceSuspendOrganizationProcedure:          {Operator},
 	corev1connect.AdminServiceResumeOrganizationProcedure:           {Operator},
 	corev1connect.AdminServiceRestoreOrganizationProcedure:          {Operator},
+	corev1connect.AdminServiceSetOrganizationPlanProcedure:          {Operator},
 	corev1connect.AdminServiceSetDomainTrackingCertificateProcedure: {Operator},
+	corev1connect.AdminServiceGetOrganizationSettingsProcedure:      {Operator},
+	corev1connect.AdminServiceSetSettingOverrideProcedure:           {Operator},
+	corev1connect.AdminServiceClearSettingOverrideProcedure:         {Operator},
+	corev1connect.AdminServiceSetPlatformSettingProcedure:           {Operator},
+	corev1connect.AdminServiceListDomainDisputesProcedure:           {Operator},
+	corev1connect.AdminServiceGetDomainDisputeProcedure:             {Operator},
+	corev1connect.AdminServiceResolveDomainDisputeProcedure:         {Operator},
+	corev1connect.AdminServiceGrantCreditProcedure:                  {Operator},
+	corev1connect.AdminServiceReverseCreditEntryProcedure:           {Operator},
+	corev1connect.AdminServiceListOrganizationCreditLedgerProcedure: {Operator},
 
 	// AuditService
 	corev1connect.AuditServiceRecordEventProcedure: {API, MCP},
@@ -66,6 +79,25 @@ var allowList = map[string][]Workload{
 	corev1connect.CertificateServiceCompleteCertificateIssuanceProcedure: {APIEdge},
 	corev1connect.CertificateServiceFailCertificateIssuanceProcedure:     {APIEdge},
 	corev1connect.CertificateServiceListCertificateWorkProcedure:         {APIEdge},
+
+	// ContactService
+	corev1connect.ContactServiceUpsertContactProcedure:          {API, MCP},
+	corev1connect.ContactServiceGetContactProcedure:             {API, MCP},
+	corev1connect.ContactServiceListContactsProcedure:           {API, MCP},
+	corev1connect.ContactServiceDeleteContactProcedure:          {API},
+	corev1connect.ContactServiceIssueConfirmationTokenProcedure: {API},
+	corev1connect.ContactServiceRequestConfirmationProcedure:    {API},
+	corev1connect.ContactServiceExportContactProcedure:          {API},
+	corev1connect.ContactServiceEraseContactProcedure:           {API},
+	corev1connect.ContactServiceImportContactsProcedure:         {API},
+	corev1connect.ContactServiceGetImportJobProcedure:           {API},
+	corev1connect.ContactServiceUpsertAudienceProcedure:         {API},
+	corev1connect.ContactServiceGetAudienceProcedure:            {API, MCP},
+	corev1connect.ContactServiceListAudiencesProcedure:          {API, MCP},
+	corev1connect.ContactServiceDeleteAudienceProcedure:         {API},
+	corev1connect.ContactServiceAddAudienceMembersProcedure:     {API},
+	corev1connect.ContactServiceRemoveAudienceMembersProcedure:  {API},
+	corev1connect.ContactServicePreviewSegmentProcedure:         {API, MCP},
 
 	// CredentialService
 	corev1connect.CredentialServiceAuthenticateProcedure:        {API, MCP, SMTP},
@@ -97,10 +129,14 @@ var allowList = map[string][]Workload{
 	corev1connect.DomainServiceUpdateDomainProcedure: {API},
 	corev1connect.DomainServiceDeleteDomainProcedure: {API},
 	corev1connect.DomainServiceRotateDKIMProcedure:   {API, MCP},
+	// OpenDomainDispute: the REST API, concordctl (through the API) and the
+	// domains.dispute_open tool.
+	corev1connect.DomainServiceOpenDomainDisputeProcedure: {API, MCP},
 
 	// EdgeService
 	corev1connect.EdgeServiceCheckUnsubscribeTokenProcedure: {APIEdge},
 	corev1connect.EdgeServiceUnsubscribeProcedure:           {APIEdge},
+	corev1connect.EdgeServiceConfirmContactProcedure:        {APIEdge},
 	corev1connect.EdgeServiceGetMTASTSPolicyProcedure:       {APIEdge},
 	corev1connect.EdgeServiceGetMailClientConfigProcedure:   {APIEdge},
 	corev1connect.EdgeServiceRecordClickProcedure:           {APIEdge},
@@ -212,14 +248,68 @@ var allowList = map[string][]Workload{
 	// MailScanService
 	corev1connect.MailScanServiceScanMessageProcedure: {Operator},
 
+	// ScheduleService
+	corev1connect.ScheduleServiceCreateScheduleProcedure: {API, MCP},
+	corev1connect.ScheduleServiceGetScheduleProcedure:    {API},
+	corev1connect.ScheduleServiceListSchedulesProcedure:  {API, MCP},
+	corev1connect.ScheduleServicePauseScheduleProcedure:  {API},
+	corev1connect.ScheduleServiceResumeScheduleProcedure: {API},
+	corev1connect.ScheduleServiceCancelScheduleProcedure: {API, MCP},
+
+	// CampaignService. Agents may draft and read campaigns; sending one
+	// (schedule, pause, resume, cancel) is never reachable from a tool.
+	corev1connect.CampaignServiceCreateCampaignProcedure:   {API, MCP},
+	corev1connect.CampaignServiceGetCampaignProcedure:      {API, MCP},
+	corev1connect.CampaignServiceListCampaignsProcedure:    {API, MCP},
+	corev1connect.CampaignServiceUpdateCampaignProcedure:   {API},
+	corev1connect.CampaignServiceScheduleCampaignProcedure: {API},
+	corev1connect.CampaignServicePauseCampaignProcedure:    {API},
+	corev1connect.CampaignServiceResumeCampaignProcedure:   {API},
+	corev1connect.CampaignServiceCancelCampaignProcedure:   {API},
+
+	// SettingsService. Agents may read and change the organization's own
+	// values (settings.update asks the user to confirm a sensitive one);
+	// staff overrides are AdminService, never reachable from an adapter.
+	corev1connect.SettingsServiceListSettingsProcedure:  {API, MCP},
+	corev1connect.SettingsServiceGetSettingProcedure:    {API, MCP},
+	corev1connect.SettingsServiceUpdateSettingProcedure: {API, MCP},
+	corev1connect.SettingsServiceResetSettingProcedure:  {API, MCP},
+
+	// SchedulerService: concord-scheduler only. It leases due schedules under a
+	// fencing epoch and runs them; nothing else may name an epoch.
+	corev1connect.SchedulerServiceClaimDueSchedulesProcedure:  {Scheduler},
+	corev1connect.SchedulerServiceExecuteScheduleRunProcedure: {Scheduler},
+	corev1connect.SchedulerServiceRenewScheduleLeaseProcedure: {Scheduler},
+
 	// SuppressionService
 	corev1connect.SuppressionServiceCheckSuppressionProcedure:  {API, MCP},
 	corev1connect.SuppressionServiceAddSuppressionProcedure:    {API},
 	corev1connect.SuppressionServiceRemoveSuppressionProcedure: {API},
 	corev1connect.SuppressionServiceListSuppressionsProcedure:  {API},
 
+	// TemplateService
+	corev1connect.TemplateServiceUpsertTemplateProcedure:       {API},
+	corev1connect.TemplateServiceGetTemplateProcedure:          {API},
+	corev1connect.TemplateServiceListTemplatesProcedure:        {API},
+	corev1connect.TemplateServiceListTemplateVersionsProcedure: {API},
+	corev1connect.TemplateServicePreviewTemplateProcedure:      {API},
+	corev1connect.TemplateServiceValidateTemplateProcedure:     {API},
+	corev1connect.TemplateServicePublishVersionProcedure:       {API},
+	corev1connect.TemplateServiceDeleteTemplateProcedure:       {API},
+
+	// BillingService
+	corev1connect.BillingServiceCreateCheckoutSessionProcedure:       {API},
+	corev1connect.BillingServiceCreatePortalSessionProcedure:         {API},
+	corev1connect.BillingServiceCreateCreditCheckoutSessionProcedure: {API},
+	corev1connect.AdminServiceSyncBillingPaymentMethodsProcedure:     {Operator},
+	corev1connect.EdgeServiceHandleBillingWebhookProcedure:           {APIEdge},
+	// CreditService: the read-only ledger; an agent may read the balance,
+	// nothing writes through it (gifts and reversals are AdminService).
+	corev1connect.CreditServiceGetCreditsProcedure:       {API, MCP},
+	corev1connect.CreditServiceListCreditLedgerProcedure: {API, MCP},
 	// UsageService
-	corev1connect.UsageServiceGetUsageProcedure: {API, MCP},
+	corev1connect.UsageServiceGetUsageProcedure:      {API, MCP},
+	corev1connect.UsageServiceGetPlanLimitsProcedure: {API, MCP},
 
 	// WebhookService
 	corev1connect.WebhookServiceCreateWebhookEndpointProcedure: {API},

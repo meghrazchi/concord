@@ -30,6 +30,12 @@ type SendRequest struct {
 	// ErrTrackingNotReady) or switches it off (false). Nil follows the
 	// stream: a message from the transactional endpoint is not tracked.
 	Tracking *bool `json:"tracking,omitempty"`
+	// TemplateSlug sends the published version of a template instead of
+	// Subject, Text and HTML (leave those empty). Variables fill its
+	// placeholders; a missing required one fails with
+	// ErrTemplateVariableMissing.
+	TemplateSlug string         `json:"template_slug,omitempty"`
+	Variables    map[string]any `json:"variables,omitempty"`
 }
 
 // LintRequest is a draft to lint (Client.Lint). Recipients are optional.
@@ -163,6 +169,14 @@ type Domain struct {
 	// (empty when not set); see Client.SetDomainBIMI.
 	BIMILogoURL        string `json:"bimi_logo_url"`
 	BIMICertificateURL string `json:"bimi_certificate_url"`
+	// OwnershipInherited is whether a verified parent domain of your
+	// organization satisfies the ownership record (setting
+	// domains.inherit_parent_ownership); the other records are still needed.
+	OwnershipInherited bool `json:"ownership_inherited"`
+	// PausedReason is "ownership_lost" when Concord paused the domain because
+	// its ownership record was missing for 72 hours; resume it once the
+	// record is back. Empty otherwise.
+	PausedReason string `json:"paused_reason"`
 }
 
 // UnmarshalJSON accepts either a full domain object or a bare domain name

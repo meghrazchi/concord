@@ -89,6 +89,25 @@ type state struct {
 
 	// inbox is the inbox desired state (inbox.go).
 	inbox inboxTables
+
+	// sched holds the schedules and their time-zone slots (schedules.go).
+	sched scheduleTables
+	// campaignRows holds the campaigns and their recorded outcomes
+	// (campaigns.go).
+	campaignRows campaignTables
+	// contactTables are the contacts, audiences and import jobs
+	// (contacts.go).
+	contactTables
+	// templates holds the templates and their versions (templates.go).
+	templates templateTables
+	// billing holds the billing export ledger and customers (billing.go).
+	billing billingTables
+	// settings holds the settings catalog's values (settings.go).
+	settings settingTables
+	// claims holds the domain claims and disputes (claims.go).
+	claims claimTables
+	// credits holds the credit ledger (credits.go).
+	credits creditTables
 }
 
 type supKey struct {
@@ -134,6 +153,14 @@ func newState() *state {
 		feedback:        map[model.UUID]*feedbackEntry{},
 		feedbackKeys:    map[feedbackKey]model.UUID{},
 		inbox:           newInboxTables(),
+		sched:           newScheduleTables(),
+		campaignRows:    newCampaignTables(),
+		contactTables:   newContactTables(),
+		templates:       newTemplateTables(),
+		billing:         newBillingTables(),
+		settings:        newSettingTables(),
+		claims:          newClaimTables(),
+		credits:         newCreditTables(),
 	}
 }
 
@@ -194,6 +221,9 @@ var (
 	_ ports.RetentionStore     = (*Store)(nil)
 	_ ports.FeedbackStore      = (*Store)(nil)
 	_ ports.InboxStore         = (*Store)(nil)
+	_ ports.ScheduleStore      = (*Store)(nil)
+	_ ports.ContactStore       = (*Store)(nil)
+	_ ports.TemplateStore      = (*Store)(nil)
 	_ ports.EgressStore        = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
@@ -213,7 +243,8 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
-		Retention: s, Feedback: s, Inbox: s, OrganizationPurge: s,
+		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, Campaigns: s, OrganizationPurge: s,
+		Billing: s, Settings: s, Disputes: s, Credits: s,
 	}
 }
 

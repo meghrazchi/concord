@@ -27,6 +27,9 @@ type recorded struct {
 	auth   string
 	reqID  string
 	msg    proto.Message
+	// session and org are the console session and organization the adapter
+	// forwarded (X-Concord-Session, X-Concord-Org).
+	session, org string
 }
 
 // fakeCore implements every core service the REST adapter calls.
@@ -37,10 +40,17 @@ type fakeCore struct {
 	corev1connect.UnimplementedCredentialServiceHandler
 	corev1connect.UnimplementedWebhookServiceHandler
 	corev1connect.UnimplementedUsageServiceHandler
+	corev1connect.UnimplementedBillingServiceHandler
+	corev1connect.UnimplementedCreditServiceHandler
 	corev1connect.UnimplementedReputationServiceHandler
 	corev1connect.UnimplementedDNSProviderServiceHandler
 	corev1connect.UnimplementedFeedbackServiceHandler
 	corev1connect.UnimplementedInboxServiceHandler
+	corev1connect.UnimplementedScheduleServiceHandler
+	corev1connect.UnimplementedCampaignServiceHandler
+	corev1connect.UnimplementedSettingsServiceHandler
+	corev1connect.UnimplementedContactServiceHandler
+	corev1connect.UnimplementedTemplateServiceHandler
 
 	mu    sync.Mutex
 	calls []recorded
@@ -53,7 +63,7 @@ type fakeCore struct {
 func (f *fakeCore) record(method string, h http.Header, msg proto.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, recorded{method, h.Get("Authorization"), h.Get("X-Request-Id"), msg})
+	f.calls = append(f.calls, recorded{method, h.Get("Authorization"), h.Get("X-Request-Id"), msg, h.Get("X-Concord-Session"), h.Get("X-Concord-Org")})
 	return f.fail
 }
 
@@ -205,6 +215,18 @@ func (f *fakeCore) RotateDKIM(_ context.Context, r *connect.Request[corev1.Rotat
 	}), nil
 }
 
+func (f *fakeCore) OpenDomainDispute(_ context.Context, r *connect.Request[corev1.OpenDomainDisputeRequest]) (*connect.Response[corev1.OpenDomainDisputeResponse], error) {
+	if err := f.record("OpenDomainDispute", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.OpenDomainDisputeResponse{
+		Dispute: &corev1.DomainDispute{
+			Id: "dsp_1", Name: r.Msg.GetName(), Status: corev1.DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_OPEN, CreateTime: timestamppb.New(fixedTime),
+		},
+		Record: testRecord(),
+	}), nil
+}
+
 func (f *fakeCore) CheckSuppression(_ context.Context, r *connect.Request[corev1.CheckSuppressionRequest]) (*connect.Response[corev1.CheckSuppressionResponse], error) {
 	if err := f.record("CheckSuppression", r.Header(), r.Msg); err != nil {
 		return nil, err
@@ -328,10 +350,17 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewBillingServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewCreditServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewInboxServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewScheduleServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewCampaignServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewSettingsServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewContactServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewTemplateServiceHandler(core) },
 	} {
 		p, h := mount()
 		mux.Handle(p, h)
@@ -354,6 +383,20 @@ func newAPI(t *testing.T, mutate func(*httpapi.Options)) (*httpapi.API, *fakeCor
 		t.Fatal(err)
 	}
 	return api, f
+}
+
+func (f *fakeCore) CreateCheckoutSession(_ context.Context, r *connect.Request[corev1.CreateCheckoutSessionRequest]) (*connect.Response[corev1.CreateCheckoutSessionResponse], error) {
+	if err := f.record("CreateCheckoutSession", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.CreateCheckoutSessionResponse{Url: "https://pay.example/checkout/" + r.Msg.GetPlan()}), nil
+}
+
+func (f *fakeCore) CreatePortalSession(_ context.Context, r *connect.Request[corev1.CreatePortalSessionRequest]) (*connect.Response[corev1.CreatePortalSessionResponse], error) {
+	if err := f.record("CreatePortalSession", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.CreatePortalSessionResponse{Url: "https://pay.example/portal"}), nil
 }
 
 func (f *fakeCore) GetUsage(_ context.Context, r *connect.Request[corev1.GetUsageRequest]) (*connect.Response[corev1.GetUsageResponse], error) {

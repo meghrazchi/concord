@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Agent tools | Concord developer documentation</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to the content</a>
+<header class="site-header">
+<nav aria-label="Primary">
+<a class="brand" href="../index.html">Concord developers</a>
+<a href="../index.html">Home</a>
+<a href="../rest/index.html">REST API</a>
+<a href="../rpc/index.html">ConnectRPC</a>
+<a href="index.html" aria-current="page">Agent tools</a>
+<a href="../errors.html">Errors</a>
+<a href="../guides/index.html">Guides</a>
+</nav>
+</header>
+<main id="content">
+<h1>Agent tools</h1><p>The tool registry is the single list of what an AI agent can do through Concord. The same tools are served over MCP (Streamable HTTP and stdio) and as REST tool-calling definitions in Anthropic and OpenAI formats. A tool is visible only to a key that holds its scope.</p><h2>Risk classes</h2><div class="table-scroll"><table><caption>Risk classes</caption><thead><tr><th scope="col">Risk</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>read</code></td><td>Only reads state; runs freely within its scope.</td></tr><tr><td><code>write</code></td><td>Changes state but never sends mail; idempotent.</td></tr><tr><td><code>send</code></td><td>Sends mail. Budgeted per token, confirmation needed above the recipient threshold, refused when the audit record cannot be written.</td></tr></tbody></table></div><h2>Tools</h2><div class="table-scroll"><table><caption>All tools</caption><thead><tr><th scope="col">Tool</th><th scope="col">Scope</th><th scope="col">Risk</th><th scope="col">Summary</th></tr></thead><tbody><tr><td><a href="other.html#tool-other.write"><code>other.write</code></a></td><td><code>other:write</code></td><td>write</td><td>Writes.</td></tr><tr><td><a href="things.html#tool-things.list"><code>things.list</code></a></td><td><code>thing:read</code></td><td>read</td><td>Lists things.</td></tr><tr><td><a href="things.html#tool-things.send_one"><code>things.send_one</code></a></td><td><code>thing:send</code></td><td>send</td><td>Sends a thing.</td></tr></tbody></table></div><h2>Scopes</h2><div class="table-scroll"><table><caption>Scopes the tools require</caption><thead><tr><th scope="col">Scope</th><th scope="col">Tools</th></tr></thead><tbody><tr><td><code>other:write</code></td><td>1</td></tr><tr><td><code>thing:read</code></td><td>1</td></tr><tr><td><code>thing:send</code></td><td>1</td></tr></tbody></table></div>
+</main>
+<footer class="site-footer">
+<p>Concord developer documentation, version 1.2.3. Generated from the OpenAPI contract, the protobuf contracts and the tool registry.</p>
+</footer>
+</body>
+</html>

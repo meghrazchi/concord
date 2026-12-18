@@ -208,6 +208,9 @@ func rateLimit(cfg RateLimit, now func() time.Time, next http.Handler) http.Hand
 // credentialKey returns the bucket key for a well-formed bearer token. The
 // secret is only hashed, never stored.
 func credentialKey(r *http.Request) (string, bool) {
+	if cred, ok := sessionCredentialFrom(r.Context()); ok {
+		return sessionBucketKey(cred), true
+	}
 	tok, err := authn.BearerToken(r.Header)
 	if err != nil {
 		return "", false
@@ -224,11 +227,16 @@ func credentialKey(r *http.Request) (string, bool) {
 	return "key:" + authn.Prefix(kind, id) + ":" + hex.EncodeToString(sum[:8]), true
 }
 
-// bodyLimit caps the request body.
+// bodyLimit caps the request body. A contact import carries a whole CSV
+// file, so that one path has its own larger cap.
 func bodyLimit(limit int64, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.Body != http.NoBody {
-			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			capBytes := limit
+			if r.URL.Path == contactImportPath {
+				capBytes = max(limit, MaxContactImportBytes)
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, capBytes)
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -90,6 +90,11 @@ type OrganizationStore interface {
 	// Restoring an organization with no pending deletion changes nothing.
 	// Errors: ErrNotFound.
 	RestoreOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+	// SetOrganizationPlan assigns the plan named plan (a plan of the
+	// internal/core/plan catalog; the caller validates the name) and returns
+	// the organization. Errors: ErrNotFound; ErrInvalid for an empty name or
+	// one longer than model.MaxPlanNameLen.
+	SetOrganizationPlan(ctx context.Context, id model.OrgID, plan string) (model.Organization, error)
 }
 
 // MaxOrganizationPurgeBatch bounds the organizations one
@@ -262,6 +267,68 @@ type DomainStore interface {
 	// ErrConflict when the claim no longer holds (another reconciler took
 	// the domain over); ErrInvalid when a time is zero or Failures < 0.
 	ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id model.DomainID, s model.DomainCheckSchedule) error
+	// SetOwnershipMissingSince records when the ownership record of the
+	// domain was first found missing; the zero time clears it. It returns
+	// the domain. Errors: ErrNotFound.
+	SetOwnershipMissingSince(ctx context.Context, orgID model.OrgID, id model.DomainID, since time.Time) (model.Domain, error)
+	// PauseDomain sets the status to paused with reason (for example
+	// model.PausedOwnershipLost) and returns the domain. UpdateDomainStatus
+	// to any other status, or to paused without a reason, clears the reason.
+	// Errors: ErrNotFound; ErrInvalid for an empty or over-long reason.
+	PauseDomain(ctx context.Context, orgID model.OrgID, id model.DomainID, reason string) (model.Domain, error)
+	// ListUnverifiedDomains returns up to limit domains, oldest first, that
+	// never became active (VerifiedAt zero), are not suspended and were
+	// created before cutoff. It only reads, spans every organization
+	// (inside InTenantTx it only sees that organization's domains) and
+	// serves the release job, a platform worker. Errors: ErrInvalid for
+	// limit <= 0 or a zero cutoff.
+	ListUnverifiedDomains(ctx context.Context, cutoff time.Time, limit int) ([]model.DomainRef, error)
+	// CreateDomainClaim stores claim for its organization. Errors:
+	// ErrNotFound when the organization does not exist; ErrConflict when the
+	// organization already has a claim on the name; ErrInvalid for an empty
+	// field, a zero time or ExpiresAt not after CreatedAt.
+	CreateDomainClaim(ctx context.Context, orgID model.OrgID, claim model.DomainClaim) error
+	// GetDomainClaim returns orgID's claim by ID. Errors: ErrNotFound.
+	GetDomainClaim(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.DomainClaim, error)
+	// GetDomainClaimByName returns orgID's claim on the normalized name.
+	// Errors: ErrNotFound.
+	GetDomainClaimByName(ctx context.Context, orgID model.OrgID, name string) (model.DomainClaim, error)
+	// DeleteDomainClaim removes orgID's claim. Errors: ErrNotFound.
+	DeleteDomainClaim(ctx context.Context, orgID model.OrgID, id model.DomainID) error
+	// ExpireDomainClaims deletes up to limit claims whose ExpiresAt is at or
+	// before now, across every organization (inside InTenantTx: that
+	// organization's), and returns how many it deleted. It serves the
+	// release job, a platform worker. Errors: ErrInvalid for limit <= 0 or
+	// a zero now.
+	ExpireDomainClaims(ctx context.Context, now time.Time, limit int) (int, error)
+}
+
+// DomainDisputeStore keeps domain disputes. A dispute lives in the tenant of
+// the organization that opened it; the staff reads (GetDomainDispute,
+// ListDomainDisputes) span every organization and serve the staff console, a
+// platform caller. The contract suite is porttest.RunDomainDisputeStoreSuite.
+type DomainDisputeStore interface {
+	// CreateDomainDispute stores dispute (status open) for its organization.
+	// Errors: ErrNotFound when the organization does not exist; ErrConflict
+	// when the organization already has an open dispute on the name;
+	// ErrInvalid for an empty field, an over-long contact or a zero time.
+	CreateDomainDispute(ctx context.Context, orgID model.OrgID, dispute model.DomainDispute) error
+	// GetOpenDomainDisputeByName returns orgID's open dispute on the
+	// normalized name. Errors: ErrNotFound.
+	GetOpenDomainDisputeByName(ctx context.Context, orgID model.OrgID, name string) (model.DomainDispute, error)
+	// CountOpenDomainDisputes returns how many open disputes orgID has.
+	CountOpenDomainDisputes(ctx context.Context, orgID model.OrgID) (int, error)
+	// ResolveDomainDispute records the decision on orgID's open dispute and
+	// returns it. Errors: ErrNotFound when it does not exist or is already
+	// resolved; ErrInvalid when resolution is incomplete.
+	ResolveDomainDispute(ctx context.Context, orgID model.OrgID, id model.DisputeID, resolution model.DisputeResolution) (model.DomainDispute, error)
+	// GetDomainDispute returns one dispute whichever organization opened it
+	// (inside InTenantTx: that organization's). Errors: ErrNotFound.
+	GetDomainDispute(ctx context.Context, id model.DisputeID) (model.DomainDispute, error)
+	// ListDomainDisputes returns the disputes of q.Status (all when empty)
+	// across every organization, oldest first, after q.After. Errors:
+	// ErrInvalid when q is invalid.
+	ListDomainDisputes(ctx context.Context, q model.DomainDisputeQuery) ([]model.DomainDispute, error)
 }
 
 // DomainEvents receives the status transitions of sending domains (pending
@@ -274,6 +341,10 @@ type DomainStore interface {
 type DomainEvents interface {
 	// DomainStatusChanged reports one transition.
 	DomainStatusChanged(ctx context.Context, tx Stores, change model.DomainStatusChange) error
+	// DomainEnded reports a domain that left its organization without that
+	// organization deleting it (released, taken over or transferred), in the
+	// transaction that removed it.
+	DomainEnded(ctx context.Context, tx Stores, end model.DomainEnd) error
 }
 
 // ReputationEvents receives circuit-breaker transitions
@@ -337,6 +408,106 @@ type SuppressionStore interface {
 	// RemoveGlobalSuppression deletes the platform-wide entry for email.
 	// Errors: ErrNotFound.
 	RemoveGlobalSuppression(ctx context.Context, email string) error
+}
+
+// MaxContactUpsertBatch bounds one UpsertContacts call.
+const MaxContactUpsertBatch = model.MaxContactBatch
+
+// ContactStore persists marketing contacts, audiences and import jobs
+// (PLAN.md §3 block 14: contacts, audiences, audience_members; the import
+// jobs table is an addition). Contacts are personal data: an address,
+// attributes and the consent provenance. Addresses compare
+// case-insensitively (citext); callers pass model.NormalizeEmail output.
+// Every method is scoped to one organization.
+type ContactStore interface {
+	// UpsertContacts creates or updates contacts by address in one atomic
+	// step and returns the stored contacts in input order. An existing
+	// contact keeps its ID, status, double opt-in time and creation time;
+	// its attributes, timezone and consent provenance are replaced. A new
+	// contact takes the input's ID and status. Duplicate addresses in one
+	// call are ErrInvalid. Errors: ErrNotFound when the organization does
+	// not exist; ErrInvalid for an empty or oversized batch (at most
+	// MaxContactUpsertBatch), an empty address, ID, unknown status, a zero
+	// time, or a consent source or time missing.
+	UpsertContacts(ctx context.Context, orgID model.OrgID, contacts []model.ContactUpsert) ([]model.ContactUpsertResult, error)
+	// GetContact returns the contact. Errors: ErrNotFound.
+	GetContact(ctx context.Context, orgID model.OrgID, id model.ContactID) (model.Contact, error)
+	// FindContactByEmail returns the contact with the address. Errors:
+	// ErrNotFound.
+	FindContactByEmail(ctx context.Context, orgID model.OrgID, email string) (model.Contact, error)
+	// ListContacts returns the contacts matching filter, newest first
+	// (by creation time, then ID). Errors: ErrNotFound when the filter
+	// names an audience that does not exist; ErrInvalid for an invalid
+	// segment or status, or a malformed cursor.
+	ListContacts(ctx context.Context, orgID model.OrgID, filter model.ContactFilter, page model.PageRequest) (model.Page[model.Contact], error)
+	// CountContacts returns how many contacts match filter. Errors as
+	// ListContacts.
+	CountContacts(ctx context.Context, orgID model.OrgID, filter model.ContactFilter) (int, error)
+	// SetContactStatus moves a contact to another status when
+	// model.ContactStatus.CanTransition allows it, in one conditional
+	// update: concurrent changes never skip a rule. Changing to the current
+	// status succeeds and writes nothing but the optional confirmation and
+	// consent. Errors: ErrNotFound; ErrConflict when the move is not
+	// allowed; ErrInvalid for an unknown status or a zero time.
+	SetContactStatus(ctx context.Context, orgID model.OrgID, id model.ContactID, change model.ContactStatusChange) (model.Contact, error)
+	// SetContactStatusByEmail is SetContactStatus for the address of a
+	// delivery event (unsubscribe, bounce, complaint). It reports whether
+	// a contact changed: an unknown address, a move the rules forbid (for
+	// example from complained) and a contact already in the status are all
+	// (false, nil).
+	SetContactStatusByEmail(ctx context.Context, orgID model.OrgID, email string, to model.ContactStatus, at time.Time) (bool, error)
+	// DeleteContact deletes the contact and its audience memberships.
+	// Errors: ErrNotFound.
+	DeleteContact(ctx context.Context, orgID model.OrgID, id model.ContactID) error
+	// DeleteContactByEmail is DeleteContact for an address (erasure
+	// requests); it reports whether a contact existed.
+	DeleteContactByEmail(ctx context.Context, orgID model.OrgID, email string) (bool, error)
+
+	// CreateAudience stores a. Errors: ErrNotFound when the organization
+	// does not exist; ErrConflict when the ID or the name exists; ErrInvalid
+	// when a.Validate fails or a time is zero.
+	CreateAudience(ctx context.Context, orgID model.OrgID, a model.Audience) error
+	// UpdateAudience renames an audience and replaces the filter of a
+	// segment; the kind never changes. Errors: ErrNotFound; ErrConflict
+	// when the name exists; ErrInvalid.
+	UpdateAudience(ctx context.Context, orgID model.OrgID, a model.Audience) (model.Audience, error)
+	// GetAudience returns the audience. Errors: ErrNotFound.
+	GetAudience(ctx context.Context, orgID model.OrgID, id model.AudienceID) (model.Audience, error)
+	// ListAudiences returns the audiences, newest first.
+	ListAudiences(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Audience], error)
+	// DeleteAudience deletes the audience and its memberships; the contacts
+	// stay. Errors: ErrNotFound.
+	DeleteAudience(ctx context.Context, orgID model.OrgID, id model.AudienceID) error
+	// AddAudienceMembers adds contacts to a static audience and returns how
+	// many were new (contacts already members are skipped). Errors:
+	// ErrNotFound when the audience or any contact does not exist in the
+	// organization (nothing is added); ErrInvalid for a segment audience, an
+	// empty list or more than model.MaxAudienceMembersPerCall contacts.
+	AddAudienceMembers(ctx context.Context, orgID model.OrgID, id model.AudienceID, contacts []model.ContactID, at time.Time) (int, error)
+	// RemoveAudienceMembers removes contacts from a static audience and
+	// returns how many were members. Errors: ErrNotFound for the audience;
+	// ErrInvalid as AddAudienceMembers.
+	RemoveAudienceMembers(ctx context.Context, orgID model.OrgID, id model.AudienceID, contacts []model.ContactID) (int, error)
+
+	// CreateImportJob stores a queued import job (due at job.CreatedAt).
+	// Errors: ErrNotFound when the organization does not exist; ErrConflict
+	// when the ID exists; ErrInvalid.
+	CreateImportJob(ctx context.Context, orgID model.OrgID, job model.ImportJob) error
+	// GetImportJob returns the job. Errors: ErrNotFound.
+	GetImportJob(ctx context.Context, orgID model.OrgID, id model.ImportJobID) (model.ImportJob, error)
+	// ClaimImportJobs leases up to limit jobs that are queued or whose lease
+	// has ended at now, oldest lease first: it counts the attempt, marks
+	// them running and sets the lease to now+lease. It serves the import
+	// runner, a platform worker, and spans every organization (inside
+	// InTenantTx it only sees that organization's jobs). Errors: ErrInvalid
+	// for limit <= 0 or lease <= 0.
+	ClaimImportJobs(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]model.ImportJob, error)
+	// SaveImportJob writes the progress or the outcome of a claimed job
+	// (status, counts, errors, failure code, finish time and the lease), but
+	// only while job.Attempts still equals the stored attempts: a runner
+	// whose claim was lost changes nothing. Errors: ErrNotFound when the job
+	// does not exist or the claim was lost.
+	SaveImportJob(ctx context.Context, orgID model.OrgID, job model.ImportJob) error
 }
 
 // MessageStore is the message ledger and event timeline.
@@ -724,6 +895,13 @@ type InboxStore interface {
 	// ErrConflict when the ID or the address is taken; ErrNotFound when the
 	// domain is not orgID's; ErrInvalid.
 	CreateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) error
+	// LockMailboxCreation serializes the mailbox creates of the organization
+	// until the transaction ends, so a CountMailboxes before CreateMailbox
+	// cannot go stale (mailboxes.max_count). Call it before counting.
+	LockMailboxCreation(ctx context.Context, orgID model.OrgID) error
+	// CountMailboxes returns the number of mailboxes of the organization,
+	// across its domains (ADR-032: mailboxes.max_count).
+	CountMailboxes(ctx context.Context, orgID model.OrgID) (int, error)
 	// GetMailbox returns a mailbox of a domain. Errors: ErrNotFound.
 	GetMailbox(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.MailboxID) (model.Mailbox, error)
 	// GetMailboxByLocalPart returns the mailbox with a canonical local part.
@@ -928,9 +1106,80 @@ type Stores struct {
 	Retention    RetentionStore
 	Feedback     FeedbackStore
 	Inbox        InboxStore
+	// Schedules keeps schedules and their fenced claims.
+	Schedules ScheduleStore
+	// Contacts keeps the marketing contacts, audiences and import jobs.
+	Contacts  ContactStore
+	Templates TemplateStore
+	// Campaigns keeps campaigns and the progress of their fan-out.
+	Campaigns CampaignStore
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore
+	// Billing keeps the billing export ledger and the provider customers.
+	Billing BillingStore
+	// Settings keeps the values of the settings catalog (ADR-032).
+	Settings SettingsStore
+	// Disputes keeps the domain disputes of the organization.
+	Disputes DomainDisputeStore
+	// Credits keeps the organization's append-only credit ledger.
+	Credits CreditStore
+}
+
+// BillingStore is the billing export ledger and the provider customer
+// references (ADR-027). The ledger is what makes the export exactly-once in
+// effect: a revision of a day is recorded once, however often it is
+// reported. The contract suite is porttest.RunBillingStoreSuite.
+type BillingStore interface {
+	// ListBillingBalances returns, across every organization (inside a
+	// tenant transaction: only that tenant), the days in filter with the
+	// usage record's recipients accepted next to what the ledger holds,
+	// ordered by organization, then day, after the filter's cursor.
+	// Errors: ErrInvalid when filter is invalid.
+	ListBillingBalances(ctx context.Context, filter model.BillingBalanceFilter) ([]model.BillingBalance, error)
+	// RecordBillingExport records one reported revision of orgID's day. It
+	// reports whether the row is new: false means this revision (or this
+	// idempotency key) was already recorded and nothing changed. Errors:
+	// ErrInvalid when export is invalid; ErrNotFound for another tenant.
+	RecordBillingExport(ctx context.Context, orgID model.OrgID, export model.BillingExport) (recorded bool, err error)
+	// GetBillingCustomer returns the provider reference of orgID. Errors:
+	// ErrNotFound when none is stored.
+	GetBillingCustomer(ctx context.Context, orgID model.OrgID) (string, error)
+	// SetBillingCustomer stores or replaces the provider reference. Errors:
+	// ErrInvalid for an empty reference or provider; ErrNotFound.
+	SetBillingCustomer(ctx context.Context, orgID model.OrgID, customerRef, provider string, at time.Time) error
+	// FindBillingCustomerOrg returns the organization whose customer at
+	// provider has reference customerRef (a webhook names only the
+	// customer). It reads across tenants through a SECURITY DEFINER
+	// function and answers only an exact match; another tenant's customer is
+	// never reachable by a guess. Errors: ErrNotFound when no organization
+	// has the customer, ErrInvalid for an empty argument.
+	FindBillingCustomerOrg(ctx context.Context, provider, customerRef string) (model.OrgID, error)
+	// GetBillingPaymentState returns the payment state of orgID. Errors:
+	// ErrNotFound when the organization has none (its payments are fine).
+	GetBillingPaymentState(ctx context.Context, orgID model.OrgID) (model.BillingPaymentState, error)
+	// PutBillingPaymentState stores or replaces the payment state. Errors:
+	// ErrInvalid for an invalid state; ErrNotFound for another tenant.
+	PutBillingPaymentState(ctx context.Context, orgID model.OrgID, state model.BillingPaymentState) error
+	// DeleteBillingPaymentState removes the state, so the organization's
+	// payments count as fine; removing none succeeds.
+	DeleteBillingPaymentState(ctx context.Context, orgID model.OrgID) error
+	// ListBillingPaymentStates returns, across every organization (inside a
+	// tenant transaction: only that tenant), the states with status
+	// (PaymentStateGrace or PaymentStateRestricted), ordered by
+	// organization, after afterOrg. Errors: ErrInvalid for an unknown status
+	// or a limit outside 1 to MaxBillingBalancePage.
+	ListBillingPaymentStates(ctx context.Context, status string, afterOrg model.OrgID, limit int) ([]model.BillingPaymentState, error)
+	// RecordBillingEvent remembers a provider webhook event ID, for replay
+	// protection, and reports whether it is new. The ID is opaque and no
+	// tenant owns it, so this is a platform call. Errors: ErrInvalid for an
+	// empty argument.
+	RecordBillingEvent(ctx context.Context, provider, eventID string, receivedAt time.Time) (isNew bool, err error)
+	// HasBillingEvent reports whether the event ID was recorded.
+	HasBillingEvent(ctx context.Context, provider, eventID string) (bool, error)
+	// PruneBillingEvents forgets the event IDs recorded before the given
+	// time and returns how many it removed.
+	PruneBillingEvents(ctx context.Context, before time.Time) (int64, error)
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -948,7 +1197,8 @@ type Transactor interface {
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
 	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries,
 	// UsageStore.MeterUsage, RetentionStore.ListPurgeableBodies,
-	// DomainStore.ClaimDomainChecks and DomainStore.ListDKIMRotationDue)
+	// DomainStore.ClaimDomainChecks, DomainStore.ListDKIMRotationDue and
+	// ScheduleStore.ClaimDueSchedules)
 	// only see
 	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores
@@ -1393,4 +1643,62 @@ type ContentScorer interface {
 type IDGenerator interface {
 	// NewUUID returns a new UUIDv7. Errors only when randomness is unavailable.
 	NewUUID() (model.UUID, error)
+}
+
+// CreditStore is the append-only credit ledger of ADR-027 (credits and gift
+// credits). Rows are only inserted: the application role holds INSERT and
+// SELECT and a trigger rejects UPDATE, DELETE and TRUNCATE for every role.
+// The balance is derived from the ledger, and each append computes
+// balance_after under a per-organization lock, so concurrent appends never
+// lose an amount. Every write is idempotent on the entry's idempotency key
+// (unique per organization): a repeated key returns the first entry and
+// changes nothing. The rows outlive the organization (financial records,
+// docs/COMPLIANCE.md section 3). The contract suite is
+// porttest.RunCreditStoreSuite.
+type CreditStore interface {
+	// AppendCreditEntry appends a gift, purchase or usage entry (Validate
+	// passes; Seq, BalanceAfter and an empty Currency are filled in) and
+	// returns it with appended true. A repeated IdempotencyKey returns the
+	// first entry with appended false, and ErrIdempotencyConflict when the
+	// repeat names another kind or amount. The currency is the ledger's: an
+	// entry in another one is ErrInvalid. A usage entry that would take the
+	// balance below zero is ErrInvalid.
+	AppendCreditEntry(ctx context.Context, orgID model.OrgID, entry model.CreditEntry) (model.CreditEntry, bool, error)
+	// ReverseCreditEntry appends the reversal of entry.Reverses and returns
+	// it. The reversal's amount is the opposite of the original's (any
+	// Amount of entry is ignored). Errors: ErrNotFound for an unknown
+	// original; CREDIT_ENTRY_NOT_REVERSIBLE (model.Reject) when the original
+	// is a reversal, an expiry or a usage entry, was reversed already, or
+	// is a gift that expired; the idempotency rules of AppendCreditEntry.
+	ReverseCreditEntry(ctx context.Context, orgID model.OrgID, entry model.CreditEntry) (model.CreditEntry, bool, error)
+	// ExpireCreditGift appends the expiry entry of a gift whose expiry has
+	// passed at now: what is left of the gift, capped by the balance, so
+	// credit already used is not taken back. Expiring a gift twice appends
+	// one entry (appended false the second time). Errors: ErrNotFound for
+	// an unknown gift; ErrInvalid for a gift without an expiry or one that
+	// has not passed.
+	ExpireCreditGift(ctx context.Context, orgID model.OrgID, giftID, entryID model.CreditEntryID, now time.Time) (model.CreditEntry, bool, error)
+	// GetCreditEntry returns one entry. Errors: ErrNotFound.
+	GetCreditEntry(ctx context.Context, orgID model.OrgID, id model.CreditEntryID) (model.CreditEntry, error)
+	// GetCreditEntryByKey returns the entry written under an idempotency
+	// key (the purchase of a payment, the expiry of a gift). Errors:
+	// ErrNotFound.
+	GetCreditEntryByKey(ctx context.Context, orgID model.OrgID, key string) (model.CreditEntry, error)
+	// CreditBalance returns the balance derived from the ledger.
+	CreditBalance(ctx context.Context, orgID model.OrgID) (model.CreditBalance, error)
+	// ListCreditEntries lists the ledger newest first.
+	ListCreditEntries(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.CreditEntry], error)
+	// NextCreditExpiry returns the soonest expiry after now of a gift that
+	// has not expired or been reversed; the zero value when there is none.
+	NextCreditExpiry(ctx context.Context, orgID model.OrgID, now time.Time) (model.ExpiringCredit, error)
+	// ListExpiredCreditGifts returns, across every organization (inside a
+	// tenant transaction: that organization only), the gifts that expired
+	// by now and have no expiry entry, ordered by organization and entry
+	// after the given position (zero for the first page).
+	ListExpiredCreditGifts(ctx context.Context, now time.Time, after model.ExpirableGift, limit int) ([]model.ExpirableGift, error)
+	// CheckCreditLedgers verifies, across every organization, that the last
+	// balance_after of each ledger equals the sum of its amounts, and that
+	// every grant and reversal by staff has its audit row. It returns at
+	// most limit offenders of each kind.
+	CheckCreditLedgers(ctx context.Context, limit int) (model.CreditCheck, error)
 }

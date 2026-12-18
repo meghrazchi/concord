@@ -38,6 +38,9 @@ const (
 	EdgeServiceCheckUnsubscribeTokenProcedure = "/concord.core.v1.EdgeService/CheckUnsubscribeToken"
 	// EdgeServiceUnsubscribeProcedure is the fully-qualified name of the EdgeService's Unsubscribe RPC.
 	EdgeServiceUnsubscribeProcedure = "/concord.core.v1.EdgeService/Unsubscribe"
+	// EdgeServiceConfirmContactProcedure is the fully-qualified name of the EdgeService's
+	// ConfirmContact RPC.
+	EdgeServiceConfirmContactProcedure = "/concord.core.v1.EdgeService/ConfirmContact"
 	// EdgeServiceGetMTASTSPolicyProcedure is the fully-qualified name of the EdgeService's
 	// GetMTASTSPolicy RPC.
 	EdgeServiceGetMTASTSPolicyProcedure = "/concord.core.v1.EdgeService/GetMTASTSPolicy"
@@ -48,6 +51,9 @@ const (
 	EdgeServiceRecordClickProcedure = "/concord.core.v1.EdgeService/RecordClick"
 	// EdgeServiceRecordOpenProcedure is the fully-qualified name of the EdgeService's RecordOpen RPC.
 	EdgeServiceRecordOpenProcedure = "/concord.core.v1.EdgeService/RecordOpen"
+	// EdgeServiceHandleBillingWebhookProcedure is the fully-qualified name of the EdgeService's
+	// HandleBillingWebhook RPC.
+	EdgeServiceHandleBillingWebhookProcedure = "/concord.core.v1.EdgeService/HandleBillingWebhook"
 )
 
 // EdgeServiceClient is a client for the concord.core.v1.EdgeService service.
@@ -67,6 +73,16 @@ type EdgeServiceClient interface {
 	// longer exists (the same answer as for a forged token); UNAUTHENTICATED
 	// without the edge token; UNAVAILABLE when the store is down (retry).
 	Unsubscribe(context.Context, *connect.Request[v1.UnsubscribeRequest]) (*connect.Response[v1.UnsubscribeResponse], error)
+	// ConfirmContact completes the double opt-in of the contact a confirmation
+	// token names (the POST of /c/{token}): a pending contact becomes
+	// subscribed and records the confirmation time. It is idempotent: a
+	// contact that already confirmed stays as it is. Errors: NOT_FOUND for any
+	// token that is not valid (malformed, forged, expired, signed by a secret
+	// no longer in the keyring, or naming a contact that is gone), with the
+	// same answer for every such token; SUPPRESSED when the address is on the
+	// suppression list; ALREADY_EXISTS for a contact that unsubscribed,
+	// bounced or complained since; UNAUTHENTICATED without the edge token.
+	ConfirmContact(context.Context, *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error)
 	// GetMTASTSPolicy returns the MTA-STS policy served at
 	// https://mta-sts.<domain>/.well-known/mta-sts.txt for a verified domain
 	// (docs/DNS.md "MTA-STS"). Errors: NOT_FOUND for a malformed name, an
@@ -99,6 +115,17 @@ type EdgeServiceClient interface {
 	// opens are recorded and marked in the event detail. Errors: as
 	// RecordClick.
 	RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error)
+	// HandleBillingWebhook hands the billing provider's webhook (POST
+	// /webhooks/stripe) to the core, which verifies the provider's signature
+	// over the raw body, drops replays by event ID, and applies the event to
+	// the organization its customer reference names (ADR-027). The edge
+	// forwards the body untouched and decides nothing. It is idempotent: an
+	// event already applied is acknowledged and changes nothing. Errors:
+	// INVALID_ARGUMENT when the signature does not verify; NOT_FOUND when the
+	// deployment's billing driver has no webhooks; UNAUTHENTICATED without
+	// the edge token; UNAVAILABLE when the store is down (the provider
+	// retries).
+	HandleBillingWebhook(context.Context, *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error)
 }
 
 // NewEdgeServiceClient constructs a client for the concord.core.v1.EdgeService service. By default,
@@ -123,6 +150,13 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			httpClient,
 			baseURL+EdgeServiceUnsubscribeProcedure,
 			connect.WithSchema(edgeServiceMethods.ByName("Unsubscribe")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
+		confirmContact: connect.NewClient[v1.ConfirmContactRequest, v1.ConfirmContactResponse](
+			httpClient,
+			baseURL+EdgeServiceConfirmContactProcedure,
+			connect.WithSchema(edgeServiceMethods.ByName("ConfirmContact")),
 			connect.WithIdempotency(connect.IdempotencyIdempotent),
 			connect.WithClientOptions(opts...),
 		),
@@ -152,6 +186,13 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(edgeServiceMethods.ByName("RecordOpen")),
 			connect.WithClientOptions(opts...),
 		),
+		handleBillingWebhook: connect.NewClient[v1.HandleBillingWebhookRequest, v1.HandleBillingWebhookResponse](
+			httpClient,
+			baseURL+EdgeServiceHandleBillingWebhookProcedure,
+			connect.WithSchema(edgeServiceMethods.ByName("HandleBillingWebhook")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -159,10 +200,12 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 type edgeServiceClient struct {
 	checkUnsubscribeToken *connect.Client[v1.CheckUnsubscribeTokenRequest, v1.CheckUnsubscribeTokenResponse]
 	unsubscribe           *connect.Client[v1.UnsubscribeRequest, v1.UnsubscribeResponse]
+	confirmContact        *connect.Client[v1.ConfirmContactRequest, v1.ConfirmContactResponse]
 	getMTASTSPolicy       *connect.Client[v1.GetMTASTSPolicyRequest, v1.GetMTASTSPolicyResponse]
 	getMailClientConfig   *connect.Client[v1.GetMailClientConfigRequest, v1.GetMailClientConfigResponse]
 	recordClick           *connect.Client[v1.RecordClickRequest, v1.RecordClickResponse]
 	recordOpen            *connect.Client[v1.RecordOpenRequest, v1.RecordOpenResponse]
+	handleBillingWebhook  *connect.Client[v1.HandleBillingWebhookRequest, v1.HandleBillingWebhookResponse]
 }
 
 // CheckUnsubscribeToken calls concord.core.v1.EdgeService.CheckUnsubscribeToken.
@@ -173,6 +216,11 @@ func (c *edgeServiceClient) CheckUnsubscribeToken(ctx context.Context, req *conn
 // Unsubscribe calls concord.core.v1.EdgeService.Unsubscribe.
 func (c *edgeServiceClient) Unsubscribe(ctx context.Context, req *connect.Request[v1.UnsubscribeRequest]) (*connect.Response[v1.UnsubscribeResponse], error) {
 	return c.unsubscribe.CallUnary(ctx, req)
+}
+
+// ConfirmContact calls concord.core.v1.EdgeService.ConfirmContact.
+func (c *edgeServiceClient) ConfirmContact(ctx context.Context, req *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error) {
+	return c.confirmContact.CallUnary(ctx, req)
 }
 
 // GetMTASTSPolicy calls concord.core.v1.EdgeService.GetMTASTSPolicy.
@@ -195,6 +243,11 @@ func (c *edgeServiceClient) RecordOpen(ctx context.Context, req *connect.Request
 	return c.recordOpen.CallUnary(ctx, req)
 }
 
+// HandleBillingWebhook calls concord.core.v1.EdgeService.HandleBillingWebhook.
+func (c *edgeServiceClient) HandleBillingWebhook(ctx context.Context, req *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error) {
+	return c.handleBillingWebhook.CallUnary(ctx, req)
+}
+
 // EdgeServiceHandler is an implementation of the concord.core.v1.EdgeService service.
 type EdgeServiceHandler interface {
 	// CheckUnsubscribeToken verifies a token without changing anything (the
@@ -212,6 +265,16 @@ type EdgeServiceHandler interface {
 	// longer exists (the same answer as for a forged token); UNAUTHENTICATED
 	// without the edge token; UNAVAILABLE when the store is down (retry).
 	Unsubscribe(context.Context, *connect.Request[v1.UnsubscribeRequest]) (*connect.Response[v1.UnsubscribeResponse], error)
+	// ConfirmContact completes the double opt-in of the contact a confirmation
+	// token names (the POST of /c/{token}): a pending contact becomes
+	// subscribed and records the confirmation time. It is idempotent: a
+	// contact that already confirmed stays as it is. Errors: NOT_FOUND for any
+	// token that is not valid (malformed, forged, expired, signed by a secret
+	// no longer in the keyring, or naming a contact that is gone), with the
+	// same answer for every such token; SUPPRESSED when the address is on the
+	// suppression list; ALREADY_EXISTS for a contact that unsubscribed,
+	// bounced or complained since; UNAUTHENTICATED without the edge token.
+	ConfirmContact(context.Context, *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error)
 	// GetMTASTSPolicy returns the MTA-STS policy served at
 	// https://mta-sts.<domain>/.well-known/mta-sts.txt for a verified domain
 	// (docs/DNS.md "MTA-STS"). Errors: NOT_FOUND for a malformed name, an
@@ -244,6 +307,17 @@ type EdgeServiceHandler interface {
 	// opens are recorded and marked in the event detail. Errors: as
 	// RecordClick.
 	RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error)
+	// HandleBillingWebhook hands the billing provider's webhook (POST
+	// /webhooks/stripe) to the core, which verifies the provider's signature
+	// over the raw body, drops replays by event ID, and applies the event to
+	// the organization its customer reference names (ADR-027). The edge
+	// forwards the body untouched and decides nothing. It is idempotent: an
+	// event already applied is acknowledged and changes nothing. Errors:
+	// INVALID_ARGUMENT when the signature does not verify; NOT_FOUND when the
+	// deployment's billing driver has no webhooks; UNAUTHENTICATED without
+	// the edge token; UNAVAILABLE when the store is down (the provider
+	// retries).
+	HandleBillingWebhook(context.Context, *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error)
 }
 
 // NewEdgeServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -264,6 +338,13 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 		EdgeServiceUnsubscribeProcedure,
 		svc.Unsubscribe,
 		connect.WithSchema(edgeServiceMethods.ByName("Unsubscribe")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
+	edgeServiceConfirmContactHandler := connect.NewUnaryHandler(
+		EdgeServiceConfirmContactProcedure,
+		svc.ConfirmContact,
+		connect.WithSchema(edgeServiceMethods.ByName("ConfirmContact")),
 		connect.WithIdempotency(connect.IdempotencyIdempotent),
 		connect.WithHandlerOptions(opts...),
 	)
@@ -293,12 +374,21 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(edgeServiceMethods.ByName("RecordOpen")),
 		connect.WithHandlerOptions(opts...),
 	)
+	edgeServiceHandleBillingWebhookHandler := connect.NewUnaryHandler(
+		EdgeServiceHandleBillingWebhookProcedure,
+		svc.HandleBillingWebhook,
+		connect.WithSchema(edgeServiceMethods.ByName("HandleBillingWebhook")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.EdgeService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case EdgeServiceCheckUnsubscribeTokenProcedure:
 			edgeServiceCheckUnsubscribeTokenHandler.ServeHTTP(w, r)
 		case EdgeServiceUnsubscribeProcedure:
 			edgeServiceUnsubscribeHandler.ServeHTTP(w, r)
+		case EdgeServiceConfirmContactProcedure:
+			edgeServiceConfirmContactHandler.ServeHTTP(w, r)
 		case EdgeServiceGetMTASTSPolicyProcedure:
 			edgeServiceGetMTASTSPolicyHandler.ServeHTTP(w, r)
 		case EdgeServiceGetMailClientConfigProcedure:
@@ -307,6 +397,8 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 			edgeServiceRecordClickHandler.ServeHTTP(w, r)
 		case EdgeServiceRecordOpenProcedure:
 			edgeServiceRecordOpenHandler.ServeHTTP(w, r)
+		case EdgeServiceHandleBillingWebhookProcedure:
+			edgeServiceHandleBillingWebhookHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -324,6 +416,10 @@ func (UnimplementedEdgeServiceHandler) Unsubscribe(context.Context, *connect.Req
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.Unsubscribe is not implemented"))
 }
 
+func (UnimplementedEdgeServiceHandler) ConfirmContact(context.Context, *connect.Request[v1.ConfirmContactRequest]) (*connect.Response[v1.ConfirmContactResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.ConfirmContact is not implemented"))
+}
+
 func (UnimplementedEdgeServiceHandler) GetMTASTSPolicy(context.Context, *connect.Request[v1.GetMTASTSPolicyRequest]) (*connect.Response[v1.GetMTASTSPolicyResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.GetMTASTSPolicy is not implemented"))
 }
@@ -338,4 +434,8 @@ func (UnimplementedEdgeServiceHandler) RecordClick(context.Context, *connect.Req
 
 func (UnimplementedEdgeServiceHandler) RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.RecordOpen is not implemented"))
+}
+
+func (UnimplementedEdgeServiceHandler) HandleBillingWebhook(context.Context, *connect.Request[v1.HandleBillingWebhookRequest]) (*connect.Response[v1.HandleBillingWebhookResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.HandleBillingWebhook is not implemented"))
 }

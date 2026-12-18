@@ -113,12 +113,22 @@ type API struct {
 	suppress     corev1connect.SuppressionServiceClient
 	credentials  corev1connect.CredentialServiceClient
 	webhooks     corev1connect.WebhookServiceClient
+	templates    corev1connect.TemplateServiceClient
 	usage        corev1connect.UsageServiceClient
+	billing      corev1connect.BillingServiceClient
+	credits      corev1connect.CreditServiceClient
 	reputation   corev1connect.ReputationServiceClient
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
 	inbox        corev1connect.InboxServiceClient
+	schedules    corev1connect.ScheduleServiceClient
+	contacts     corev1connect.ContactServiceClient
+	campaigns    corev1connect.CampaignServiceClient
+	settings     corev1connect.SettingsServiceClient
 	timeout      time.Duration
+	// consoleToken authenticates the console session forwarded to the core
+	// (empty when the console is off).
+	consoleToken string
 }
 
 // New builds the REST API. It never opens a connection: the core is dialed on
@@ -144,19 +154,28 @@ func New(opts Options) (*API, error) {
 		suppress:     corev1connect.NewSuppressionServiceClient(httpClient, base),
 		credentials:  corev1connect.NewCredentialServiceClient(httpClient, base),
 		webhooks:     corev1connect.NewWebhookServiceClient(httpClient, base),
+		templates:    corev1connect.NewTemplateServiceClient(httpClient, base),
 		usage:        corev1connect.NewUsageServiceClient(httpClient, base),
+		billing:      corev1connect.NewBillingServiceClient(httpClient, base),
+		credits:      corev1connect.NewCreditServiceClient(httpClient, base),
 		reputation:   corev1connect.NewReputationServiceClient(httpClient, base),
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
 		inbox:        corev1connect.NewInboxServiceClient(httpClient, base),
+		schedules:    corev1connect.NewScheduleServiceClient(httpClient, base),
+		contacts:     corev1connect.NewContactServiceClient(httpClient, base),
+		campaigns:    corev1connect.NewCampaignServiceClient(httpClient, base),
+		settings:     corev1connect.NewSettingsServiceClient(httpClient, base),
 		timeout:      opts.CoreTimeout,
 	}
 	api.routes = api.buildRoutes()
+	consoleOrigin := ""
 	if opts.ConsoleToken != "" {
 		c, err := newConsole(api, httpClient, base, opts.ConsoleToken, opts.ConsoleOrigin, opts.Now)
 		if err != nil {
 			return nil, err
 		}
+		api.consoleToken, consoleOrigin = opts.ConsoleToken, c.origin
 		api.routes = append(api.routes, c.routes()...)
 		if opts.OAuth {
 			c.oauth = corev1connect.NewOAuthServiceClient(httpClient, base)
@@ -179,6 +198,7 @@ func New(opts Options) (*API, error) {
 	var h http.Handler = http.HandlerFunc(api.dispatch)
 	h = bodyLimit(opts.MaxBodyBytes, h)
 	h = rateLimit(opts.RateLimit, opts.Now, h)
+	h = withSessionAuth(consoleOrigin, h)
 	h = recoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
 	h = clientAddress(opts.TrustedProxies, h)
@@ -221,6 +241,7 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/domains/{id}/tls-reports", a.getTLSReportSummary},
 		{"POST", "/v1/domains/{id}/verify", a.verifyDomain},
 		{"POST", "/v1/domains/{id}/dkim/rotate", a.rotateDKIM},
+		{"POST", "/v1/domain-disputes", a.openDomainDispute},
 		{"POST", "/v1/domains/{id}/dns-connection", a.connectDNSProvider},
 		{"GET", "/v1/domains/{id}/dns-connection", a.getDNSConnection},
 		{"DELETE", "/v1/domains/{id}/dns-connection", a.deleteDNSConnection},
@@ -255,6 +276,24 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/suppressions", a.addSuppression},
 		{"GET", "/v1/suppressions/check", a.checkSuppression},
 		{"DELETE", "/v1/suppressions/{email}", a.removeSuppression},
+		{"POST", "/v1/contacts", a.upsertContact},
+		{"GET", "/v1/contacts", a.listContacts},
+		{"POST", contactImportPath, a.importContacts},
+		{"GET", "/v1/contacts/imports/{id}", a.getImportJob},
+		{"GET", "/v1/contacts/{id}", a.getContact},
+		{"DELETE", "/v1/contacts/{id}", a.deleteContact},
+		{"POST", "/v1/contacts/{id}/confirmation-token", a.issueConfirmationToken},
+		{"POST", "/v1/contacts/{id}/confirmation", a.requestConfirmation},
+		{"POST", "/v1/contacts/{id}/export", a.exportContact},
+		{"POST", "/v1/contacts/{id}/erase", a.eraseContact},
+		{"POST", "/v1/audiences", a.createAudience},
+		{"GET", "/v1/audiences", a.listAudiences},
+		{"POST", "/v1/audiences/preview", a.previewSegment},
+		{"GET", "/v1/audiences/{id}", a.getAudience},
+		{"PATCH", "/v1/audiences/{id}", a.updateAudience},
+		{"DELETE", "/v1/audiences/{id}", a.deleteAudience},
+		{"POST", "/v1/audiences/{id}/members", a.addAudienceMembers},
+		{"POST", "/v1/audiences/{id}/members/remove", a.removeAudienceMembers},
 		{"POST", "/v1/credentials", a.createCredential},
 		{"GET", "/v1/credentials", a.listCredentials},
 		{"DELETE", "/v1/credentials/{id}", a.revokeCredential},
@@ -263,7 +302,37 @@ func (a *API) buildRoutes() []route {
 		{"DELETE", "/v1/webhooks/{id}", a.deleteWebhook},
 		{"GET", "/v1/webhooks/{id}/deliveries", a.listWebhookDeliveries},
 		{"POST", "/v1/webhooks/deliveries/{id}/replay", a.replayWebhookDelivery},
+		{"POST", "/v1/schedules", a.createSchedule},
+		{"GET", "/v1/schedules", a.listSchedules},
+		{"GET", "/v1/schedules/{id}", a.getSchedule},
+		{"POST", "/v1/schedules/{id}/pause", a.pauseSchedule},
+		{"POST", "/v1/schedules/{id}/resume", a.resumeSchedule},
+		{"DELETE", "/v1/schedules/{id}", a.cancelSchedule},
+		{"POST", "/v1/campaigns", a.createCampaign},
+		{"GET", "/v1/campaigns", a.listCampaigns},
+		{"GET", "/v1/campaigns/{id}", a.getCampaign},
+		{"PATCH", "/v1/campaigns/{id}", a.updateCampaign},
+		{"POST", "/v1/campaigns/{id}/schedule", a.scheduleCampaign},
+		{"POST", "/v1/campaigns/{id}/pause", a.pauseCampaign},
+		{"POST", "/v1/campaigns/{id}/resume", a.resumeCampaign},
+		{"POST", "/v1/campaigns/{id}/cancel", a.cancelCampaign},
+		{"POST", "/v1/templates", a.upsertTemplate},
+		{"GET", "/v1/templates", a.listTemplates},
+		{"POST", "/v1/templates/validate", a.validateTemplate},
+		{"GET", "/v1/templates/{id}", a.getTemplate},
+		{"DELETE", "/v1/templates/{id}", a.deleteTemplate},
+		{"GET", "/v1/templates/{id}/versions", a.listTemplateVersions},
+		{"POST", "/v1/templates/{id}/preview", a.previewTemplate},
+		{"POST", "/v1/templates/{id}/versions/{version}/publish", a.publishTemplateVersion},
+		{"GET", "/v1/settings", a.listSettings},
+		{"GET", "/v1/settings/{key}", a.getSetting},
+		{"PATCH", "/v1/settings/{key}", a.updateSetting},
 		{"GET", "/v1/usage", a.getUsage},
+		{"POST", "/v1/billing/checkout", a.createCheckout},
+		{"POST", "/v1/billing/portal", a.createPortal},
+		{"POST", "/v1/billing/credits/checkout", a.createCreditCheckout},
+		{"GET", "/v1/credits", a.getCredits},
+		{"GET", "/v1/credits/ledger", a.listCreditLedger},
 		{"GET", "/v1/reputation", a.getReputation},
 	}
 }
@@ -306,7 +375,7 @@ func call[Req, Resp any](a *API, w http.ResponseWriter, r *http.Request, msg *Re
 	ctx, cancel := context.WithTimeout(r.Context(), a.timeout)
 	defer cancel()
 	req := connect.NewRequest(msg)
-	req.Header().Set(authn.AuthorizationHeader, r.Header.Get(authn.AuthorizationHeader))
+	coreCredentialHeaders(req.Header(), r, a.consoleToken)
 	req.Header().Set(requestIDHeader, requestIDFrom(r.Context()))
 	res, err := rpc(ctx, req)
 	if err != nil {
@@ -316,9 +385,12 @@ func call[Req, Resp any](a *API, w http.ResponseWriter, r *http.Request, msg *Re
 	return res.Msg, true
 }
 
-// authorize rejects a request without a well-formed Bearer header before any
-// core call is made.
+// authorize rejects a request without a well-formed Bearer header (or an
+// accepted console session, see session.go) before any core call is made.
 func authorize(w http.ResponseWriter, r *http.Request) bool {
+	if _, ok := sessionCredentialFrom(r.Context()); ok {
+		return true
+	}
 	if _, err := authn.BearerToken(r.Header); err != nil {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="concord"`)
 		writeProblem(w, r, 0, reason.Unauthenticated, "", "", 0)

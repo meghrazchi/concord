@@ -19,13 +19,17 @@ resources:
   - ../../observability/scrape/podmonitor.yaml
   - ../../observability/probes/probes.yaml
   - ../../observability/rules/alerts/concord-availability.yaml
+  - ../../observability/rules/alerts/concord-billing.yaml
+  - ../../observability/rules/alerts/concord-campaigns.yaml
   - ../../observability/rules/alerts/concord-content.yaml
+  - ../../observability/rules/alerts/concord-credits.yaml
   - ../../observability/rules/alerts/concord-deliverability.yaml
   - ../../observability/rules/alerts/concord-delivery.yaml
   - ../../observability/rules/alerts/concord-edge-certificates.yaml
   - ../../observability/rules/alerts/concord-inbox.yaml
   - ../../observability/rules/alerts/concord-jobs.yaml
   - ../../observability/rules/alerts/concord-keys.yaml
+  - ../../observability/rules/alerts/concord-scheduler.yaml
   - ../../observability/rules/alerts/concord-search.yaml
   - ../../observability/rules/alerts/concord-smtp.yaml
   - ../../observability/rules/alerts/concord-stalwart.yaml

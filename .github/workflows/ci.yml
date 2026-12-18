@@ -31,8 +31,10 @@ jobs:
       proto: ${{ steps.filter.outputs.proto }}
       migrations: ${{ steps.filter.outputs.migrations }}
       web: ${{ steps.filter.outputs.web }}
+      web_staff: ${{ steps.filter.outputs.web_staff }}
       deploy: ${{ steps.filter.outputs.deploy }}
       tooling: ${{ steps.filter.outputs.tooling }}
+      docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -44,7 +46,11 @@ jobs:
             proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml', 'internal/httpapi/openapi.json', 'internal/httpapi/openapi-breaking-exceptions.txt', 'scripts/check-openapi-breaking.sh']
             migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
+            # The staff console's tests also read the backend's menu and permission tables.
+            web_staff: ['web-staff/**', 'internal/staffapi/routes.go', 'internal/staff/role.go']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**', 'deploy/observability/**', 'deploy/infra/**', 'deploy/kumomta/egress-inventory.json', 'scripts/hooks/tool.sh', 'scripts/helm-lint.sh', 'scripts/check-endpoints.sh', 'scripts/check-alertmanager.sh', 'scripts/check-chart-pins.sh', 'scripts/check-sso-access.sh', 'scripts/check-image-policy-identity.sh', 'scripts/verify-images.sh', 'scripts/endpoint-allowlist.txt', 'scripts/check-env-wiring.sh', 'scripts/env-wiring-allowlist.txt']
+            # Inputs of the developer documentation site (cmd: make docs-site).
+            docs: ['proto/**', 'buf.yaml', 'internal/httpapi/openapi.json', 'internal/tools/**', 'internal/platform/reason/**', 'internal/devtools/docsite/**', 'docs/API.md', 'docs/MCP_AND_TOOLS.md', 'docs/SMTP.md', 'docs/INTEGRATIONS.md', 'VERSION', 'Makefile', '.github/workflows/ci.yml']
             # Inputs of the non-Go checks in lint (workflows, scripts, Markdown,
             # observability rules, dashboards and collector config).
             tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml', 'deploy/observability/**', 'test/load/**']
@@ -406,7 +412,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     defaults:
@@ -415,11 +421,60 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: web/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: lts/*, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint && pnpm typecheck && pnpm test -- --coverage
-      - run: pnpm build && pnpm size-limit   # entry chunk budget < 90 KB gz
+      - run: pnpm lint && pnpm typecheck && pnpm test --coverage
+      # The static export, its Content-Security-Policy and Subresource Integrity hashes.
+      - run: pnpm build
+      # Entry JavaScript against ADR-007 (150 KB gzipped): fails over the
+      # budget and on growth past web/size-baseline.json.
+      - run: pnpm size
+      # Every page under axe (WCAG 2.2 AA), the CSP and Trusted Types, against
+      # a fake origin that serves out/ with the generated headers.
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e
+      # ADR-007 exit criterion: Lighthouse performance of the first page.
+      - run: CHROME_PATH="$(command -v google-chrome)" pnpm lighthouse
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: web-playwright-report, path: "web/playwright-report\nweb/test-results", retention-days: 7 }
+
+  # The staff console (web-staff/): a separate static export for its own
+  # origin, with the same checks as the customer console and its own budget.
+  web-staff:
+    needs: changes
+    if: needs.changes.outputs.web_staff == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    defaults:
+      run: { working-directory: web-staff }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: web-staff/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: web-staff/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint && pnpm typecheck && pnpm test --coverage
+      # The static export, its Content-Security-Policy and Subresource Integrity hashes.
+      - run: pnpm build
+      # Entry JavaScript of the largest page against ADR-007 (150 KB gzipped):
+      # fails over the budget and on growth past web-staff/size-baseline.json.
+      - run: pnpm size
+      # Every page, every role's menus, CSRF and every write flow under axe
+      # (WCAG 2.2 AA), the CSP and Trusted Types, against a fake staff origin.
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e
+      # ADR-007 exit criterion: Lighthouse performance (median of three runs).
+      - run: CHROME_PATH="$(command -v google-chrome)" pnpm lighthouse
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: web-staff-playwright-report, path: "web-staff/playwright-report\nweb-staff/test-results", retention-days: 7 }
 
   # Single status for branch protection (stable name even when jobs are skipped by path filters)
   # Release rehearsal: the steps that only run after a merge to main (CLI
@@ -449,9 +504,59 @@ jobs:
             --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com dist/checksums.txt
 
+  # The public developer documentation, generated from the OpenAPI contract,
+  # the protobuf contracts and the tool registry (docs/DEVELOPMENT.md). Every
+  # run builds it, so a generator error or a contract it cannot render fails
+  # the pull request; only a push to main uploads it for publishing.
+  docs-site:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' || github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with: { egress-policy: audit }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Build the site
+        run: make docs-site
+      - name: Upload the site for GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with: { path: dist/docs-site }
+
+  # Publishing: main only (a merged release or hotfix), so the site always
+  # describes the released API. Not part of ci-ok: a Pages problem must not
+  # block merges. One-time repository setting: docs/CI_CD.md.
+  docs-publish:
+    needs: docs-site
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write       # deploy-pages publishes the site
+      id-token: write    # deploy-pages verifies the artifact came from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with: { egress-policy: audit }
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        with: { enablement: true }
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
   ci-ok:
     if: always()
-    needs: [gitflow, lint, proto, migrations, test, integration, mcp-conformance, coverage, fuzz-smoke, build, helm, web, release-dry-run]
+    needs: [gitflow, lint, proto, migrations, test, integration, mcp-conformance, coverage, fuzz-smoke, build, helm, web, web-staff, release-dry-run, docs-site]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

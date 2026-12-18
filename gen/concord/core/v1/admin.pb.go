@@ -9,6 +9,8 @@ package corev1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -20,6 +22,116 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// DisputeEvidence is what the verifier finds at _concord.<name> for a token.
+type DisputeEvidence int32
+
+const (
+	// Not looked up (no domain registered under the name for the owner side).
+	DisputeEvidence_DISPUTE_EVIDENCE_UNSPECIFIED DisputeEvidence = 0
+	// The token is published.
+	DisputeEvidence_DISPUTE_EVIDENCE_VERIFIED DisputeEvidence = 1
+	// It is not.
+	DisputeEvidence_DISPUTE_EVIDENCE_MISSING DisputeEvidence = 2
+	// The lookup failed temporarily.
+	DisputeEvidence_DISPUTE_EVIDENCE_UNAVAILABLE DisputeEvidence = 3
+)
+
+// Enum value maps for DisputeEvidence.
+var (
+	DisputeEvidence_name = map[int32]string{
+		0: "DISPUTE_EVIDENCE_UNSPECIFIED",
+		1: "DISPUTE_EVIDENCE_VERIFIED",
+		2: "DISPUTE_EVIDENCE_MISSING",
+		3: "DISPUTE_EVIDENCE_UNAVAILABLE",
+	}
+	DisputeEvidence_value = map[string]int32{
+		"DISPUTE_EVIDENCE_UNSPECIFIED": 0,
+		"DISPUTE_EVIDENCE_VERIFIED":    1,
+		"DISPUTE_EVIDENCE_MISSING":     2,
+		"DISPUTE_EVIDENCE_UNAVAILABLE": 3,
+	}
+)
+
+func (x DisputeEvidence) Enum() *DisputeEvidence {
+	p := new(DisputeEvidence)
+	*p = x
+	return p
+}
+
+func (x DisputeEvidence) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DisputeEvidence) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_admin_proto_enumTypes[0].Descriptor()
+}
+
+func (DisputeEvidence) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_admin_proto_enumTypes[0]
+}
+
+func (x DisputeEvidence) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DisputeEvidence.Descriptor instead.
+func (DisputeEvidence) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{0}
+}
+
+// DisputeDecision is how staff close a dispute.
+type DisputeDecision int32
+
+const (
+	// Not set.
+	DisputeDecision_DISPUTE_DECISION_UNSPECIFIED DisputeDecision = 0
+	// Move the name to the organization that opened the dispute.
+	DisputeDecision_DISPUTE_DECISION_TRANSFER DisputeDecision = 1
+	// Close the dispute and change nothing else.
+	DisputeDecision_DISPUTE_DECISION_REJECT DisputeDecision = 2
+)
+
+// Enum value maps for DisputeDecision.
+var (
+	DisputeDecision_name = map[int32]string{
+		0: "DISPUTE_DECISION_UNSPECIFIED",
+		1: "DISPUTE_DECISION_TRANSFER",
+		2: "DISPUTE_DECISION_REJECT",
+	}
+	DisputeDecision_value = map[string]int32{
+		"DISPUTE_DECISION_UNSPECIFIED": 0,
+		"DISPUTE_DECISION_TRANSFER":    1,
+		"DISPUTE_DECISION_REJECT":      2,
+	}
+)
+
+func (x DisputeDecision) Enum() *DisputeDecision {
+	p := new(DisputeDecision)
+	*p = x
+	return p
+}
+
+func (x DisputeDecision) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DisputeDecision) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_admin_proto_enumTypes[1].Descriptor()
+}
+
+func (DisputeDecision) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_admin_proto_enumTypes[1]
+}
+
+func (x DisputeDecision) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DisputeDecision.Descriptor instead.
+func (DisputeDecision) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{1}
+}
 
 // SuspensionCode says why staff suspend an organization.
 type SuspensionCode int32
@@ -70,11 +182,11 @@ func (x SuspensionCode) String() string {
 }
 
 func (SuspensionCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_concord_core_v1_admin_proto_enumTypes[0].Descriptor()
+	return file_concord_core_v1_admin_proto_enumTypes[2].Descriptor()
 }
 
 func (SuspensionCode) Type() protoreflect.EnumType {
-	return &file_concord_core_v1_admin_proto_enumTypes[0]
+	return &file_concord_core_v1_admin_proto_enumTypes[2]
 }
 
 func (x SuspensionCode) Number() protoreflect.EnumNumber {
@@ -83,7 +195,1169 @@ func (x SuspensionCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SuspensionCode.Descriptor instead.
 func (SuspensionCode) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{2}
+}
+
+// SyncBillingPaymentMethodsRequest asks for a sync or, with dry_run, only
+// for the report.
+type SyncBillingPaymentMethodsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The staff member's identifier, for the audit trail.
+	StaffId string `protobuf:"bytes,1,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	// Report the differences without applying them.
+	DryRun        bool `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncBillingPaymentMethodsRequest) Reset() {
+	*x = SyncBillingPaymentMethodsRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncBillingPaymentMethodsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncBillingPaymentMethodsRequest) ProtoMessage() {}
+
+func (x *SyncBillingPaymentMethodsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncBillingPaymentMethodsRequest.ProtoReflect.Descriptor instead.
+func (*SyncBillingPaymentMethodsRequest) Descriptor() ([]byte, []int) {
 	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *SyncBillingPaymentMethodsRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+func (x *SyncBillingPaymentMethodsRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// SyncBillingPaymentMethodsResponse reports the differences found.
+type SyncBillingPaymentMethodsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per plan that differed (applied unless dry_run).
+	Drift []*BillingDrift `protobuf:"bytes,1,rep,name=drift,proto3" json:"drift,omitempty"`
+	// True when the differences were applied (not a dry run).
+	Applied bool `protobuf:"varint,2,opt,name=applied,proto3" json:"applied,omitempty"`
+	// One entry per price that was missing at the provider or whose amount
+	// differed (a new price takes the lookup key and the old one is archived;
+	// applied unless dry_run).
+	PriceDrift    []*BillingDrift `protobuf:"bytes,3,rep,name=price_drift,json=priceDrift,proto3" json:"price_drift,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncBillingPaymentMethodsResponse) Reset() {
+	*x = SyncBillingPaymentMethodsResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncBillingPaymentMethodsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncBillingPaymentMethodsResponse) ProtoMessage() {}
+
+func (x *SyncBillingPaymentMethodsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncBillingPaymentMethodsResponse.ProtoReflect.Descriptor instead.
+func (*SyncBillingPaymentMethodsResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *SyncBillingPaymentMethodsResponse) GetDrift() []*BillingDrift {
+	if x != nil {
+		return x.Drift
+	}
+	return nil
+}
+
+func (x *SyncBillingPaymentMethodsResponse) GetApplied() bool {
+	if x != nil {
+		return x.Applied
+	}
+	return false
+}
+
+func (x *SyncBillingPaymentMethodsResponse) GetPriceDrift() []*BillingDrift {
+	if x != nil {
+		return x.PriceDrift
+	}
+	return nil
+}
+
+// StaffDomainDispute is a dispute as platform staff see it.
+type StaffDomainDispute struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The dispute.
+	Dispute *DomainDispute `protobuf:"bytes,1,opt,name=dispute,proto3" json:"dispute,omitempty"`
+	// The organization that opened it.
+	OrgId string `protobuf:"bytes,2,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// How to reach the opener.
+	Contact string `protobuf:"bytes,3,opt,name=contact,proto3" json:"contact,omitempty"`
+	// Who decided and why; empty while open.
+	ResolvedBy string `protobuf:"bytes,4,opt,name=resolved_by,json=resolvedBy,proto3" json:"resolved_by,omitempty"`
+	// The reason given with the decision.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The ticket given with the decision.
+	Ticket        string `protobuf:"bytes,6,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StaffDomainDispute) Reset() {
+	*x = StaffDomainDispute{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StaffDomainDispute) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StaffDomainDispute) ProtoMessage() {}
+
+func (x *StaffDomainDispute) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StaffDomainDispute.ProtoReflect.Descriptor instead.
+func (*StaffDomainDispute) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *StaffDomainDispute) GetDispute() *DomainDispute {
+	if x != nil {
+		return x.Dispute
+	}
+	return nil
+}
+
+func (x *StaffDomainDispute) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *StaffDomainDispute) GetContact() string {
+	if x != nil {
+		return x.Contact
+	}
+	return ""
+}
+
+func (x *StaffDomainDispute) GetResolvedBy() string {
+	if x != nil {
+		return x.ResolvedBy
+	}
+	return ""
+}
+
+func (x *StaffDomainDispute) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *StaffDomainDispute) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+// ListDomainDisputesRequest filters and pages the disputes.
+type ListDomainDisputesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The staff member's identifier, for the audit trail.
+	StaffId string `protobuf:"bytes,1,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	// Only disputes with this status; unset lists all.
+	Status DomainDisputeStatus `protobuf:"varint,2,opt,name=status,proto3,enum=concord.core.v1.DomainDisputeStatus" json:"status,omitempty"`
+	// At most this many (1 to 99).
+	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page.
+	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDomainDisputesRequest) Reset() {
+	*x = ListDomainDisputesRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDomainDisputesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDomainDisputesRequest) ProtoMessage() {}
+
+func (x *ListDomainDisputesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDomainDisputesRequest.ProtoReflect.Descriptor instead.
+func (*ListDomainDisputesRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ListDomainDisputesRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+func (x *ListDomainDisputesRequest) GetStatus() DomainDisputeStatus {
+	if x != nil {
+		return x.Status
+	}
+	return DomainDisputeStatus_DOMAIN_DISPUTE_STATUS_UNSPECIFIED
+}
+
+func (x *ListDomainDisputesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListDomainDisputesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// ListDomainDisputesResponse is one page.
+type ListDomainDisputesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The disputes, oldest first.
+	Disputes []*StaffDomainDispute `protobuf:"bytes,1,rep,name=disputes,proto3" json:"disputes,omitempty"`
+	// Pass it as page_token for the next page; empty at the end.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDomainDisputesResponse) Reset() {
+	*x = ListDomainDisputesResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDomainDisputesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDomainDisputesResponse) ProtoMessage() {}
+
+func (x *ListDomainDisputesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDomainDisputesResponse.ProtoReflect.Descriptor instead.
+func (*ListDomainDisputesResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ListDomainDisputesResponse) GetDisputes() []*StaffDomainDispute {
+	if x != nil {
+		return x.Disputes
+	}
+	return nil
+}
+
+func (x *ListDomainDisputesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// GetDomainDisputeRequest names a dispute.
+type GetDomainDisputeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Dispute ID ("dsp_...").
+	DisputeId string `protobuf:"bytes,1,opt,name=dispute_id,json=disputeId,proto3" json:"dispute_id,omitempty"`
+	// The staff member's identifier.
+	StaffId       string `protobuf:"bytes,2,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetDomainDisputeRequest) Reset() {
+	*x = GetDomainDisputeRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetDomainDisputeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetDomainDisputeRequest) ProtoMessage() {}
+
+func (x *GetDomainDisputeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetDomainDisputeRequest.ProtoReflect.Descriptor instead.
+func (*GetDomainDisputeRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *GetDomainDisputeRequest) GetDisputeId() string {
+	if x != nil {
+		return x.DisputeId
+	}
+	return ""
+}
+
+func (x *GetDomainDisputeRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// GetDomainDisputeResponse is the dispute with its evidence.
+type GetDomainDisputeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The dispute.
+	Dispute *StaffDomainDispute `protobuf:"bytes,1,opt,name=dispute,proto3" json:"dispute,omitempty"`
+	// Whether a domain is registered under the name now.
+	DomainExists bool `protobuf:"varint,2,opt,name=domain_exists,json=domainExists,proto3" json:"domain_exists,omitempty"`
+	// Its status and whether it ever reached ACTIVE.
+	DomainStatus   DomainStatus `protobuf:"varint,3,opt,name=domain_status,json=domainStatus,proto3,enum=concord.core.v1.DomainStatus" json:"domain_status,omitempty"`
+	DomainVerified bool         `protobuf:"varint,4,opt,name=domain_verified,json=domainVerified,proto3" json:"domain_verified,omitempty"`
+	// The organization that has the name; empty when none.
+	OwnerOrgId string `protobuf:"bytes,5,opt,name=owner_org_id,json=ownerOrgId,proto3" json:"owner_org_id,omitempty"`
+	// The opener's token as the verifier finds it now.
+	OpenerEvidence DisputeEvidence `protobuf:"varint,6,opt,name=opener_evidence,json=openerEvidence,proto3,enum=concord.core.v1.DisputeEvidence" json:"opener_evidence,omitempty"`
+	// The owner's own ownership token as the verifier finds it now.
+	OwnerEvidence DisputeEvidence `protobuf:"varint,7,opt,name=owner_evidence,json=ownerEvidence,proto3,enum=concord.core.v1.DisputeEvidence" json:"owner_evidence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetDomainDisputeResponse) Reset() {
+	*x = GetDomainDisputeResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetDomainDisputeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetDomainDisputeResponse) ProtoMessage() {}
+
+func (x *GetDomainDisputeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetDomainDisputeResponse.ProtoReflect.Descriptor instead.
+func (*GetDomainDisputeResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GetDomainDisputeResponse) GetDispute() *StaffDomainDispute {
+	if x != nil {
+		return x.Dispute
+	}
+	return nil
+}
+
+func (x *GetDomainDisputeResponse) GetDomainExists() bool {
+	if x != nil {
+		return x.DomainExists
+	}
+	return false
+}
+
+func (x *GetDomainDisputeResponse) GetDomainStatus() DomainStatus {
+	if x != nil {
+		return x.DomainStatus
+	}
+	return DomainStatus_DOMAIN_STATUS_UNSPECIFIED
+}
+
+func (x *GetDomainDisputeResponse) GetDomainVerified() bool {
+	if x != nil {
+		return x.DomainVerified
+	}
+	return false
+}
+
+func (x *GetDomainDisputeResponse) GetOwnerOrgId() string {
+	if x != nil {
+		return x.OwnerOrgId
+	}
+	return ""
+}
+
+func (x *GetDomainDisputeResponse) GetOpenerEvidence() DisputeEvidence {
+	if x != nil {
+		return x.OpenerEvidence
+	}
+	return DisputeEvidence_DISPUTE_EVIDENCE_UNSPECIFIED
+}
+
+func (x *GetDomainDisputeResponse) GetOwnerEvidence() DisputeEvidence {
+	if x != nil {
+		return x.OwnerEvidence
+	}
+	return DisputeEvidence_DISPUTE_EVIDENCE_UNSPECIFIED
+}
+
+// ResolveDomainDisputeRequest is a staff decision.
+type ResolveDomainDisputeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Dispute ID ("dsp_...").
+	DisputeId string `protobuf:"bytes,1,opt,name=dispute_id,json=disputeId,proto3" json:"dispute_id,omitempty"`
+	// The decision.
+	Decision DisputeDecision `protobuf:"varint,2,opt,name=decision,proto3,enum=concord.core.v1.DisputeDecision" json:"decision,omitempty"`
+	// Why; required.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The support ticket reference; required.
+	Ticket string `protobuf:"bytes,4,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// The staff member's identifier; required.
+	StaffId       string `protobuf:"bytes,5,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveDomainDisputeRequest) Reset() {
+	*x = ResolveDomainDisputeRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveDomainDisputeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveDomainDisputeRequest) ProtoMessage() {}
+
+func (x *ResolveDomainDisputeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveDomainDisputeRequest.ProtoReflect.Descriptor instead.
+func (*ResolveDomainDisputeRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ResolveDomainDisputeRequest) GetDisputeId() string {
+	if x != nil {
+		return x.DisputeId
+	}
+	return ""
+}
+
+func (x *ResolveDomainDisputeRequest) GetDecision() DisputeDecision {
+	if x != nil {
+		return x.Decision
+	}
+	return DisputeDecision_DISPUTE_DECISION_UNSPECIFIED
+}
+
+func (x *ResolveDomainDisputeRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ResolveDomainDisputeRequest) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *ResolveDomainDisputeRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// ResolveDomainDisputeResponse returns the decided dispute.
+type ResolveDomainDisputeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The dispute.
+	Dispute       *StaffDomainDispute `protobuf:"bytes,1,opt,name=dispute,proto3" json:"dispute,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveDomainDisputeResponse) Reset() {
+	*x = ResolveDomainDisputeResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveDomainDisputeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveDomainDisputeResponse) ProtoMessage() {}
+
+func (x *ResolveDomainDisputeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveDomainDisputeResponse.ProtoReflect.Descriptor instead.
+func (*ResolveDomainDisputeResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ResolveDomainDisputeResponse) GetDispute() *StaffDomainDispute {
+	if x != nil {
+		return x.Dispute
+	}
+	return nil
+}
+
+// GetOrganizationSettingsRequest names the organization.
+type GetOrganizationSettingsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// The staff member's identifier, for the audit trail.
+	StaffId string `protobuf:"bytes,2,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	// One setting's key; empty returns every setting.
+	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetOrganizationSettingsRequest) Reset() {
+	*x = GetOrganizationSettingsRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetOrganizationSettingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetOrganizationSettingsRequest) ProtoMessage() {}
+
+func (x *GetOrganizationSettingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetOrganizationSettingsRequest.ProtoReflect.Descriptor instead.
+func (*GetOrganizationSettingsRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GetOrganizationSettingsRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *GetOrganizationSettingsRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+func (x *GetOrganizationSettingsRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+// GetOrganizationSettingsResponse returns the settings.
+type GetOrganizationSettingsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The settings, ordered by key.
+	Settings      []*StaffSetting `protobuf:"bytes,1,rep,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetOrganizationSettingsResponse) Reset() {
+	*x = GetOrganizationSettingsResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetOrganizationSettingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetOrganizationSettingsResponse) ProtoMessage() {}
+
+func (x *GetOrganizationSettingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetOrganizationSettingsResponse.ProtoReflect.Descriptor instead.
+func (*GetOrganizationSettingsResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GetOrganizationSettingsResponse) GetSettings() []*StaffSetting {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+// SetSettingOverrideRequest is a staff override.
+type SetSettingOverrideRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// The dotted key.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// The overriding value.
+	Value *structpb.Value `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	// Why; required.
+	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The support ticket reference; required.
+	Ticket string `protobuf:"bytes,5,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// When the override stops applying (within a year); unset for none.
+	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	// The staff member's identifier; required.
+	StaffId string `protobuf:"bytes,7,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	// Adapter request ID for the audit log (optional).
+	RequestId     string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSettingOverrideRequest) Reset() {
+	*x = SetSettingOverrideRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSettingOverrideRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSettingOverrideRequest) ProtoMessage() {}
+
+func (x *SetSettingOverrideRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSettingOverrideRequest.ProtoReflect.Descriptor instead.
+func (*SetSettingOverrideRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SetSettingOverrideRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *SetSettingOverrideRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SetSettingOverrideRequest) GetValue() *structpb.Value {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *SetSettingOverrideRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *SetSettingOverrideRequest) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *SetSettingOverrideRequest) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *SetSettingOverrideRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+func (x *SetSettingOverrideRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// SetSettingOverrideResponse returns the setting after the change.
+type SetSettingOverrideResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The setting.
+	Setting       *StaffSetting `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSettingOverrideResponse) Reset() {
+	*x = SetSettingOverrideResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSettingOverrideResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSettingOverrideResponse) ProtoMessage() {}
+
+func (x *SetSettingOverrideResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSettingOverrideResponse.ProtoReflect.Descriptor instead.
+func (*SetSettingOverrideResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SetSettingOverrideResponse) GetSetting() *StaffSetting {
+	if x != nil {
+		return x.Setting
+	}
+	return nil
+}
+
+// ClearSettingOverrideRequest names the override to remove.
+type ClearSettingOverrideRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// The dotted key.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// Why; required.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The support ticket reference; required.
+	Ticket string `protobuf:"bytes,4,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// The staff member's identifier; required.
+	StaffId string `protobuf:"bytes,5,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	// Adapter request ID for the audit log (optional).
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClearSettingOverrideRequest) Reset() {
+	*x = ClearSettingOverrideRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClearSettingOverrideRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClearSettingOverrideRequest) ProtoMessage() {}
+
+func (x *ClearSettingOverrideRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClearSettingOverrideRequest.ProtoReflect.Descriptor instead.
+func (*ClearSettingOverrideRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ClearSettingOverrideRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ClearSettingOverrideRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ClearSettingOverrideRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ClearSettingOverrideRequest) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *ClearSettingOverrideRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+func (x *ClearSettingOverrideRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// ClearSettingOverrideResponse returns the setting after the change.
+type ClearSettingOverrideResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The setting.
+	Setting       *StaffSetting `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClearSettingOverrideResponse) Reset() {
+	*x = ClearSettingOverrideResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClearSettingOverrideResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClearSettingOverrideResponse) ProtoMessage() {}
+
+func (x *ClearSettingOverrideResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClearSettingOverrideResponse.ProtoReflect.Descriptor instead.
+func (*ClearSettingOverrideResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ClearSettingOverrideResponse) GetSetting() *StaffSetting {
+	if x != nil {
+		return x.Setting
+	}
+	return nil
+}
+
+// SetPlatformSettingRequest sets a platform value.
+type SetPlatformSettingRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The dotted key.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The value; null removes the platform value.
+	Value *structpb.Value `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// The staff member's identifier; required.
+	StaffId string `protobuf:"bytes,3,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	// Adapter request ID for the logs (optional).
+	RequestId     string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPlatformSettingRequest) Reset() {
+	*x = SetPlatformSettingRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPlatformSettingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPlatformSettingRequest) ProtoMessage() {}
+
+func (x *SetPlatformSettingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPlatformSettingRequest.ProtoReflect.Descriptor instead.
+func (*SetPlatformSettingRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SetPlatformSettingRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SetPlatformSettingRequest) GetValue() *structpb.Value {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *SetPlatformSettingRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+func (x *SetPlatformSettingRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// SetPlatformSettingResponse returns the platform value now in force.
+type SetPlatformSettingResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The dotted key.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The platform value, or the catalog default when none is set.
+	Value *structpb.Value `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// Whether staff set a platform value.
+	PlatformValueSet bool `protobuf:"varint,3,opt,name=platform_value_set,json=platformValueSet,proto3" json:"platform_value_set,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SetPlatformSettingResponse) Reset() {
+	*x = SetPlatformSettingResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPlatformSettingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPlatformSettingResponse) ProtoMessage() {}
+
+func (x *SetPlatformSettingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPlatformSettingResponse.ProtoReflect.Descriptor instead.
+func (*SetPlatformSettingResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SetPlatformSettingResponse) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SetPlatformSettingResponse) GetValue() *structpb.Value {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *SetPlatformSettingResponse) GetPlatformValueSet() bool {
+	if x != nil {
+		return x.PlatformValueSet
+	}
+	return false
 }
 
 // SetDomainTrackingCertificateRequest names the domain and the state.
@@ -101,7 +1375,7 @@ type SetDomainTrackingCertificateRequest struct {
 
 func (x *SetDomainTrackingCertificateRequest) Reset() {
 	*x = SetDomainTrackingCertificateRequest{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -113,7 +1387,7 @@ func (x *SetDomainTrackingCertificateRequest) String() string {
 func (*SetDomainTrackingCertificateRequest) ProtoMessage() {}
 
 func (x *SetDomainTrackingCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -126,7 +1400,7 @@ func (x *SetDomainTrackingCertificateRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use SetDomainTrackingCertificateRequest.ProtoReflect.Descriptor instead.
 func (*SetDomainTrackingCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{0}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SetDomainTrackingCertificateRequest) GetDomain() string {
@@ -161,7 +1435,7 @@ type SetDomainTrackingCertificateResponse struct {
 
 func (x *SetDomainTrackingCertificateResponse) Reset() {
 	*x = SetDomainTrackingCertificateResponse{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -173,7 +1447,7 @@ func (x *SetDomainTrackingCertificateResponse) String() string {
 func (*SetDomainTrackingCertificateResponse) ProtoMessage() {}
 
 func (x *SetDomainTrackingCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -186,7 +1460,7 @@ func (x *SetDomainTrackingCertificateResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use SetDomainTrackingCertificateResponse.ProtoReflect.Descriptor instead.
 func (*SetDomainTrackingCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{1}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SetDomainTrackingCertificateResponse) GetDomain() *Domain {
@@ -211,7 +1485,7 @@ type SuspendOrganizationRequest struct {
 
 func (x *SuspendOrganizationRequest) Reset() {
 	*x = SuspendOrganizationRequest{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -223,7 +1497,7 @@ func (x *SuspendOrganizationRequest) String() string {
 func (*SuspendOrganizationRequest) ProtoMessage() {}
 
 func (x *SuspendOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -236,7 +1510,7 @@ func (x *SuspendOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*SuspendOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{2}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SuspendOrganizationRequest) GetOrgId() string {
@@ -271,7 +1545,7 @@ type SuspendOrganizationResponse struct {
 
 func (x *SuspendOrganizationResponse) Reset() {
 	*x = SuspendOrganizationResponse{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -283,7 +1557,7 @@ func (x *SuspendOrganizationResponse) String() string {
 func (*SuspendOrganizationResponse) ProtoMessage() {}
 
 func (x *SuspendOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -296,7 +1570,7 @@ func (x *SuspendOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*SuspendOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{3}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SuspendOrganizationResponse) GetOrganization() *Organization {
@@ -319,7 +1593,7 @@ type ResumeOrganizationRequest struct {
 
 func (x *ResumeOrganizationRequest) Reset() {
 	*x = ResumeOrganizationRequest{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -331,7 +1605,7 @@ func (x *ResumeOrganizationRequest) String() string {
 func (*ResumeOrganizationRequest) ProtoMessage() {}
 
 func (x *ResumeOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -344,7 +1618,7 @@ func (x *ResumeOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*ResumeOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{4}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ResumeOrganizationRequest) GetOrgId() string {
@@ -372,7 +1646,7 @@ type ResumeOrganizationResponse struct {
 
 func (x *ResumeOrganizationResponse) Reset() {
 	*x = ResumeOrganizationResponse{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -384,7 +1658,7 @@ func (x *ResumeOrganizationResponse) String() string {
 func (*ResumeOrganizationResponse) ProtoMessage() {}
 
 func (x *ResumeOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -397,7 +1671,7 @@ func (x *ResumeOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*ResumeOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{5}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ResumeOrganizationResponse) GetOrganization() *Organization {
@@ -420,7 +1694,7 @@ type RestoreOrganizationRequest struct {
 
 func (x *RestoreOrganizationRequest) Reset() {
 	*x = RestoreOrganizationRequest{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[6]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -432,7 +1706,7 @@ func (x *RestoreOrganizationRequest) String() string {
 func (*RestoreOrganizationRequest) ProtoMessage() {}
 
 func (x *RestoreOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[6]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -445,7 +1719,7 @@ func (x *RestoreOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*RestoreOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{6}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RestoreOrganizationRequest) GetOrgId() string {
@@ -473,7 +1747,7 @@ type RestoreOrganizationResponse struct {
 
 func (x *RestoreOrganizationResponse) Reset() {
 	*x = RestoreOrganizationResponse{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[7]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -485,7 +1759,7 @@ func (x *RestoreOrganizationResponse) String() string {
 func (*RestoreOrganizationResponse) ProtoMessage() {}
 
 func (x *RestoreOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[7]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -498,7 +1772,7 @@ func (x *RestoreOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*RestoreOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{7}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RestoreOrganizationResponse) GetOrganization() *Organization {
@@ -508,11 +1782,673 @@ func (x *RestoreOrganizationResponse) GetOrganization() *Organization {
 	return nil
 }
 
+// SetOrganizationPlanRequest names the organization and the plan.
+type SetOrganizationPlanRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Plan name from the catalog, for example "starter".
+	Plan string `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
+	// Adapter request ID for the audit log (optional).
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetOrganizationPlanRequest) Reset() {
+	*x = SetOrganizationPlanRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetOrganizationPlanRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetOrganizationPlanRequest) ProtoMessage() {}
+
+func (x *SetOrganizationPlanRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetOrganizationPlanRequest.ProtoReflect.Descriptor instead.
+func (*SetOrganizationPlanRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SetOrganizationPlanRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *SetOrganizationPlanRequest) GetPlan() string {
+	if x != nil {
+		return x.Plan
+	}
+	return ""
+}
+
+func (x *SetOrganizationPlanRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// SetOrganizationPlanResponse returns the organization.
+type SetOrganizationPlanResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The organization after the change.
+	Organization  *Organization `protobuf:"bytes,1,opt,name=organization,proto3" json:"organization,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetOrganizationPlanResponse) Reset() {
+	*x = SetOrganizationPlanResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetOrganizationPlanResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetOrganizationPlanResponse) ProtoMessage() {}
+
+func (x *SetOrganizationPlanResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetOrganizationPlanResponse.ProtoReflect.Descriptor instead.
+func (*SetOrganizationPlanResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *SetOrganizationPlanResponse) GetOrganization() *Organization {
+	if x != nil {
+		return x.Organization
+	}
+	return nil
+}
+
+// GrantCreditRequest is a staff gift credit.
+type GrantCreditRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Amount in the smallest currency unit; positive.
+	Amount int64 `protobuf:"varint,2,opt,name=amount,proto3" json:"amount,omitempty"`
+	// Why; 1 to 200 characters of letters, digits, spaces and . , ; : ! ? ( )
+	// / _ # + - ' only. It never holds personal data.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The support ticket reference; required.
+	Ticket string `protobuf:"bytes,4,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// When the unused amount expires; unset for no expiry.
+	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	// A repeated key returns the first entry and adds nothing. Required.
+	IdempotencyKey string `protobuf:"bytes,6,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	// The staff member's identifier; required.
+	StaffId       string `protobuf:"bytes,7,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrantCreditRequest) Reset() {
+	*x = GrantCreditRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrantCreditRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrantCreditRequest) ProtoMessage() {}
+
+func (x *GrantCreditRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrantCreditRequest.ProtoReflect.Descriptor instead.
+func (*GrantCreditRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *GrantCreditRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetAmount() int64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+func (x *GrantCreditRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *GrantCreditRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *GrantCreditRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// GrantCreditResponse returns the entry.
+type GrantCreditResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new entry, or the first entry for a repeated key.
+	Entry *CreditEntry `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	// False when the idempotency key was seen before.
+	Created       bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GrantCreditResponse) Reset() {
+	*x = GrantCreditResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GrantCreditResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GrantCreditResponse) ProtoMessage() {}
+
+func (x *GrantCreditResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GrantCreditResponse.ProtoReflect.Descriptor instead.
+func (*GrantCreditResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *GrantCreditResponse) GetEntry() *CreditEntry {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+func (x *GrantCreditResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+// ReverseCreditEntryRequest names the entry to reverse.
+type ReverseCreditEntryRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// The entry to reverse ("cre_...").
+	EntryId string `protobuf:"bytes,2,opt,name=entry_id,json=entryId,proto3" json:"entry_id,omitempty"`
+	// Why; the charset of GrantCreditRequest.reason.
+	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The support ticket reference; required.
+	Ticket string `protobuf:"bytes,4,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// A repeated key returns the first reversal. Required.
+	IdempotencyKey string `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	// The staff member's identifier; required.
+	StaffId       string `protobuf:"bytes,6,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseCreditEntryRequest) Reset() {
+	*x = ReverseCreditEntryRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseCreditEntryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseCreditEntryRequest) ProtoMessage() {}
+
+func (x *ReverseCreditEntryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseCreditEntryRequest.ProtoReflect.Descriptor instead.
+func (*ReverseCreditEntryRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ReverseCreditEntryRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetEntryId() string {
+	if x != nil {
+		return x.EntryId
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *ReverseCreditEntryRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// ReverseCreditEntryResponse returns the reversing entry.
+type ReverseCreditEntryResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new reversal, or the first one for a repeated key.
+	Entry *CreditEntry `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	// False when the idempotency key was seen before.
+	Created       bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReverseCreditEntryResponse) Reset() {
+	*x = ReverseCreditEntryResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReverseCreditEntryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReverseCreditEntryResponse) ProtoMessage() {}
+
+func (x *ReverseCreditEntryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReverseCreditEntryResponse.ProtoReflect.Descriptor instead.
+func (*ReverseCreditEntryResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ReverseCreditEntryResponse) GetEntry() *CreditEntry {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+func (x *ReverseCreditEntryResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+// ListOrganizationCreditLedgerRequest names the organization.
+type ListOrganizationCreditLedgerRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// At most this many entries (1 to 100; default 50).
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page.
+	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// The staff member's identifier, for the log.
+	StaffId       string `protobuf:"bytes,4,opt,name=staff_id,json=staffId,proto3" json:"staff_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOrganizationCreditLedgerRequest) Reset() {
+	*x = ListOrganizationCreditLedgerRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOrganizationCreditLedgerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOrganizationCreditLedgerRequest) ProtoMessage() {}
+
+func (x *ListOrganizationCreditLedgerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOrganizationCreditLedgerRequest.ProtoReflect.Descriptor instead.
+func (*ListOrganizationCreditLedgerRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListOrganizationCreditLedgerRequest) GetStaffId() string {
+	if x != nil {
+		return x.StaffId
+	}
+	return ""
+}
+
+// ListOrganizationCreditLedgerResponse is the balance and one page.
+type ListOrganizationCreditLedgerResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The balance in the smallest currency unit.
+	Balance int64 `protobuf:"varint,1,opt,name=balance,proto3" json:"balance,omitempty"`
+	// Lower-case ISO 4217 currency code.
+	Currency string `protobuf:"bytes,2,opt,name=currency,proto3" json:"currency,omitempty"`
+	// When the soonest expiring gift expires; unset when none does.
+	NextExpiryTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=next_expiry_time,json=nextExpiryTime,proto3" json:"next_expiry_time,omitempty"`
+	// How much of the balance expires then.
+	NextExpiryAmount int64 `protobuf:"varint,4,opt,name=next_expiry_amount,json=nextExpiryAmount,proto3" json:"next_expiry_amount,omitempty"`
+	// The entries, newest first.
+	Entries []*CreditEntry `protobuf:"bytes,5,rep,name=entries,proto3" json:"entries,omitempty"`
+	// Continues the list; empty on the last page.
+	NextPageToken string `protobuf:"bytes,6,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListOrganizationCreditLedgerResponse) Reset() {
+	*x = ListOrganizationCreditLedgerResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListOrganizationCreditLedgerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListOrganizationCreditLedgerResponse) ProtoMessage() {}
+
+func (x *ListOrganizationCreditLedgerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListOrganizationCreditLedgerResponse.ProtoReflect.Descriptor instead.
+func (*ListOrganizationCreditLedgerResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetBalance() int64 {
+	if x != nil {
+		return x.Balance
+	}
+	return 0
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetNextExpiryTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NextExpiryTime
+	}
+	return nil
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetNextExpiryAmount() int64 {
+	if x != nil {
+		return x.NextExpiryAmount
+	}
+	return 0
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetEntries() []*CreditEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *ListOrganizationCreditLedgerResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
 var File_concord_core_v1_admin_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\n" +
-	"\x1bconcord/core/v1/admin.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/domain.proto\x1a\"concord/core/v1/organization.proto\"r\n" +
+	"\x1bconcord/core/v1/admin.proto\x12\x0fconcord.core.v1\x1a\x1dconcord/core/v1/billing.proto\x1a\x1cconcord/core/v1/credit.proto\x1a\x1cconcord/core/v1/domain.proto\x1a\"concord/core/v1/organization.proto\x1a\x1econcord/core/v1/settings.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"V\n" +
+	" SyncBillingPaymentMethodsRequest\x12\x19\n" +
+	"\bstaff_id\x18\x01 \x01(\tR\astaffId\x12\x17\n" +
+	"\adry_run\x18\x02 \x01(\bR\x06dryRun\"\xb2\x01\n" +
+	"!SyncBillingPaymentMethodsResponse\x123\n" +
+	"\x05drift\x18\x01 \x03(\v2\x1d.concord.core.v1.BillingDriftR\x05drift\x12\x18\n" +
+	"\aapplied\x18\x02 \x01(\bR\aapplied\x12>\n" +
+	"\vprice_drift\x18\x03 \x03(\v2\x1d.concord.core.v1.BillingDriftR\n" +
+	"priceDrift\"\xd0\x01\n" +
+	"\x12StaffDomainDispute\x128\n" +
+	"\adispute\x18\x01 \x01(\v2\x1e.concord.core.v1.DomainDisputeR\adispute\x12\x15\n" +
+	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x18\n" +
+	"\acontact\x18\x03 \x01(\tR\acontact\x12\x1f\n" +
+	"\vresolved_by\x18\x04 \x01(\tR\n" +
+	"resolvedBy\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x06 \x01(\tR\x06ticket\"\xb0\x01\n" +
+	"\x19ListDomainDisputesRequest\x12\x19\n" +
+	"\bstaff_id\x18\x01 \x01(\tR\astaffId\x12<\n" +
+	"\x06status\x18\x02 \x01(\x0e2$.concord.core.v1.DomainDisputeStatusR\x06status\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"\x85\x01\n" +
+	"\x1aListDomainDisputesResponse\x12?\n" +
+	"\bdisputes\x18\x01 \x03(\v2#.concord.core.v1.StaffDomainDisputeR\bdisputes\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"S\n" +
+	"\x17GetDomainDisputeRequest\x12\x1d\n" +
+	"\n" +
+	"dispute_id\x18\x01 \x01(\tR\tdisputeId\x12\x19\n" +
+	"\bstaff_id\x18\x02 \x01(\tR\astaffId\"\xa1\x03\n" +
+	"\x18GetDomainDisputeResponse\x12=\n" +
+	"\adispute\x18\x01 \x01(\v2#.concord.core.v1.StaffDomainDisputeR\adispute\x12#\n" +
+	"\rdomain_exists\x18\x02 \x01(\bR\fdomainExists\x12B\n" +
+	"\rdomain_status\x18\x03 \x01(\x0e2\x1d.concord.core.v1.DomainStatusR\fdomainStatus\x12'\n" +
+	"\x0fdomain_verified\x18\x04 \x01(\bR\x0edomainVerified\x12 \n" +
+	"\fowner_org_id\x18\x05 \x01(\tR\n" +
+	"ownerOrgId\x12I\n" +
+	"\x0fopener_evidence\x18\x06 \x01(\x0e2 .concord.core.v1.DisputeEvidenceR\x0eopenerEvidence\x12G\n" +
+	"\x0eowner_evidence\x18\a \x01(\x0e2 .concord.core.v1.DisputeEvidenceR\rownerEvidence\"\xc5\x01\n" +
+	"\x1bResolveDomainDisputeRequest\x12\x1d\n" +
+	"\n" +
+	"dispute_id\x18\x01 \x01(\tR\tdisputeId\x12<\n" +
+	"\bdecision\x18\x02 \x01(\x0e2 .concord.core.v1.DisputeDecisionR\bdecision\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x04 \x01(\tR\x06ticket\x12\x19\n" +
+	"\bstaff_id\x18\x05 \x01(\tR\astaffId\"]\n" +
+	"\x1cResolveDomainDisputeResponse\x12=\n" +
+	"\adispute\x18\x01 \x01(\v2#.concord.core.v1.StaffDomainDisputeR\adispute\"d\n" +
+	"\x1eGetOrganizationSettingsRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x19\n" +
+	"\bstaff_id\x18\x02 \x01(\tR\astaffId\x12\x10\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\"\\\n" +
+	"\x1fGetOrganizationSettingsResponse\x129\n" +
+	"\bsettings\x18\x01 \x03(\v2\x1d.concord.core.v1.StaffSettingR\bsettings\"\x99\x02\n" +
+	"\x19SetSettingOverrideRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12,\n" +
+	"\x05value\x18\x03 \x01(\v2\x16.google.protobuf.ValueR\x05value\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x05 \x01(\tR\x06ticket\x12;\n" +
+	"\vexpire_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12\x19\n" +
+	"\bstaff_id\x18\a \x01(\tR\astaffId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\"U\n" +
+	"\x1aSetSettingOverrideResponse\x127\n" +
+	"\asetting\x18\x01 \x01(\v2\x1d.concord.core.v1.StaffSettingR\asetting\"\xb0\x01\n" +
+	"\x1bClearSettingOverrideRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x04 \x01(\tR\x06ticket\x12\x19\n" +
+	"\bstaff_id\x18\x05 \x01(\tR\astaffId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\"W\n" +
+	"\x1cClearSettingOverrideResponse\x127\n" +
+	"\asetting\x18\x01 \x01(\v2\x1d.concord.core.v1.StaffSettingR\asetting\"\x95\x01\n" +
+	"\x19SetPlatformSettingRequest\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
+	"\x05value\x18\x02 \x01(\v2\x16.google.protobuf.ValueR\x05value\x12\x19\n" +
+	"\bstaff_id\x18\x03 \x01(\tR\astaffId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"\x8a\x01\n" +
+	"\x1aSetPlatformSettingResponse\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
+	"\x05value\x18\x02 \x01(\v2\x16.google.protobuf.ValueR\x05value\x12,\n" +
+	"\x12platform_value_set\x18\x03 \x01(\bR\x10platformValueSet\"r\n" +
 	"#SetDomainTrackingCertificateRequest\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x14\n" +
 	"\x05ready\x18\x02 \x01(\bR\x05ready\x12\x1d\n" +
@@ -538,19 +2474,82 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"`\n" +
 	"\x1bRestoreOrganizationResponse\x12A\n" +
-	"\forganization\x18\x01 \x01(\v2\x1d.concord.core.v1.OrganizationR\forganization*\xc8\x01\n" +
+	"\forganization\x18\x01 \x01(\v2\x1d.concord.core.v1.OrganizationR\forganization\"f\n" +
+	"\x1aSetOrganizationPlanRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x12\n" +
+	"\x04plan\x18\x02 \x01(\tR\x04plan\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"`\n" +
+	"\x1bSetOrganizationPlanResponse\x12A\n" +
+	"\forganization\x18\x01 \x01(\v2\x1d.concord.core.v1.OrganizationR\forganization\"\xf4\x01\n" +
+	"\x12GrantCreditRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x16\n" +
+	"\x06amount\x18\x02 \x01(\x03R\x06amount\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x04 \x01(\tR\x06ticket\x12;\n" +
+	"\vexpire_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12'\n" +
+	"\x0fidempotency_key\x18\x06 \x01(\tR\x0eidempotencyKey\x12\x19\n" +
+	"\bstaff_id\x18\a \x01(\tR\astaffId\"c\n" +
+	"\x13GrantCreditResponse\x122\n" +
+	"\x05entry\x18\x01 \x01(\v2\x1c.concord.core.v1.CreditEntryR\x05entry\x12\x18\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"\xc1\x01\n" +
+	"\x19ReverseCreditEntryRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x19\n" +
+	"\bentry_id\x18\x02 \x01(\tR\aentryId\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06ticket\x18\x04 \x01(\tR\x06ticket\x12'\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x19\n" +
+	"\bstaff_id\x18\x06 \x01(\tR\astaffId\"j\n" +
+	"\x1aReverseCreditEntryResponse\x122\n" +
+	"\x05entry\x18\x01 \x01(\v2\x1c.concord.core.v1.CreditEntryR\x05entry\x12\x18\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"\x93\x01\n" +
+	"#ListOrganizationCreditLedgerRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\x12\x19\n" +
+	"\bstaff_id\x18\x04 \x01(\tR\astaffId\"\xb0\x02\n" +
+	"$ListOrganizationCreditLedgerResponse\x12\x18\n" +
+	"\abalance\x18\x01 \x01(\x03R\abalance\x12\x1a\n" +
+	"\bcurrency\x18\x02 \x01(\tR\bcurrency\x12D\n" +
+	"\x10next_expiry_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x0enextExpiryTime\x12,\n" +
+	"\x12next_expiry_amount\x18\x04 \x01(\x03R\x10nextExpiryAmount\x126\n" +
+	"\aentries\x18\x05 \x03(\v2\x1c.concord.core.v1.CreditEntryR\aentries\x12&\n" +
+	"\x0fnext_page_token\x18\x06 \x01(\tR\rnextPageToken*\x92\x01\n" +
+	"\x0fDisputeEvidence\x12 \n" +
+	"\x1cDISPUTE_EVIDENCE_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19DISPUTE_EVIDENCE_VERIFIED\x10\x01\x12\x1c\n" +
+	"\x18DISPUTE_EVIDENCE_MISSING\x10\x02\x12 \n" +
+	"\x1cDISPUTE_EVIDENCE_UNAVAILABLE\x10\x03*o\n" +
+	"\x0fDisputeDecision\x12 \n" +
+	"\x1cDISPUTE_DECISION_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19DISPUTE_DECISION_TRANSFER\x10\x01\x12\x1b\n" +
+	"\x17DISPUTE_DECISION_REJECT\x10\x02*\xc8\x01\n" +
 	"\x0eSuspensionCode\x12\x1f\n" +
 	"\x1bSUSPENSION_CODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15SUSPENSION_CODE_ABUSE\x10\x01\x12\x1b\n" +
 	"\x17SUSPENSION_CODE_PAYMENT\x10\x02\x12\x19\n" +
 	"\x15SUSPENSION_CODE_LEGAL\x10\x03\x12\x1c\n" +
 	"\x18SUSPENSION_CODE_SECURITY\x10\x04\x12$\n" +
-	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\xf7\x03\n" +
+	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\xfb\x0e\n" +
 	"\fAdminService\x12r\n" +
 	"\x13SuspendOrganization\x12+.concord.core.v1.SuspendOrganizationRequest\x1a,.concord.core.v1.SuspendOrganizationResponse\"\x00\x12o\n" +
 	"\x12ResumeOrganization\x12*.concord.core.v1.ResumeOrganizationRequest\x1a+.concord.core.v1.ResumeOrganizationResponse\"\x00\x12r\n" +
-	"\x13RestoreOrganization\x12+.concord.core.v1.RestoreOrganizationRequest\x1a,.concord.core.v1.RestoreOrganizationResponse\"\x00\x12\x8d\x01\n" +
-	"\x1cSetDomainTrackingCertificate\x124.concord.core.v1.SetDomainTrackingCertificateRequest\x1a5.concord.core.v1.SetDomainTrackingCertificateResponse\"\x00B\xb9\x01\n" +
+	"\x13RestoreOrganization\x12+.concord.core.v1.RestoreOrganizationRequest\x1a,.concord.core.v1.RestoreOrganizationResponse\"\x00\x12r\n" +
+	"\x13SetOrganizationPlan\x12+.concord.core.v1.SetOrganizationPlanRequest\x1a,.concord.core.v1.SetOrganizationPlanResponse\"\x00\x12\x8d\x01\n" +
+	"\x1cSetDomainTrackingCertificate\x124.concord.core.v1.SetDomainTrackingCertificateRequest\x1a5.concord.core.v1.SetDomainTrackingCertificateResponse\"\x00\x12~\n" +
+	"\x17GetOrganizationSettings\x12/.concord.core.v1.GetOrganizationSettingsRequest\x1a0.concord.core.v1.GetOrganizationSettingsResponse\"\x00\x12o\n" +
+	"\x12SetSettingOverride\x12*.concord.core.v1.SetSettingOverrideRequest\x1a+.concord.core.v1.SetSettingOverrideResponse\"\x00\x12u\n" +
+	"\x14ClearSettingOverride\x12,.concord.core.v1.ClearSettingOverrideRequest\x1a-.concord.core.v1.ClearSettingOverrideResponse\"\x00\x12o\n" +
+	"\x12SetPlatformSetting\x12*.concord.core.v1.SetPlatformSettingRequest\x1a+.concord.core.v1.SetPlatformSettingResponse\"\x00\x12o\n" +
+	"\x12ListDomainDisputes\x12*.concord.core.v1.ListDomainDisputesRequest\x1a+.concord.core.v1.ListDomainDisputesResponse\"\x00\x12i\n" +
+	"\x10GetDomainDispute\x12(.concord.core.v1.GetDomainDisputeRequest\x1a).concord.core.v1.GetDomainDisputeResponse\"\x00\x12u\n" +
+	"\x14ResolveDomainDispute\x12,.concord.core.v1.ResolveDomainDisputeRequest\x1a-.concord.core.v1.ResolveDomainDisputeResponse\"\x00\x12Z\n" +
+	"\vGrantCredit\x12#.concord.core.v1.GrantCreditRequest\x1a$.concord.core.v1.GrantCreditResponse\"\x00\x12o\n" +
+	"\x12ReverseCreditEntry\x12*.concord.core.v1.ReverseCreditEntryRequest\x1a+.concord.core.v1.ReverseCreditEntryResponse\"\x00\x12\x8d\x01\n" +
+	"\x1cListOrganizationCreditLedger\x124.concord.core.v1.ListOrganizationCreditLedgerRequest\x1a5.concord.core.v1.ListOrganizationCreditLedgerResponse\"\x00\x12\x84\x01\n" +
+	"\x19SyncBillingPaymentMethods\x121.concord.core.v1.SyncBillingPaymentMethodsRequest\x1a2.concord.core.v1.SyncBillingPaymentMethodsResponse\"\x00B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"AdminProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
@@ -566,40 +2565,123 @@ func file_concord_core_v1_admin_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_admin_proto_rawDescData
 }
 
-var file_concord_core_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_concord_core_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_concord_core_v1_admin_proto_goTypes = []any{
-	(SuspensionCode)(0),                          // 0: concord.core.v1.SuspensionCode
-	(*SetDomainTrackingCertificateRequest)(nil),  // 1: concord.core.v1.SetDomainTrackingCertificateRequest
-	(*SetDomainTrackingCertificateResponse)(nil), // 2: concord.core.v1.SetDomainTrackingCertificateResponse
-	(*SuspendOrganizationRequest)(nil),           // 3: concord.core.v1.SuspendOrganizationRequest
-	(*SuspendOrganizationResponse)(nil),          // 4: concord.core.v1.SuspendOrganizationResponse
-	(*ResumeOrganizationRequest)(nil),            // 5: concord.core.v1.ResumeOrganizationRequest
-	(*ResumeOrganizationResponse)(nil),           // 6: concord.core.v1.ResumeOrganizationResponse
-	(*RestoreOrganizationRequest)(nil),           // 7: concord.core.v1.RestoreOrganizationRequest
-	(*RestoreOrganizationResponse)(nil),          // 8: concord.core.v1.RestoreOrganizationResponse
-	(*Domain)(nil),                               // 9: concord.core.v1.Domain
-	(*Organization)(nil),                         // 10: concord.core.v1.Organization
+	(DisputeEvidence)(0),                         // 0: concord.core.v1.DisputeEvidence
+	(DisputeDecision)(0),                         // 1: concord.core.v1.DisputeDecision
+	(SuspensionCode)(0),                          // 2: concord.core.v1.SuspensionCode
+	(*SyncBillingPaymentMethodsRequest)(nil),     // 3: concord.core.v1.SyncBillingPaymentMethodsRequest
+	(*SyncBillingPaymentMethodsResponse)(nil),    // 4: concord.core.v1.SyncBillingPaymentMethodsResponse
+	(*StaffDomainDispute)(nil),                   // 5: concord.core.v1.StaffDomainDispute
+	(*ListDomainDisputesRequest)(nil),            // 6: concord.core.v1.ListDomainDisputesRequest
+	(*ListDomainDisputesResponse)(nil),           // 7: concord.core.v1.ListDomainDisputesResponse
+	(*GetDomainDisputeRequest)(nil),              // 8: concord.core.v1.GetDomainDisputeRequest
+	(*GetDomainDisputeResponse)(nil),             // 9: concord.core.v1.GetDomainDisputeResponse
+	(*ResolveDomainDisputeRequest)(nil),          // 10: concord.core.v1.ResolveDomainDisputeRequest
+	(*ResolveDomainDisputeResponse)(nil),         // 11: concord.core.v1.ResolveDomainDisputeResponse
+	(*GetOrganizationSettingsRequest)(nil),       // 12: concord.core.v1.GetOrganizationSettingsRequest
+	(*GetOrganizationSettingsResponse)(nil),      // 13: concord.core.v1.GetOrganizationSettingsResponse
+	(*SetSettingOverrideRequest)(nil),            // 14: concord.core.v1.SetSettingOverrideRequest
+	(*SetSettingOverrideResponse)(nil),           // 15: concord.core.v1.SetSettingOverrideResponse
+	(*ClearSettingOverrideRequest)(nil),          // 16: concord.core.v1.ClearSettingOverrideRequest
+	(*ClearSettingOverrideResponse)(nil),         // 17: concord.core.v1.ClearSettingOverrideResponse
+	(*SetPlatformSettingRequest)(nil),            // 18: concord.core.v1.SetPlatformSettingRequest
+	(*SetPlatformSettingResponse)(nil),           // 19: concord.core.v1.SetPlatformSettingResponse
+	(*SetDomainTrackingCertificateRequest)(nil),  // 20: concord.core.v1.SetDomainTrackingCertificateRequest
+	(*SetDomainTrackingCertificateResponse)(nil), // 21: concord.core.v1.SetDomainTrackingCertificateResponse
+	(*SuspendOrganizationRequest)(nil),           // 22: concord.core.v1.SuspendOrganizationRequest
+	(*SuspendOrganizationResponse)(nil),          // 23: concord.core.v1.SuspendOrganizationResponse
+	(*ResumeOrganizationRequest)(nil),            // 24: concord.core.v1.ResumeOrganizationRequest
+	(*ResumeOrganizationResponse)(nil),           // 25: concord.core.v1.ResumeOrganizationResponse
+	(*RestoreOrganizationRequest)(nil),           // 26: concord.core.v1.RestoreOrganizationRequest
+	(*RestoreOrganizationResponse)(nil),          // 27: concord.core.v1.RestoreOrganizationResponse
+	(*SetOrganizationPlanRequest)(nil),           // 28: concord.core.v1.SetOrganizationPlanRequest
+	(*SetOrganizationPlanResponse)(nil),          // 29: concord.core.v1.SetOrganizationPlanResponse
+	(*GrantCreditRequest)(nil),                   // 30: concord.core.v1.GrantCreditRequest
+	(*GrantCreditResponse)(nil),                  // 31: concord.core.v1.GrantCreditResponse
+	(*ReverseCreditEntryRequest)(nil),            // 32: concord.core.v1.ReverseCreditEntryRequest
+	(*ReverseCreditEntryResponse)(nil),           // 33: concord.core.v1.ReverseCreditEntryResponse
+	(*ListOrganizationCreditLedgerRequest)(nil),  // 34: concord.core.v1.ListOrganizationCreditLedgerRequest
+	(*ListOrganizationCreditLedgerResponse)(nil), // 35: concord.core.v1.ListOrganizationCreditLedgerResponse
+	(*BillingDrift)(nil),                         // 36: concord.core.v1.BillingDrift
+	(*DomainDispute)(nil),                        // 37: concord.core.v1.DomainDispute
+	(DomainDisputeStatus)(0),                     // 38: concord.core.v1.DomainDisputeStatus
+	(DomainStatus)(0),                            // 39: concord.core.v1.DomainStatus
+	(*StaffSetting)(nil),                         // 40: concord.core.v1.StaffSetting
+	(*structpb.Value)(nil),                       // 41: google.protobuf.Value
+	(*timestamppb.Timestamp)(nil),                // 42: google.protobuf.Timestamp
+	(*Domain)(nil),                               // 43: concord.core.v1.Domain
+	(*Organization)(nil),                         // 44: concord.core.v1.Organization
+	(*CreditEntry)(nil),                          // 45: concord.core.v1.CreditEntry
 }
 var file_concord_core_v1_admin_proto_depIdxs = []int32{
-	9,  // 0: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
-	0,  // 1: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
-	10, // 2: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	10, // 3: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	10, // 4: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	3,  // 5: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
-	5,  // 6: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
-	7,  // 7: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
-	1,  // 8: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
-	4,  // 9: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
-	6,  // 10: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
-	8,  // 11: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
-	2,  // 12: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
-	9,  // [9:13] is the sub-list for method output_type
-	5,  // [5:9] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	36, // 0: concord.core.v1.SyncBillingPaymentMethodsResponse.drift:type_name -> concord.core.v1.BillingDrift
+	36, // 1: concord.core.v1.SyncBillingPaymentMethodsResponse.price_drift:type_name -> concord.core.v1.BillingDrift
+	37, // 2: concord.core.v1.StaffDomainDispute.dispute:type_name -> concord.core.v1.DomainDispute
+	38, // 3: concord.core.v1.ListDomainDisputesRequest.status:type_name -> concord.core.v1.DomainDisputeStatus
+	5,  // 4: concord.core.v1.ListDomainDisputesResponse.disputes:type_name -> concord.core.v1.StaffDomainDispute
+	5,  // 5: concord.core.v1.GetDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
+	39, // 6: concord.core.v1.GetDomainDisputeResponse.domain_status:type_name -> concord.core.v1.DomainStatus
+	0,  // 7: concord.core.v1.GetDomainDisputeResponse.opener_evidence:type_name -> concord.core.v1.DisputeEvidence
+	0,  // 8: concord.core.v1.GetDomainDisputeResponse.owner_evidence:type_name -> concord.core.v1.DisputeEvidence
+	1,  // 9: concord.core.v1.ResolveDomainDisputeRequest.decision:type_name -> concord.core.v1.DisputeDecision
+	5,  // 10: concord.core.v1.ResolveDomainDisputeResponse.dispute:type_name -> concord.core.v1.StaffDomainDispute
+	40, // 11: concord.core.v1.GetOrganizationSettingsResponse.settings:type_name -> concord.core.v1.StaffSetting
+	41, // 12: concord.core.v1.SetSettingOverrideRequest.value:type_name -> google.protobuf.Value
+	42, // 13: concord.core.v1.SetSettingOverrideRequest.expire_time:type_name -> google.protobuf.Timestamp
+	40, // 14: concord.core.v1.SetSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
+	40, // 15: concord.core.v1.ClearSettingOverrideResponse.setting:type_name -> concord.core.v1.StaffSetting
+	41, // 16: concord.core.v1.SetPlatformSettingRequest.value:type_name -> google.protobuf.Value
+	41, // 17: concord.core.v1.SetPlatformSettingResponse.value:type_name -> google.protobuf.Value
+	43, // 18: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
+	2,  // 19: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
+	44, // 20: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 21: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 22: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	44, // 23: concord.core.v1.SetOrganizationPlanResponse.organization:type_name -> concord.core.v1.Organization
+	42, // 24: concord.core.v1.GrantCreditRequest.expire_time:type_name -> google.protobuf.Timestamp
+	45, // 25: concord.core.v1.GrantCreditResponse.entry:type_name -> concord.core.v1.CreditEntry
+	45, // 26: concord.core.v1.ReverseCreditEntryResponse.entry:type_name -> concord.core.v1.CreditEntry
+	42, // 27: concord.core.v1.ListOrganizationCreditLedgerResponse.next_expiry_time:type_name -> google.protobuf.Timestamp
+	45, // 28: concord.core.v1.ListOrganizationCreditLedgerResponse.entries:type_name -> concord.core.v1.CreditEntry
+	22, // 29: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
+	24, // 30: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
+	26, // 31: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
+	28, // 32: concord.core.v1.AdminService.SetOrganizationPlan:input_type -> concord.core.v1.SetOrganizationPlanRequest
+	20, // 33: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
+	12, // 34: concord.core.v1.AdminService.GetOrganizationSettings:input_type -> concord.core.v1.GetOrganizationSettingsRequest
+	14, // 35: concord.core.v1.AdminService.SetSettingOverride:input_type -> concord.core.v1.SetSettingOverrideRequest
+	16, // 36: concord.core.v1.AdminService.ClearSettingOverride:input_type -> concord.core.v1.ClearSettingOverrideRequest
+	18, // 37: concord.core.v1.AdminService.SetPlatformSetting:input_type -> concord.core.v1.SetPlatformSettingRequest
+	6,  // 38: concord.core.v1.AdminService.ListDomainDisputes:input_type -> concord.core.v1.ListDomainDisputesRequest
+	8,  // 39: concord.core.v1.AdminService.GetDomainDispute:input_type -> concord.core.v1.GetDomainDisputeRequest
+	10, // 40: concord.core.v1.AdminService.ResolveDomainDispute:input_type -> concord.core.v1.ResolveDomainDisputeRequest
+	30, // 41: concord.core.v1.AdminService.GrantCredit:input_type -> concord.core.v1.GrantCreditRequest
+	32, // 42: concord.core.v1.AdminService.ReverseCreditEntry:input_type -> concord.core.v1.ReverseCreditEntryRequest
+	34, // 43: concord.core.v1.AdminService.ListOrganizationCreditLedger:input_type -> concord.core.v1.ListOrganizationCreditLedgerRequest
+	3,  // 44: concord.core.v1.AdminService.SyncBillingPaymentMethods:input_type -> concord.core.v1.SyncBillingPaymentMethodsRequest
+	23, // 45: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
+	25, // 46: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
+	27, // 47: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
+	29, // 48: concord.core.v1.AdminService.SetOrganizationPlan:output_type -> concord.core.v1.SetOrganizationPlanResponse
+	21, // 49: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
+	13, // 50: concord.core.v1.AdminService.GetOrganizationSettings:output_type -> concord.core.v1.GetOrganizationSettingsResponse
+	15, // 51: concord.core.v1.AdminService.SetSettingOverride:output_type -> concord.core.v1.SetSettingOverrideResponse
+	17, // 52: concord.core.v1.AdminService.ClearSettingOverride:output_type -> concord.core.v1.ClearSettingOverrideResponse
+	19, // 53: concord.core.v1.AdminService.SetPlatformSetting:output_type -> concord.core.v1.SetPlatformSettingResponse
+	7,  // 54: concord.core.v1.AdminService.ListDomainDisputes:output_type -> concord.core.v1.ListDomainDisputesResponse
+	9,  // 55: concord.core.v1.AdminService.GetDomainDispute:output_type -> concord.core.v1.GetDomainDisputeResponse
+	11, // 56: concord.core.v1.AdminService.ResolveDomainDispute:output_type -> concord.core.v1.ResolveDomainDisputeResponse
+	31, // 57: concord.core.v1.AdminService.GrantCredit:output_type -> concord.core.v1.GrantCreditResponse
+	33, // 58: concord.core.v1.AdminService.ReverseCreditEntry:output_type -> concord.core.v1.ReverseCreditEntryResponse
+	35, // 59: concord.core.v1.AdminService.ListOrganizationCreditLedger:output_type -> concord.core.v1.ListOrganizationCreditLedgerResponse
+	4,  // 60: concord.core.v1.AdminService.SyncBillingPaymentMethods:output_type -> concord.core.v1.SyncBillingPaymentMethodsResponse
+	45, // [45:61] is the sub-list for method output_type
+	29, // [29:45] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_admin_proto_init() }
@@ -607,15 +2689,18 @@ func file_concord_core_v1_admin_proto_init() {
 	if File_concord_core_v1_admin_proto != nil {
 		return
 	}
+	file_concord_core_v1_billing_proto_init()
+	file_concord_core_v1_credit_proto_init()
 	file_concord_core_v1_domain_proto_init()
 	file_concord_core_v1_organization_proto_init()
+	file_concord_core_v1_settings_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_admin_proto_rawDesc), len(file_concord_core_v1_admin_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   8,
+			NumEnums:      3,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "campaign_id"
+  ],
+  "properties": {
+    "campaign_id": {
+      "type": "string",
+      "description": "Campaign ID (cmp_...).",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  }
+}

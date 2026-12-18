@@ -55,9 +55,19 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 	if c.OAuth != nil {
 		invalidator = append(invalidator, c.OAuth)
 	}
-	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: invalidator})
+	if c.Settings != nil {
+		// A plan change drops the organization's cached settings at once.
+		invalidator = append(invalidator, c.Settings)
+	}
+	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: invalidator, Plans: c.Plans})
 	if err != nil {
 		return fmt.Errorf("app: organizations: %w", err)
+	}
+	if err := c.addCredits(cfg, drivers, services, clk, rec, log); err != nil {
+		return err
+	}
+	if err := c.addBillingAccount(cfg, drivers, services, svc, clk, rec, log); err != nil {
+		return err
 	}
 	if c.identity != nil {
 		services.Organization = rpc.NewOrganizationHandler(svc, c.identity, log)
@@ -68,7 +78,14 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 			return fmt.Errorf("CONCORD_ADMIN_TOKEN: %w", err)
 		}
 		services.AdminAuthenticator = auth
-		services.Admin = rpc.NewAdminHandler(svc, log).WithTrackingCertificates(c.Domains)
+		admin := rpc.NewAdminHandler(svc, log).WithTrackingCertificates(c.Domains).WithSettings(c.Settings).WithDomainDisputes(c.Domains)
+		if c.BillingAccount != nil {
+			admin.WithBilling(c.BillingAccount)
+		}
+		if c.Credits != nil {
+			admin.WithCredits(c.Credits)
+		}
+		services.Admin = admin
 	}
 	if !cfg.OrgPurge {
 		return nil

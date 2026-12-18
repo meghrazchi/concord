@@ -6,6 +6,17 @@ coverage.out
 *.test
 /testdata/fuzz-cache/
 
+# Binaries that a plain "go build ./cmd/<name>" writes to the repo root
+/api
+/concordctl
+/core
+/dns
+/inbox
+/mcp
+/scheduler
+/smtp
+/worker
+
 # Local worktrees used for parallel feature work
 /.worktrees/
 
@@ -26,6 +37,13 @@ coverage.out
 # Web
 web/node_modules/
 web/dist/
+web/.next/
+web/out/
+web/csp/
+web-staff/node_modules/
+web-staff/.next/
+web-staff/out/
+web-staff/csp/
 .claude/settings.local.json
 
 # Python bytecode (examples)

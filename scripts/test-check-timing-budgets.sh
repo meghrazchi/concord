@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests scripts/check-timing-budgets.sh in a throwaway repository: a bare
 # sub-second wall-clock assertion is rejected; one using testtiming.Scale,
-# one with a "// timing:" reason, and second-scale or non-test ones pass.
+# one with a "// timing:" reason, and second-scale or non-test ones pass;
+# a measured percentile or latency needs Scale whatever its bound's unit.
 set -euo pipefail
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-timing-budgets.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -31,4 +32,19 @@ put b_test.go <<'G'
 	assert.InDelta(t, 100, float64(d/time.Microsecond), 5) // timing:
 G
 fail "an empty timing reason"
+
+put b_test.go <<'G'
+	assert.Less(t, p99, transactionalP99Budget, "p99 under load")
+G
+fail "a percentile against a named budget"
+
+put b_test.go <<'G'
+	assert.Less(t, latency, time.Second)
+G
+fail "a measured latency against whole seconds"
+
+put b_test.go <<'G'
+	assert.Less(t, p99, testtiming.Scale(transactionalP99Budget))
+G
+pass "a scaled percentile budget"
 echo "check-timing-budgets: ok"

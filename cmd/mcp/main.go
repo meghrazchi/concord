@@ -1,5 +1,8 @@
 // Command mcp is concord-mcp: it serves MCP (Streamable HTTP) and the tool-calling REST endpoints (docs/MCP_AND_TOOLS.md).
 //
+// "concord-mcp --role=admin" runs the staff MCP server instead (ADR-026
+// addendum): see admin.go.
+//
 // main only wires the shared bootstrap (internal/platform/service): base
 // configuration, logging, telemetry, /livez /readyz /metrics on the admin
 // address, and the graceful shutdown contract. Adapter logic lives in
@@ -9,6 +12,8 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -78,21 +83,56 @@ func (c *Config) validateAuthorizationServer() error {
 	return nil
 }
 
-func main() {
+// Roles of the binary (--role).
+const (
+	roleCustomer = "customer"
+	roleAdmin    = "admin"
+)
+
+// errUsage reports invalid command-line arguments.
+var errUsage = errors.New("usage: concord-mcp [--role=customer|admin]")
+
+// parseRole reads --role from args (default customer).
+func parseRole(args []string) (string, error) {
+	fs := flag.NewFlagSet("concord-mcp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	role := fs.String("role", roleCustomer, "customer (the MCP server of organizations) or admin (the staff MCP server)")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*role != roleCustomer && *role != roleAdmin) {
+		return "", errUsage
+	}
+	return *role, nil
+}
+
+func main() { os.Exit(run(context.Background(), os.Args[1:], nil)) }
+
+// run parses the role, loads its configuration (environ replaces the process
+// environment when non-nil) and runs the server.
+func run(ctx context.Context, args []string, environ map[string]string) int {
+	role, err := parseRole(args)
+	if err != nil {
+		return service.ReportConfigError(service.Program{Name: "concord-mcp"}, err)
+	}
+	if role == roleAdmin {
+		return runAdmin(ctx, service.Program{}, environ)
+	}
 	p := service.Program{Name: "concord-mcp"}
 	var cfg Config
-	if err := config.Load(&cfg, config.WithDefaults(map[string]string{"SERVICE_NAME": p.Name})); err != nil {
-		os.Exit(service.ReportConfigError(p, err))
+	opts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": p.Name})}
+	if environ != nil {
+		opts = append(opts, config.WithEnvironment(environ))
+	}
+	if err := config.Load(&cfg, opts...); err != nil {
+		return service.ReportConfigError(p, err)
 	}
 	// MCP responses are SSE streams that stay open while a tool runs or an
 	// elicitation waits for the user, so the write timeout is longer than
 	// the API default; clients reconnect the standalone stream after it.
 	srvCfg := server.DefaultConfig()
 	srvCfg.WriteTimeout = 5 * time.Minute
-	err := service.Run(context.Background(), service.Options{Config: cfg.Base, ServerConfig: srvCfg, Setup: setup(cfg)})
-	if err != nil {
-		os.Exit(service.ExitRuntime)
+	if err := service.Run(ctx, service.Options{Config: cfg.Base, ServerConfig: srvCfg, Setup: setup(cfg)}); err != nil {
+		return service.ExitRuntime
 	}
+	return service.ExitOK
 }
 
 func setup(cfg Config) service.Setup {

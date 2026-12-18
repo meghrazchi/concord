@@ -51,6 +51,19 @@ spec:
           annotations:
             summary: The domain DNS reconciler keeps failing at stage {{ $labels.stage }}.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
+        - alert: ConcordDomainReleaseBlocked
+          # A domain unverified past the claim window is released (deleted) by
+          # the reconciler. A skip means the domain is in use, which an
+          # unverified domain cannot be: the same domain is skipped on every
+          # pass until someone looks, and it holds the oldest-first batch.
+          expr: sum(increase(concord_domain_claim_events_total{event="release_skipped"}[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: An unverified domain past the claim window cannot be released because it is in use.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
         - alert: ConcordDomainsDegradingInBulk
           expr: sum(increase(concord_domain_status_transitions_total{to="degraded_dns"}[1h])) > 20
           labels:
@@ -106,6 +119,38 @@ spec:
           annotations:
             summary: Usage metering passes are failing; billing usage is behind.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
+        - alert: ConcordBillingExportFailing
+          # Records the provider or the ledger refused: nothing is lost, the
+          # next pass retries the same idempotency keys.
+          expr: sum(increase(concord_billing_export_records_total{result="failed"}[6h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Usage records could not be reported to the billing provider; invoices will be late.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+        - alert: ConcordBillingExportStalled
+          # The gauge exists only while billing is on, so a deployment
+          # without billing never fires. 0 means no pass has succeeded yet.
+          expr: (time() - max(concord_billing_export_last_success_timestamp_seconds)) > 6 * 3600 and max(concord_billing_export_last_success_timestamp_seconds) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: No billing export pass has succeeded for six hours.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+        - alert: ConcordBillingReconciliationDrift
+          # ADR-027: alert when the ledger and usage_daily differ by more than
+          # 0.1% (1000 ppm) over the lookback window.
+          expr: max(concord_billing_reconciliation_drift_ppm) > 1000
+          for: 6h
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The billing export ledger differs from usage_daily by more than 0.1%.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
         - alert: ConcordCredentialInvalidationDown
           # A replica that cannot hear revocations serves cached keys for at
           # most 5 s (degraded cache), so this is a degradation, not an outage.

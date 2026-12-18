@@ -122,17 +122,18 @@ func modelDKIMMode(mode corev1.DKIMMode) model.DKIMMode {
 	return ""
 }
 
-func identDomain(d *model.Domain) *corev1.Domain {
+func identDomain(dom *model.Domain) *corev1.Domain {
 	return &corev1.Domain{
-		Id:         string(d.ID),
-		Name:       d.Name,
-		Status:     domainStatuses[d.Status],
-		CreateTime: identTimestamp(d.CreatedAt),
-		VerifyTime: identTimestamp(d.VerifiedAt),
-		DkimMode:   dkimModes[d.DKIMMode.Effective()],
+		Id:         string(dom.ID),
+		Name:       dom.Name,
+		Status:     domainStatuses[dom.Status],
+		CreateTime: identTimestamp(dom.CreatedAt),
+		VerifyTime: identTimestamp(dom.VerifiedAt),
+		DkimMode:   dkimModes[dom.DKIMMode.Effective()],
 
-		TrackingEnabled: d.TrackingEnabled, TrackingCertificateReady: d.TrackingCertificateReady,
-		BimiLogoUrl: d.BIMILogoURL, BimiCertificateUrl: d.BIMICertificateURL,
+		TrackingEnabled: dom.TrackingEnabled, TrackingCertificateReady: dom.TrackingCertificateReady,
+		BimiLogoUrl: dom.BIMILogoURL, BimiCertificateUrl: dom.BIMICertificateURL,
+		OwnershipInherited: dom.OwnershipInherited, PausedReason: dom.PausedReason,
 	}
 }
 

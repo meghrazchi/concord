@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>REST API | Concord developer documentation</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to the content</a>
+<header class="site-header">
+<nav aria-label="Primary">
+<a class="brand" href="../index.html">Concord developers</a>
+<a href="../index.html">Home</a>
+<a href="index.html" aria-current="page">REST API</a>
+<a href="../rpc/index.html">ConnectRPC</a>
+<a href="../tools/index.html">Agent tools</a>
+<a href="../errors.html">Errors</a>
+<a href="../guides/index.html">Guides</a>
+</nav>
+</header>
+<main id="content">
+<h1>Fixture API 1.2.3</h1><p>First paragraph with &lt;b&gt;markup&lt;/b&gt;.</p><p>Second paragraph.</p><p>Base URL: <code>https://api.fixture.example</code></p><h2>Authentication</h2><p>Each operation lists the schemes it accepts. Scopes a key needs are named in the operation&#39;s summary and in the guides.</p><div class="table-scroll"><table><caption>Security schemes</caption><thead><tr><th scope="col">Scheme</th><th scope="col">Kind</th><th scope="col">Description</th></tr></thead><tbody><tr><td><code>bearer</code></td><td>HTTP bearer</td><td>A key.</td></tr><tr><td><code>consoleSession</code></td><td>API key in cookie session</td><td>A cookie.</td></tr></tbody></table></div><h2>Conventions</h2><p>Errors are RFC 9457 problem documents (application/problem+json) with a stable reason code; see the Errors section.</p><div class="table-scroll"><table><caption>Headers shared by the API</caption><thead><tr><th scope="col">Header</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>Idempotency-Key</code></td><td>Request header. Operations that create or send take it; a retry with the same key and body returns the original response.</td></tr><tr><td><code>RateLimit-Limit</code></td><td>Response header: the request budget of the current window.</td></tr><tr><td><code>RateLimit-Remaining</code></td><td>Response header: requests left in the window.</td></tr><tr><td><code>RateLimit-Reset</code></td><td>Response header: seconds until the window resets.</td></tr><tr><td><code>Retry-After</code></td><td>Response header on 429 and 503: seconds to wait before retrying.</td></tr><tr><td><code>X-Request-Id</code></td><td>Response header: correlation id; quote it when asking for support.</td></tr></tbody></table></div><h2 id="group-console-session"><a href="console-session.html">console-session</a></h2><div class="table-scroll"><table><caption>Operations of console-session</caption><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Summary</th></tr></thead><tbody><tr><td><code>GET</code></td><td><a href="console-session.html#op-getSession"><code>/console/v1/session</code></a></td><td>Session</td></tr></tbody></table></div><h2 id="group-items"><a href="items.html">items</a></h2><div class="table-scroll"><table><caption>Operations of items</caption><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Summary</th></tr></thead><tbody><tr><td><code>GET</code></td><td><a href="items.html#op-listItems"><code>/v1/items</code></a></td><td>List items (item:read)</td></tr><tr><td><code>POST</code></td><td><a href="items.html#op-createItem"><code>/v1/items</code></a></td><td>Create an item</td></tr><tr><td><code>DELETE</code></td><td><a href="items.html#op-deleteItem"><code>/v1/items/{id}</code></a></td><td>Delete an item</td></tr></tbody></table></div><h2 id="group-well-known"><a href="well-known.html">well-known</a></h2><div class="table-scroll"><table><caption>Operations of well-known</caption><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Summary</th></tr></thead><tbody><tr><td><code>GET</code></td><td><a href="well-known.html#op-get-well-known-thing"><code>/.well-known/thing</code></a></td><td>No operation id</td></tr></tbody></table></div><p><a href="schemas.html">All schemas</a></p>
+</main>
+<footer class="site-footer">
+<p>Concord developer documentation, version 1.2.3. Generated from the OpenAPI contract, the protobuf contracts and the tool registry.</p>
+</footer>
+</body>
+</html>

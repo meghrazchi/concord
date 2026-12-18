@@ -25,5 +25,5 @@ while IFS= read -r -d '' f; do
     }
     { previous_allows = /shared-transport-ok:/ ? 1 : 0 }
     END { exit bad }' "$f" || status=1
-done < <(find . -name '*_test.go' -not -path './.claude/*' -not -path './node_modules/*' -not -path './web/node_modules/*' -print0)
+done < <(find . -name '*_test.go' -not -path './.claude/*' -not -path './node_modules/*' -not -path './web/node_modules/*' -not -path './web-staff/node_modules/*' -print0)
 exit "$status"

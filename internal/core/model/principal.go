@@ -16,6 +16,7 @@ const (
 	ScopeSendMkt         Scope = "send:mkt"
 	ScopeSendRead        Scope = "send:read"
 	ScopeTemplateWrite   Scope = "template:write"
+	ScopeTemplateRead    Scope = "template:read"
 	ScopeDNSRead         Scope = "dns:read"
 	ScopeAnalyticsRead   Scope = "analytics:read"
 	ScopeSuppressionRead Scope = "suppression:read"
@@ -56,14 +57,45 @@ const (
 	// separate from inbox:write because an app password opens the mailbox's
 	// mail, which inbox:write alone never can.
 	ScopeInboxCredential Scope = "inbox:credential" //nolint:gosec // G101: a scope name, not a credential
+	// ScopeContactRead allows reading contacts, audiences and import jobs.
+	ScopeContactRead Scope = "contact:read"
+	// ScopeContactWrite allows creating, changing and deleting contacts and
+	// audiences, recording consent and importing contacts.
+	ScopeContactWrite Scope = "contact:write"
+	// ScopeCampaignRead allows reading campaigns and their progress.
+	ScopeCampaignRead Scope = "campaign:read"
+	// ScopeCampaignWrite allows creating and editing campaign drafts, and
+	// (with send:mkt, which sends) scheduling, pausing, resuming and
+	// canceling them. ScopeCampaignDraft, the scope of the agent tool, is
+	// enough to create and edit drafts only.
+	ScopeCampaignWrite Scope = "campaign:write"
+	// ScopeSettingsRead allows reading the settings catalog's effective
+	// values the organization may see (ADR-032).
+	ScopeSettingsRead Scope = "settings:read"
+	// ScopeSettingsWrite allows changing the organization's own values of
+	// the settings the catalog lets organizations change. A staff override
+	// is not reachable with it.
+	ScopeSettingsWrite Scope = "settings:write"
+	// ScopeBillingWrite allows opening the hosted billing pages: the checkout
+	// that subscribes to or changes a plan, and the customer portal that
+	// manages saved payment methods and invoices (ADR-027 addendum
+	// 2026-12-16). It reaches no card data and no tool: opening a payment
+	// page is a decision of a person, so it is not an OAuth scope.
+	ScopeBillingWrite Scope = "billing:write"
+	// ScopeCreditsRead allows reading the credit balance and ledger of the
+	// organization (ADR-027 addendum 2026-12-16, credits and gift credits).
+	// There is no write scope: an organization never writes credits.
+	ScopeCreditsRead Scope = "credits:read"
 )
 
 var allScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
-	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
+	ScopeTemplateWrite, ScopeTemplateRead, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
-	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential,
+	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential, ScopeContactRead, ScopeContactWrite,
+	ScopeCampaignRead, ScopeCampaignWrite, ScopeSettingsRead, ScopeSettingsWrite, ScopeBillingWrite,
+	ScopeCreditsRead,
 }
 
 // AllScopes returns every known scope (a copy).
@@ -127,9 +159,13 @@ type Principal struct {
 
 // ActorID identifies what authenticated the call, for the audit log, the
 // per-token send budget and idempotency fingerprints: the credential ID of
-// a key, or the grant ID of an OAuth access token (stable across refresh
-// rotation, so rotating tokens never resets a budget).
+// a key, the grant ID of an OAuth access token (stable across refresh
+// rotation, so rotating tokens never resets a budget), or the member of a
+// console session (stable across the member's sessions).
 func (p Principal) ActorID() string {
+	if p.Kind == CredentialSession {
+		return string(p.UserID)
+	}
 	if p.GrantID != "" {
 		return string(p.GrantID)
 	}

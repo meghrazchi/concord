@@ -2,8 +2,13 @@ syntax = "proto3";
 
 package concord.core.v1;
 
+import "concord/core/v1/billing.proto";
+import "concord/core/v1/credit.proto";
 import "concord/core/v1/domain.proto";
 import "concord/core/v1/organization.proto";
+import "concord/core/v1/settings.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 // AdminService is the platform staff surface (ADR-026). Only the admin
 // service principal (the service token CONCORD_ADMIN_TOKEN) may call it:
@@ -24,6 +29,12 @@ service AdminService {
   // RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
   // ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
   rpc RestoreOrganization(RestoreOrganizationRequest) returns (RestoreOrganizationResponse) {}
+  // SetOrganizationPlan assigns the plan named in the catalog that ships
+  // with the core (internal/core/plan/plans.yaml). The plan's limits apply
+  // to the organization's next send on every replica. Non-payment moves an
+  // organization to the restricted plan this way; no data is deleted.
+  // Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown plan.
+  rpc SetOrganizationPlan(SetOrganizationPlanRequest) returns (SetOrganizationPlanResponse) {}
   // SetDomainTrackingCertificate records whether a certificate for the
   // domain's tracking host (links.<domain>) is installed. It is the staff
   // override for a platform without certificate automation
@@ -35,6 +46,282 @@ service AdminService {
   // organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
   // for a malformed name.
   rpc SetDomainTrackingCertificate(SetDomainTrackingCertificateRequest) returns (SetDomainTrackingCertificateResponse) {}
+  // GetOrganizationSettings returns the effective value, source and any
+  // staff override of an organization's settings (ADR-032), every setting
+  // including the ones organizations cannot see; key limits it to one. Any
+  // staff role may read. Errors: NOT_FOUND (organization or key).
+  rpc GetOrganizationSettings(GetOrganizationSettingsRequest) returns (GetOrganizationSettingsResponse) {}
+  // SetSettingOverride makes a staff override of one organization's setting:
+  // it may exceed the plan's range but stays inside the setting's own range,
+  // needs a reason and a ticket, and may expire. It is audited in the
+  // organization's log with actor_type staff. The staff role must be one the
+  // catalog allows for the setting (admin). Errors: NOT_FOUND;
+  // INVALID_ARGUMENT (type, reason, ticket, expiry, or a platform-scoped
+  // setting); SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+  rpc SetSettingOverride(SetSettingOverrideRequest) returns (SetSettingOverrideResponse) {}
+  // ClearSettingOverride removes a staff override; the value falls back to
+  // the next layer. Reason and ticket are required. Clearing an override that
+  // does not exist succeeds and changes nothing. Errors: NOT_FOUND;
+  // INVALID_ARGUMENT; UNAUTHORIZED_SCOPE.
+  rpc ClearSettingOverride(ClearSettingOverrideRequest) returns (ClearSettingOverrideResponse) {}
+  // SetPlatformSetting sets the platform value of a setting, which replaces
+  // the catalog default for every organization (the plan's value still wins
+  // over it); a null value removes it. Errors: NOT_FOUND; INVALID_ARGUMENT;
+  // SETTING_OUT_OF_RANGE; UNAUTHORIZED_SCOPE.
+  rpc SetPlatformSetting(SetPlatformSettingRequest) returns (SetPlatformSettingResponse) {}
+  // ListDomainDisputes lists the domain disputes of every organization,
+  // oldest first (abuse and admin staff roles). Errors: INVALID_ARGUMENT.
+  rpc ListDomainDisputes(ListDomainDisputesRequest) returns (ListDomainDisputesResponse) {}
+  // GetDomainDispute returns one dispute with the domain it is about and
+  // what the verifier finds now for the opener's token and the owner's.
+  // Errors: NOT_FOUND; PERMISSION_DENIED.
+  rpc GetDomainDispute(GetDomainDisputeRequest) returns (GetDomainDisputeResponse) {}
+  // ResolveDomainDispute decides an open dispute: TRANSFER moves the name to
+  // the opener (only when the opener's token verifies and the owner's does
+  // not) and REJECT closes it. A reason and a ticket are required. Both
+  // organizations are audited with actor_type staff. Errors: NOT_FOUND;
+  // INVALID_ARGUMENT; PERMISSION_DENIED; FAILED_PRECONDITION
+  // (DISPUTE_STATE_CONFLICT) when the dispute is decided already or the
+  // evidence does not decide it; FAILED_PRECONDITION (DOMAIN_IN_USE) while
+  // the domain to take has mailboxes, aliases or inbound routes.
+  rpc ResolveDomainDispute(ResolveDomainDisputeRequest) returns (ResolveDomainDisputeResponse) {}
+  // GrantCredit adds a gift credit to an organization's ledger (ADR-027
+  // addendum, credits and gift credits): amount in the smallest currency
+  // unit, a reason that holds no personal data, a ticket, an optional expiry
+  // and an idempotency key (a repeated key returns the first entry and adds
+  // nothing). The staff admin role only. The grant is audited in the
+  // organization's log with actor_type staff, in the same transaction.
+  // Errors: NOT_FOUND; INVALID_ARGUMENT; FAILED_PRECONDITION
+  // (CREDIT_GRANT_TOO_LARGE, above billing.max_gift_credit_per_grant);
+  // PERMISSION_DENIED.
+  rpc GrantCredit(GrantCreditRequest) returns (GrantCreditResponse) {}
+  // ReverseCreditEntry appends the reversal of a gift or purchase; the
+  // original stays unchanged. The staff admin role only. Errors: NOT_FOUND;
+  // INVALID_ARGUMENT; FAILED_PRECONDITION (CREDIT_ENTRY_NOT_REVERSIBLE: the
+  // entry is a reversal, an expiry or usage, was reversed already, or is a
+  // gift that expired); PERMISSION_DENIED.
+  rpc ReverseCreditEntry(ReverseCreditEntryRequest) returns (ReverseCreditEntryResponse) {}
+  // ListOrganizationCreditLedger returns an organization's balance and
+  // ledger, newest first. Any staff role may read. Errors: NOT_FOUND;
+  // INVALID_ARGUMENT.
+  rpc ListOrganizationCreditLedger(ListOrganizationCreditLedgerRequest) returns (ListOrganizationCreditLedgerResponse) {}
+  // SyncBillingPaymentMethods applies the catalog's billing.payment_methods
+  // to the billing provider, one configuration per plan, and the catalog's
+  // prices (plans.yaml prices_cents) as provider products and prices found
+  // by lookup key, and reports what differed. With dry_run nothing changes.
+  // It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
+  // billing; UNAVAILABLE when the provider fails.
+  rpc SyncBillingPaymentMethods(SyncBillingPaymentMethodsRequest) returns (SyncBillingPaymentMethodsResponse) {}
+}
+
+// SyncBillingPaymentMethodsRequest asks for a sync or, with dry_run, only
+// for the report.
+message SyncBillingPaymentMethodsRequest {
+  // The staff member's identifier, for the audit trail.
+  string staff_id = 1;
+  // Report the differences without applying them.
+  bool dry_run = 2;
+}
+
+// SyncBillingPaymentMethodsResponse reports the differences found.
+message SyncBillingPaymentMethodsResponse {
+  // One entry per plan that differed (applied unless dry_run).
+  repeated BillingDrift drift = 1;
+  // True when the differences were applied (not a dry run).
+  bool applied = 2;
+  // One entry per price that was missing at the provider or whose amount
+  // differed (a new price takes the lookup key and the old one is archived;
+  // applied unless dry_run).
+  repeated BillingDrift price_drift = 3;
+}
+
+// StaffDomainDispute is a dispute as platform staff see it.
+message StaffDomainDispute {
+  // The dispute.
+  DomainDispute dispute = 1;
+  // The organization that opened it.
+  string org_id = 2;
+  // How to reach the opener.
+  string contact = 3;
+  // Who decided and why; empty while open.
+  string resolved_by = 4;
+  // The reason given with the decision.
+  string reason = 5;
+  // The ticket given with the decision.
+  string ticket = 6;
+}
+
+// DisputeEvidence is what the verifier finds at _concord.<name> for a token.
+enum DisputeEvidence {
+  // Not looked up (no domain registered under the name for the owner side).
+  DISPUTE_EVIDENCE_UNSPECIFIED = 0;
+  // The token is published.
+  DISPUTE_EVIDENCE_VERIFIED = 1;
+  // It is not.
+  DISPUTE_EVIDENCE_MISSING = 2;
+  // The lookup failed temporarily.
+  DISPUTE_EVIDENCE_UNAVAILABLE = 3;
+}
+
+// DisputeDecision is how staff close a dispute.
+enum DisputeDecision {
+  // Not set.
+  DISPUTE_DECISION_UNSPECIFIED = 0;
+  // Move the name to the organization that opened the dispute.
+  DISPUTE_DECISION_TRANSFER = 1;
+  // Close the dispute and change nothing else.
+  DISPUTE_DECISION_REJECT = 2;
+}
+
+// ListDomainDisputesRequest filters and pages the disputes.
+message ListDomainDisputesRequest {
+  // The staff member's identifier, for the audit trail.
+  string staff_id = 1;
+  // Only disputes with this status; unset lists all.
+  DomainDisputeStatus status = 2;
+  // At most this many (1 to 99).
+  int32 page_size = 3;
+  // The next_page_token of the previous page.
+  string page_token = 4;
+}
+
+// ListDomainDisputesResponse is one page.
+message ListDomainDisputesResponse {
+  // The disputes, oldest first.
+  repeated StaffDomainDispute disputes = 1;
+  // Pass it as page_token for the next page; empty at the end.
+  string next_page_token = 2;
+}
+
+// GetDomainDisputeRequest names a dispute.
+message GetDomainDisputeRequest {
+  // Dispute ID ("dsp_...").
+  string dispute_id = 1;
+  // The staff member's identifier.
+  string staff_id = 2;
+}
+
+// GetDomainDisputeResponse is the dispute with its evidence.
+message GetDomainDisputeResponse {
+  // The dispute.
+  StaffDomainDispute dispute = 1;
+  // Whether a domain is registered under the name now.
+  bool domain_exists = 2;
+  // Its status and whether it ever reached ACTIVE.
+  DomainStatus domain_status = 3;
+  bool domain_verified = 4;
+  // The organization that has the name; empty when none.
+  string owner_org_id = 5;
+  // The opener's token as the verifier finds it now.
+  DisputeEvidence opener_evidence = 6;
+  // The owner's own ownership token as the verifier finds it now.
+  DisputeEvidence owner_evidence = 7;
+}
+
+// ResolveDomainDisputeRequest is a staff decision.
+message ResolveDomainDisputeRequest {
+  // Dispute ID ("dsp_...").
+  string dispute_id = 1;
+  // The decision.
+  DisputeDecision decision = 2;
+  // Why; required.
+  string reason = 3;
+  // The support ticket reference; required.
+  string ticket = 4;
+  // The staff member's identifier; required.
+  string staff_id = 5;
+}
+
+// ResolveDomainDisputeResponse returns the decided dispute.
+message ResolveDomainDisputeResponse {
+  // The dispute.
+  StaffDomainDispute dispute = 1;
+}
+
+// GetOrganizationSettingsRequest names the organization.
+message GetOrganizationSettingsRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The staff member's identifier, for the audit trail.
+  string staff_id = 2;
+  // One setting's key; empty returns every setting.
+  string key = 3;
+}
+
+// GetOrganizationSettingsResponse returns the settings.
+message GetOrganizationSettingsResponse {
+  // The settings, ordered by key.
+  repeated StaffSetting settings = 1;
+}
+
+// SetSettingOverrideRequest is a staff override.
+message SetSettingOverrideRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The dotted key.
+  string key = 2;
+  // The overriding value.
+  google.protobuf.Value value = 3;
+  // Why; required.
+  string reason = 4;
+  // The support ticket reference; required.
+  string ticket = 5;
+  // When the override stops applying (within a year); unset for none.
+  google.protobuf.Timestamp expire_time = 6;
+  // The staff member's identifier; required.
+  string staff_id = 7;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 8;
+}
+
+// SetSettingOverrideResponse returns the setting after the change.
+message SetSettingOverrideResponse {
+  // The setting.
+  StaffSetting setting = 1;
+}
+
+// ClearSettingOverrideRequest names the override to remove.
+message ClearSettingOverrideRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The dotted key.
+  string key = 2;
+  // Why; required.
+  string reason = 3;
+  // The support ticket reference; required.
+  string ticket = 4;
+  // The staff member's identifier; required.
+  string staff_id = 5;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 6;
+}
+
+// ClearSettingOverrideResponse returns the setting after the change.
+message ClearSettingOverrideResponse {
+  // The setting.
+  StaffSetting setting = 1;
+}
+
+// SetPlatformSettingRequest sets a platform value.
+message SetPlatformSettingRequest {
+  // The dotted key.
+  string key = 1;
+  // The value; null removes the platform value.
+  google.protobuf.Value value = 2;
+  // The staff member's identifier; required.
+  string staff_id = 3;
+  // Adapter request ID for the logs (optional).
+  string request_id = 4;
+}
+
+// SetPlatformSettingResponse returns the platform value now in force.
+message SetPlatformSettingResponse {
+  // The dotted key.
+  string key = 1;
+  // The platform value, or the catalog default when none is set.
+  google.protobuf.Value value = 2;
+  // Whether staff set a platform value.
+  bool platform_value_set = 3;
 }
 
 // SetDomainTrackingCertificateRequest names the domain and the state.
@@ -111,4 +398,99 @@ message RestoreOrganizationRequest {
 message RestoreOrganizationResponse {
   // The organization after the change.
   Organization organization = 1;
+}
+
+// SetOrganizationPlanRequest names the organization and the plan.
+message SetOrganizationPlanRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // Plan name from the catalog, for example "starter".
+  string plan = 2;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 3;
+}
+
+// SetOrganizationPlanResponse returns the organization.
+message SetOrganizationPlanResponse {
+  // The organization after the change.
+  Organization organization = 1;
+}
+
+// GrantCreditRequest is a staff gift credit.
+message GrantCreditRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // Amount in the smallest currency unit; positive.
+  int64 amount = 2;
+  // Why; 1 to 200 characters of letters, digits, spaces and . , ; : ! ? ( )
+  // / _ # + - ' only. It never holds personal data.
+  string reason = 3;
+  // The support ticket reference; required.
+  string ticket = 4;
+  // When the unused amount expires; unset for no expiry.
+  google.protobuf.Timestamp expire_time = 5;
+  // A repeated key returns the first entry and adds nothing. Required.
+  string idempotency_key = 6;
+  // The staff member's identifier; required.
+  string staff_id = 7;
+}
+
+// GrantCreditResponse returns the entry.
+message GrantCreditResponse {
+  // The new entry, or the first entry for a repeated key.
+  CreditEntry entry = 1;
+  // False when the idempotency key was seen before.
+  bool created = 2;
+}
+
+// ReverseCreditEntryRequest names the entry to reverse.
+message ReverseCreditEntryRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // The entry to reverse ("cre_...").
+  string entry_id = 2;
+  // Why; the charset of GrantCreditRequest.reason.
+  string reason = 3;
+  // The support ticket reference; required.
+  string ticket = 4;
+  // A repeated key returns the first reversal. Required.
+  string idempotency_key = 5;
+  // The staff member's identifier; required.
+  string staff_id = 6;
+}
+
+// ReverseCreditEntryResponse returns the reversing entry.
+message ReverseCreditEntryResponse {
+  // The new reversal, or the first one for a repeated key.
+  CreditEntry entry = 1;
+  // False when the idempotency key was seen before.
+  bool created = 2;
+}
+
+// ListOrganizationCreditLedgerRequest names the organization.
+message ListOrganizationCreditLedgerRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // At most this many entries (1 to 100; default 50).
+  int32 page_size = 2;
+  // The next_page_token of the previous page.
+  string page_token = 3;
+  // The staff member's identifier, for the log.
+  string staff_id = 4;
+}
+
+// ListOrganizationCreditLedgerResponse is the balance and one page.
+message ListOrganizationCreditLedgerResponse {
+  // The balance in the smallest currency unit.
+  int64 balance = 1;
+  // Lower-case ISO 4217 currency code.
+  string currency = 2;
+  // When the soonest expiring gift expires; unset when none does.
+  google.protobuf.Timestamp next_expiry_time = 3;
+  // How much of the balance expires then.
+  int64 next_expiry_amount = 4;
+  // The entries, newest first.
+  repeated CreditEntry entries = 5;
+  // Continues the list; empty on the last page.
+  string next_page_token = 6;
 }

@@ -438,3 +438,27 @@ func TestMTADeferralIsNotInjectedAgain(t *testing.T) {
 	require.Len(t, fixture.transport.calls, 2)
 	assert.Equal(t, []string{"later@example.org"}, fixture.transport.calls[1].To, "only the core's own deferral is retried")
 }
+
+func TestHardBounceMovesTheContactToBounced(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t, true)
+	contacts := fixture.store.Stores().Contacts
+	for _, address := range []string{"bounce@example.org", "ana@example.org"} {
+		_, err := contacts.UpsertContacts(t.Context(), orgID, []model.ContactUpsert{{
+			ID: model.NewContactID(model.UUID{1, byte(len(address))}), Email: address, Status: model.ContactSubscribed,
+			Consent: model.Consent{Source: "signup_form", At: startTime}, DoubleOptInAt: startTime, At: startTime,
+		}})
+		require.NoError(t, err)
+	}
+	fixture.deps.Contacts = contacts
+	fixture.message(t, liveCred, "ana@example.org", "bounce@example.org")
+
+	require.NoError(t, fixture.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional))
+
+	bounced, err := contacts.FindContactByEmail(t.Context(), orgID, "bounce@example.org")
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactBounced, bounced.Status)
+	delivered, err := contacts.FindContactByEmail(t.Context(), orgID, "ana@example.org")
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactSubscribed, delivered.Status, "only the bounced address moves")
+}

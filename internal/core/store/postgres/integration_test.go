@@ -75,7 +75,12 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
-	"mailbox_data_requests", "mailbox_shares",
+	"mailbox_data_requests", "mailbox_shares", "templates", "template_versions",
+	"contacts", "audiences", "audience_members", "contact_import_jobs", "schedules", "schedule_slots",
+	"campaigns", "campaign_recipients",
+	"billing_exports", "billing_customers", "billing_payment_state",
+	"organization_settings", "setting_overrides",
+	"domain_claims", "domain_disputes", "credit_ledger",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -91,7 +96,7 @@ var identityTenantTables = []string{"oauth_grants", "oauth_codes", "oauth_tokens
 var platformTables = []string{
 	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users", "oauth_clients",
 	"webauthn_credentials", "webauthn_challenges",
-	"egress_ips", "ip_warmup_daily", "purged_organizations",
+	"egress_ips", "ip_warmup_daily", "purged_organizations", "platform_settings", "billing_webhook_events",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -204,7 +209,20 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	}))
 	require.NoError(t, stores.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
 	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
+	seedSchedule(t, stores, dom, org.CreatedAt)
 	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
+	seedContacts(t, stores, org.ID, org.CreatedAt)
+	seedCampaign(t, stores, dom, org.CreatedAt)
+	seedTemplate := model.Template{
+		ID: model.NewTemplateID(uuid7(t)), OrgID: org.ID, Slug: "tpl-" + tag, Name: "Receipt",
+		Stream: model.StreamTransactional, CreatedAt: org.CreatedAt,
+	}
+	require.NoError(t, stores.Templates.CreateTemplate(ctx, org.ID, seedTemplate))
+	_, err = stores.Templates.AddTemplateVersion(ctx, org.ID, model.TemplateVersion{
+		ID: model.NewTemplateVersionID(uuid7(t)), OrgID: org.ID, TemplateID: seedTemplate.ID, Subject: "Hi",
+		HTML: "<p>Hi {{ name }}</p>", PlainText: "Hi {{ name }}", RequiredVars: []string{"name"}, CreatedAt: org.CreatedAt,
+	})
+	require.NoError(t, err)
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, store.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -216,7 +234,118 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 		_, err := tx.Usage.MeterUsage(ctx, org.CreatedAt, 100)
 		return err
 	}))
+	// billing_exports and billing_customers: one reported day and the
+	// provider reference.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		if _, err := tx.Billing.RecordBillingExport(ctx, org.ID, model.BillingExport{
+			Day: model.UTCDay(org.CreatedAt), Metric: model.BillingMetricRecipientsAccepted, Revision: 1, Quantity: 1,
+			IdempotencyKey: "seed-" + tag, Provider: "memory", ExportedAt: org.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Billing.SetBillingCustomer(ctx, org.ID, "cus_"+tag, "memory", org.CreatedAt); err != nil {
+			return err
+		}
+		return tx.Billing.PutBillingPaymentState(ctx, org.ID, model.BillingPaymentState{
+			Status: model.PaymentStateGrace, FailedAt: org.CreatedAt, PreviousPlan: "starter",
+		})
+	}))
+	// credit_ledger: one gift.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		_, _, err := tx.Credits.AppendCreditEntry(ctx, org.ID, model.CreditEntry{
+			ID: model.NewCreditEntryID(uuid7(t)), Kind: model.CreditGift, Amount: 100, ActorType: model.CreditActorStaff, Actor: "seed",
+			Reason: "Seed gift", Ticket: "SEED-1", IdempotencyKey: "seed-" + tag, CreatedAt: org.CreatedAt,
+		})
+		return err
+	}))
+	// organization_settings and setting_overrides: one value and one staff
+	// override of the organization.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		if err := tx.Settings.PutOrganizationSetting(ctx, org.ID, model.OrgSetting{
+			Key: "sending.daily_quota", Value: "500", UpdatedBy: "seed", UpdatedAt: org.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		return tx.Settings.PutSettingOverride(ctx, org.ID, model.SettingOverride{
+			Key: "sending.daily_quota", Value: "900", Reason: "seed", Ticket: "SEED-1", CreatedBy: "seed", CreatedAt: org.CreatedAt,
+		})
+	}))
+	// domain_claims and domain_disputes: one claim on another organization's
+	// name and one dispute of it.
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		if err := tx.Domains.CreateDomainClaim(ctx, org.ID, model.DomainClaim{
+			ID: model.NewDomainID(uuid7(t)), OrgID: org.ID, Name: "claim-" + tag + ".example", Token: "claimtoken-" + tag + "-seed",
+			CreatedAt: org.CreatedAt, ExpiresAt: org.CreatedAt.Add(time.Hour),
+		}); err != nil {
+			return err
+		}
+		return tx.Disputes.CreateDomainDispute(ctx, org.ID, model.DomainDispute{
+			ID: model.NewDisputeID(uuid7(t)), OrgID: org.ID, Name: "dispute-" + tag + ".example", Contact: "seed contact",
+			Token: "disputetoken-" + tag + "-seed", CreatedAt: org.CreatedAt,
+		})
+	}))
 	return org.ID, msg, cred
+}
+
+// seedSchedule writes a recipient_tz schedule with one slot, which fills both
+// schedules and schedule_slots.
+func seedSchedule(t *testing.T, stores ports.Stores, dom model.Domain, now time.Time) {
+	t.Helper()
+	sched := model.Schedule{
+		ID: model.NewScheduleID(uuid7(t)), OrgID: dom.OrgID, DomainID: dom.ID, Kind: model.ScheduleRecipientTZ, Timezone: "Europe/Berlin",
+		LocalRunAt: time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), NextRunAt: now.Add(time.Hour), Status: model.ScheduleActive,
+		CreatedAt: now, UpdatedAt: now,
+		Payload: model.SchedulePayload{
+			From: "hello@" + dom.Name, Recipients: []model.ScheduleRecipient{{Email: "ana@example.com", Timezone: "Asia/Tokyo"}},
+			Subject: "Hi", Text: "Body",
+		},
+	}
+	slots := []model.ScheduleSlot{{Timezone: "Asia/Tokyo", DueAt: now.Add(time.Hour)}}
+	require.NoError(t, stores.Schedules.CreateSchedule(t.Context(), dom.OrgID, sched, slots))
+}
+
+// seedContacts writes a contact, a static audience with that contact as its
+// member and a queued import job.
+func seedContacts(t *testing.T, stores ports.Stores, org model.OrgID, createdAt time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	contact := model.ContactUpsert{
+		ID: model.NewContactID(uuid7(t)), Email: "contact-" + strings.ToLower(string(org)[len(org)-12:]) + "@example.org",
+		Attributes: map[string]any{"plan": "free"}, Status: model.ContactSubscribed,
+		Consent: model.Consent{Source: "api", At: createdAt}, At: createdAt,
+	}
+	_, err := stores.Contacts.UpsertContacts(ctx, org, []model.ContactUpsert{contact})
+	require.NoError(t, err)
+	audience := model.Audience{ID: model.NewAudienceID(uuid7(t)), OrgID: org, Name: "seed", Kind: model.AudienceStatic, CreatedAt: createdAt, UpdatedAt: createdAt}
+	require.NoError(t, stores.Contacts.CreateAudience(ctx, org, audience))
+	_, err = stores.Contacts.AddAudienceMembers(ctx, org, audience.ID, []model.ContactID{contact.ID}, createdAt)
+	require.NoError(t, err)
+	jobID := model.NewImportJobID(uuid7(t))
+	require.NoError(t, stores.Contacts.CreateImportJob(ctx, org, model.ImportJob{
+		ID: jobID, OrgID: org, Provenance: model.ProvenanceUnknown, BlobKey: "contact-imports/" + string(jobID) + ".csv", SizeBytes: 1, CreatedAt: createdAt,
+	}))
+}
+
+// seedCampaign writes a campaign of an audience of its own and records one
+// contact as sent, which fills both campaigns and campaign_recipients.
+func seedCampaign(t *testing.T, stores ports.Stores, dom model.Domain, now time.Time) {
+	t.Helper()
+	ctx, org := t.Context(), dom.OrgID
+	audience := model.Audience{ID: model.NewAudienceID(uuid7(t)), OrgID: org, Name: "campaign-seed", Kind: model.AudienceStatic, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, stores.Contacts.CreateAudience(ctx, org, audience))
+	campaign := model.Campaign{
+		ID: model.NewCampaignID(uuid7(t)), OrgID: org, DomainID: dom.ID, AudienceID: audience.ID, Name: "Seed", TemplateSlug: "seed",
+		From: "news@" + dom.Name, Variables: map[string]any{"offer": "20%"}, Status: model.CampaignDraft, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, stores.Campaigns.CreateCampaign(ctx, org, campaign))
+	_, err := stores.Campaigns.TransitionCampaign(ctx, org, campaign.ID, model.CampaignTransition{
+		From: []model.CampaignStatus{model.CampaignDraft}, To: model.CampaignFanningOut, At: now, StartedAt: now,
+	})
+	require.NoError(t, err)
+	_, err = stores.Campaigns.RecordCampaignBatch(ctx, org, campaign.ID, model.CampaignBatch{
+		Recipients: []model.CampaignRecipient{{ContactID: model.NewContactID(uuid7(t)), Outcome: model.OutcomeSent}}, At: now,
+	})
+	require.NoError(t, err)
 }
 
 // seedMembers writes the identity plane's tenant rows of org (a member and
@@ -554,6 +683,54 @@ func TestDomainClaimRoleIsNarrow(t *testing.T) {
 	if claimed[0].OrgID != orgA {
 		require.ErrorIs(t, err, model.ErrNotFound)
 	}
+}
+
+// TestScheduleClaimRoleIsNarrow checks the cross-tenant claim of 00038:
+// concord_platform may take a lease (status and the lease columns) and nothing
+// else, concord_app without a tenant sees no schedules, and the claim function
+// spans tenants.
+func TestScheduleClaimRoleIsNarrow(t *testing.T) {
+	t.Parallel()
+	store, db := newStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for range 2 {
+		org, _, _ := seedTenant(t, store)
+		domain := model.Domain{ID: model.NewDomainID(uuid7(t)), OrgID: org, Name: "sched-" + strings.ToLower(string(org)[len(org)-12:]) + ".example", Status: model.DomainPending, CreatedAt: now}
+		require.NoError(t, store.Stores().Domains.CreateDomain(ctx, org, domain))
+		require.NoError(t, store.Stores().Schedules.CreateSchedule(ctx, org, model.Schedule{
+			ID: model.NewScheduleID(uuid7(t)), OrgID: org, DomainID: domain.ID, Kind: model.ScheduleOneOff, Timezone: "UTC",
+			NextRunAt: now.Add(-time.Minute), Status: model.ScheduleActive, CreatedAt: now, UpdatedAt: now,
+			Payload: model.SchedulePayload{From: "a@" + domain.Name, Recipients: []model.ScheduleRecipient{{Email: "b@example.com"}}, Subject: "s", Text: "t"},
+		}, nil))
+	}
+	super := pgtest.Pool(t, server.SuperDSN(db))
+
+	for name, statement := range map[string]string{
+		"the payload":      `UPDATE schedules SET payload_json = '{}'`,
+		"the next run":     `UPDATE schedules SET next_run_at = now()`,
+		"the organization": `UPDATE schedules SET org_id = org_id`,
+		"deleting a row":   `DELETE FROM schedules`,
+	} {
+		tx, err := super.Begin(ctx)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `SET LOCAL ROLE concord_platform`)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, statement)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr, name)
+		assert.Equal(t, "42501", pgErr.Code, "concord_platform may not change %s", name)
+		require.NoError(t, tx.Rollback(ctx))
+	}
+
+	app := pgtest.Pool(t, server.AppDSN(db))
+	var n int
+	require.NoError(t, app.QueryRow(ctx, `SELECT count(*) FROM schedules`).Scan(&n))
+	assert.Zero(t, n, "concord_app without a tenant sees no schedules")
+
+	claims, err := store.Stores().Schedules.ClaimDueSchedules(ctx, now, time.Minute, 10)
+	require.NoError(t, err)
+	assert.Len(t, claims, 2, "the claim function spans tenants")
 }
 
 // seedInbox writes one row of every inbox table (00022, 00024, 00025) for dom.

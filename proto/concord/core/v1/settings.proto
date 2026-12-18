@@ -1,0 +1,202 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// SettingsService is the organization's access to the settings catalog
+// (ADR-032, docs/API.md "Settings"): every per-tenant setting with its
+// effective value, where that value came from, the range it may take and
+// whether the caller may change it. The value is resolved in this order, the
+// last layer winning: the platform default, the plan's value, the
+// organization's own value (only inside the range the plan allows), and a
+// staff override (which may exceed the plan). Staff overrides are not on this
+// service: they are AdminService calls.
+//
+// Scopes: settings:read to read; settings:write to change the
+// organization's own values. A setting the catalog marks as not visible to
+// organizations is NOT_FOUND here. Every write is audited.
+service SettingsService {
+  // ListSettings lists the settings the organization may see, ordered by
+  // key, with their effective values. page_token is the last key of the
+  // previous page.
+  rpc ListSettings(ListSettingsRequest) returns (ListSettingsResponse) {}
+  // GetSetting returns one setting. Errors: NOT_FOUND for an unknown key or
+  // one the organization may not see.
+  rpc GetSetting(GetSettingRequest) returns (GetSettingResponse) {}
+  // UpdateSetting sets the organization's own value of a setting. Errors:
+  // NOT_FOUND; INVALID_ARGUMENT (wrong type, or a null value: use
+  // ResetSetting); SETTING_NOT_EDITABLE (the catalog does not let
+  // organizations change the key, or a staff override is in force);
+  // SETTING_OUT_OF_RANGE (outside the range the plan allows; the details
+  // carry min and max).
+  rpc UpdateSetting(UpdateSettingRequest) returns (UpdateSettingResponse) {}
+  // ResetSetting removes the organization's own value, so the plan's or the
+  // default value applies again. Resetting a value that is not set succeeds
+  // and changes nothing. Errors: NOT_FOUND; SETTING_NOT_EDITABLE.
+  rpc ResetSetting(ResetSettingRequest) returns (ResetSettingResponse) {}
+}
+
+// SettingType is the type of a setting's value.
+enum SettingType {
+  // Not set.
+  SETTING_TYPE_UNSPECIFIED = 0;
+  // A whole number (JSON number).
+  SETTING_TYPE_INT = 1;
+  // A boolean.
+  SETTING_TYPE_BOOL = 2;
+  // A duration as text such as "90s" or "2h".
+  SETTING_TYPE_DURATION = 3;
+  // One of the allowed strings of the range.
+  SETTING_TYPE_ENUM = 4;
+  // Text of at most the range's max_length bytes.
+  SETTING_TYPE_STRING = 5;
+  // A non-empty list of distinct values from the range's allowed values, as a
+  // JSON array of strings.
+  SETTING_TYPE_ENUM_LIST = 6;
+}
+
+// SettingSource is the layer an effective value came from. Clients must
+// accept values they do not know.
+enum SettingSource {
+  // Not set.
+  SETTING_SOURCE_UNSPECIFIED = 0;
+  // The catalog default, or the platform value staff set.
+  SETTING_SOURCE_DEFAULT = 1;
+  // The plan's value.
+  SETTING_SOURCE_PLAN = 2;
+  // The organization's own value.
+  SETTING_SOURCE_ORGANIZATION = 3;
+  // A staff override.
+  SETTING_SOURCE_OVERRIDE = 4;
+}
+
+// SettingRange is what a value of a setting may be. Only the fields of the
+// setting's type are set.
+message SettingRange {
+  // Smallest value of an int (a number) or a duration (text), inclusive.
+  google.protobuf.Value min = 1;
+  // Largest value; for an organization it is capped by the plan's value.
+  google.protobuf.Value max = 2;
+  // The values of an enum.
+  repeated string allowed = 3;
+  // The longest text of a string, in bytes.
+  int32 max_length = 4;
+}
+
+// Setting is one setting with its effective value.
+message Setting {
+  // The dotted key, for example "sending.daily_quota".
+  string key = 1;
+  // The category, the first segment of the key.
+  string category = 2;
+  // What the setting does.
+  string description = 3;
+  // The value type.
+  SettingType type = 4;
+  // The effective value: a number, a boolean or text.
+  google.protobuf.Value value = 5;
+  // Where the value came from.
+  SettingSource source = 6;
+  // The name of the plan that governs the organization; empty without one.
+  string plan = 7;
+  // What the organization may choose from (the plan caps it).
+  SettingRange range = 8;
+  // Whether the caller may change it now.
+  bool editable = 9;
+  // Whether changing it loosens a limit or touches security: the agent tool
+  // asks the user to confirm.
+  bool sensitive = 10;
+}
+
+// ListSettingsRequest selects a page.
+message ListSettingsRequest {
+  // Keep one category; empty keeps all. An unknown category is
+  // INVALID_ARGUMENT.
+  string category = 1;
+  // Paging; page_token is the last key of the previous page.
+  PageRequest page = 2;
+}
+
+// ListSettingsResponse is a page of settings.
+message ListSettingsResponse {
+  // The settings, ordered by key.
+  repeated Setting settings = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
+// GetSettingRequest names a setting.
+message GetSettingRequest {
+  // The dotted key.
+  string key = 1;
+}
+
+// GetSettingResponse returns the setting.
+message GetSettingResponse {
+  // The setting.
+  Setting setting = 1;
+}
+
+// UpdateSettingRequest sets the organization's own value.
+message UpdateSettingRequest {
+  // The dotted key.
+  string key = 1;
+  // The new value; it must be of the setting's type and inside the range.
+  google.protobuf.Value value = 2;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 3;
+}
+
+// UpdateSettingResponse returns the setting after the change.
+message UpdateSettingResponse {
+  // The setting.
+  Setting setting = 1;
+}
+
+// ResetSettingRequest names the setting to return to its plan or default
+// value.
+message ResetSettingRequest {
+  // The dotted key.
+  string key = 1;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 2;
+}
+
+// ResetSettingResponse returns the setting after the change.
+message ResetSettingResponse {
+  // The setting.
+  Setting setting = 1;
+}
+
+// SettingOverride is a staff override of one setting of one organization.
+message SettingOverride {
+  // The overriding value.
+  google.protobuf.Value value = 1;
+  // Why staff made the exception.
+  string reason = 2;
+  // The support ticket.
+  string ticket = 3;
+  // The staff member who made it.
+  string created_by = 4;
+  // When it was made.
+  google.protobuf.Timestamp create_time = 5;
+  // When it stops applying; unset when it does not expire.
+  google.protobuf.Timestamp expire_time = 6;
+  // Whether it has expired (an expired override is ignored).
+  bool expired = 7;
+}
+
+// StaffSetting is a setting as staff see it for one organization: every
+// setting, visible to the organization or not, with the layers below the
+// effective value.
+message StaffSetting {
+  // The effective value and its source.
+  Setting setting = 1;
+  // The organization's own value; unset when it has none.
+  google.protobuf.Value organization_value = 2;
+  // The staff override row, expired or not; unset when there is none.
+  SettingOverride override = 3;
+}

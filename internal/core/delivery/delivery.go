@@ -24,6 +24,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -95,8 +96,8 @@ type SuppressionWriter interface {
 	AddSuppression(ctx context.Context, orgID model.OrgID, s model.Suppression) error
 }
 
-// Deps are the dispatcher's dependencies; all but Organizations are
-// required.
+// Deps are the dispatcher's dependencies; all but Organizations and
+// Contacts are required.
 type Deps struct {
 	// Messages reads messages and appends events.
 	Messages ports.MessageStore
@@ -109,6 +110,10 @@ type Deps struct {
 	Organizations OrganizationReader
 	// Suppressions records hard bounces.
 	Suppressions SuppressionWriter
+	// Contacts, when set, moves the contact of a hard-bounced address to
+	// bounced (contact.MoveForSuppression); nil leaves the contact book
+	// alone.
+	Contacts ports.ContactStore
 	// Blobs holds message content.
 	Blobs ports.BlobStore
 	// Signer applies DKIM.
@@ -558,14 +563,22 @@ func (d *Dispatcher) record(ctx context.Context, message *model.Message, results
 // bounce records it again).
 func (d *Dispatcher) suppress(ctx context.Context, orgID model.OrgID, email, detail string, now time.Time) {
 	u, err := d.d.IDs.NewUUID()
+	entry := model.Suppression{
+		ID: model.NewSuppressionID(u), OrgID: orgID, Email: email, Reason: model.SuppressHardBounce,
+		Stream: model.StreamAll, Detail: detail, CreatedAt: now,
+	}
 	if err == nil {
-		err = d.d.Suppressions.AddSuppression(ctx, orgID, model.Suppression{
-			ID: model.NewSuppressionID(u), OrgID: orgID, Email: email, Reason: model.SuppressHardBounce,
-			Stream: model.StreamAll, Detail: detail, CreatedAt: now,
-		})
+		err = d.d.Suppressions.AddSuppression(ctx, orgID, entry)
 	}
 	if err != nil && !errors.Is(err, model.ErrConflict) {
 		d.d.Logger.WarnContext(ctx, "recording hard bounce suppression failed",
+			"org_id", string(orgID), "error", err)
+		return
+	}
+	// The contact follows the suppression, also when the entry already
+	// existed (a contact added since may still be pending or subscribed).
+	if err := contact.MoveForSuppression(ctx, d.d.Contacts, &entry); err != nil {
+		d.d.Logger.WarnContext(ctx, "moving the contact of a bounced address failed",
 			"org_id", string(orgID), "error", err)
 	}
 }

@@ -71,6 +71,8 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/clamd"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
+	schedulelockmemory "github.com/meghrazchi/concord/internal/core/schedulelock/memory"
+	schedulelockvalkey "github.com/meghrazchi/concord/internal/core/schedulelock/valkey"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
@@ -346,6 +348,8 @@ type Config struct {
 	FeedbackEnv
 	// InboxEnv holds the inbox settings.
 	InboxEnv
+	// SchedulerEnv holds the scheduled send settings.
+	SchedulerEnv
 	// OrganizationEnv holds the organization life cycle settings.
 	OrganizationEnv
 	// ContentEnv holds the content lint and spam score settings.
@@ -408,6 +412,15 @@ type Config struct {
 	DNSReconcileRetryMin time.Duration `env:"DNS_RECONCILE_RETRY_MIN"`
 	// DNSReconcileRetryMax caps the wait between failed checks.
 	DNSReconcileRetryMax time.Duration `env:"DNS_RECONCILE_RETRY_MAX"`
+	// DNSOwnershipZone is the zone below which the CNAME form of the
+	// ownership record points, <token>.<zone> (CONCORD_DNS_OWNERSHIP_ZONE,
+	// docs/DNS.md "Domain claiming"); it needs a wildcard of address records
+	// in deploy/dns. Empty uses verify.concord.example.
+	DNSOwnershipZone string `env:"DNS_OWNERSHIP_ZONE"`
+	// DNSOwnershipLossAfter is how long the ownership record may be missing
+	// from an active domain before the domain is paused
+	// (CONCORD_DNS_OWNERSHIP_LOSS_AFTER); 0 uses the default (72h).
+	DNSOwnershipLossAfter time.Duration `env:"DNS_OWNERSHIP_LOSS_AFTER"`
 	// DNSReconcilePendingExpiry stops scheduled checks of a pending domain
 	// this long after it was added (CONCORD_DNS_RECONCILE_PENDING_EXPIRY);
 	// 0 uses the default (168h).
@@ -428,6 +441,52 @@ type Config struct {
 	// (CONCORD_USAGE_AGGREGATOR_BATCH); 0 uses the default (1000), at most
 	// 10000.
 	UsageAggregatorBatch int `env:"USAGE_AGGREGATOR_BATCH"`
+	// BillingDriver selects the billing provider driver
+	// (CONCORD_BILLING_DRIVER): empty (default) turns the usage export off,
+	// "file" appends usage records to BillingFilePath, "stripe" reports usage
+	// to Stripe and takes its webhooks (StripeAPIKey, StripeWebhookSecret),
+	// "memory" is for tests and development (ADR-027).
+	BillingDriver string `env:"BILLING_DRIVER"`
+	// StripeAPIKey is the Stripe secret or restricted key of the stripe billing
+	// driver (CONCORD_STRIPE_API_KEY, OpenBao concord/shared/stripe key
+	// api_key). A secret: never logged.
+	StripeAPIKey string `env:"STRIPE_API_KEY"`
+	// StripeWebhookSecret holds the signing secrets (whsec_...) of the Stripe
+	// webhook endpoint, comma-separated (CONCORD_STRIPE_WEBHOOK_SECRET,
+	// OpenBao key webhook_secret). Several are accepted while one is being
+	// rotated. A secret: never logged.
+	StripeWebhookSecret string `env:"STRIPE_WEBHOOK_SECRET"`
+	// BillingReturnURL is the console page Stripe's hosted pages send the
+	// customer back to (CONCORD_BILLING_RETURN_URL). Empty turns Checkout and
+	// the Customer Portal off (BILLING_NOT_ENABLED).
+	BillingReturnURL string `env:"BILLING_RETURN_URL"`
+	// BillingAccountInterval is the wait between payment grace checks
+	// (CONCORD_BILLING_ACCOUNT_INTERVAL); 0 uses the default (10m), otherwise
+	// at least 1m.
+	BillingAccountInterval time.Duration `env:"BILLING_ACCOUNT_INTERVAL"`
+	// CreditsInterval is the wait between the credit expiry pass and the
+	// ledger consistency check (CONCORD_CREDITS_INTERVAL); 0 uses the default
+	// (5m), otherwise between 1m and 5m so the alert gauges are sampled in
+	// time.
+	CreditsInterval time.Duration `env:"CREDITS_INTERVAL"`
+	// BillingFilePath is the JSON Lines export of the file driver
+	// (CONCORD_BILLING_FILE_PATH); one core replica must own the file.
+	BillingFilePath string `env:"BILLING_FILE_PATH"`
+	// BillingExportInterval is the wait between export passes
+	// (CONCORD_BILLING_EXPORT_INTERVAL); 0 uses the default (1h), otherwise
+	// at least 1m.
+	BillingExportInterval time.Duration `env:"BILLING_EXPORT_INTERVAL"`
+	// BillingExportGrace is how long after midnight UTC a day stays open for
+	// late metering (CONCORD_BILLING_EXPORT_GRACE); 0 uses the default (1h),
+	// at most 12h.
+	BillingExportGrace time.Duration `env:"BILLING_EXPORT_GRACE"`
+	// BillingExportLookbackDays is how many closed days a pass compares
+	// with the ledger (CONCORD_BILLING_EXPORT_LOOKBACK_DAYS); 0 uses the
+	// default (35), at most 366.
+	BillingExportLookbackDays int `env:"BILLING_EXPORT_LOOKBACK_DAYS"`
+	// BillingExportBatch is the balances read per page
+	// (CONCORD_BILLING_EXPORT_BATCH); 0 uses the default (200), at most 1000.
+	BillingExportBatch int `env:"BILLING_EXPORT_BATCH"`
 	// BodyPurge runs the message body purge job in this process
 	// (CONCORD_BODY_PURGE, default true): it deletes the bodies whose
 	// retention has passed (docs/COMPLIANCE.md §3). Every replica may run
@@ -759,6 +818,21 @@ func (c *Config) validateReconcile() []error {
 	return errs
 }
 
+// validateOwnership checks CONCORD_DNS_OWNERSHIP_ZONE and
+// CONCORD_DNS_OWNERSHIP_LOSS_AFTER.
+func (c *Config) validateOwnership() []error {
+	var errs []error
+	if zone := strings.TrimSpace(c.DNSOwnershipZone); zone != "" {
+		if name, err := domain.NormalizeName(strings.TrimSuffix(zone, ".")); err != nil || !strings.Contains(name, ".") {
+			errs = append(errs, config.Invalid("DNS_OWNERSHIP_ZONE", "must be a zone name such as verify.example.com"))
+		}
+	}
+	if c.DNSOwnershipLossAfter < 0 {
+		errs = append(errs, config.Invalid("DNS_OWNERSHIP_LOSS_AFTER", "must not be negative (0 uses the default, 72h)"))
+	}
+	return errs
+}
+
 // maxDatabaseConns caps CONCORD_DATABASE_MAX_CONNS.
 const maxDatabaseConns = 1000
 
@@ -892,8 +966,11 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateS3()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
+	errs = append(errs, c.validateOwnership()...)
 	errs = append(errs, c.validateConsole()...)
 	errs = append(errs, c.validateUsage()...)
+	errs = append(errs, c.validateBilling()...)
+	errs = append(errs, c.validateCredits()...)
 	errs = append(errs, c.validateBodyPurge()...)
 	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)
@@ -906,6 +983,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateFeedback()...)
 	errs = append(errs, c.validateInbox()...)
 	errs = append(errs, c.validateOrganization()...)
+	errs = append(errs, c.validateScheduler()...)
 	return errors.Join(errs...)
 }
 
@@ -1142,6 +1220,10 @@ type Drivers struct {
 	// refuses sends (the policy gates fail closed) but must not pull the
 	// whole Mail Core out of service.
 	RateLimiterPinger ports.Pinger
+	// ScheduleLocker is the first line of defense against two runs of one
+	// schedule at once; it follows CONCORD_RATELIMIT_DRIVER (memory, or Valkey
+	// on the limiter's client).
+	ScheduleLocker ports.ScheduleLocker
 	// Dispatcher is nil when dispatch is disabled.
 	Dispatcher ports.Dispatcher
 	// Invalidations carries credential cache invalidations between replicas.
@@ -1181,6 +1263,10 @@ type Drivers struct {
 	// OAuth is the OAuth authorization server store (on the identity
 	// pool); nil when OAuth is off.
 	OAuth ports.OAuthStore
+	// MJML compiles MJML templates; nil leaves MJML templates unavailable
+	// (HTML templates still work). cmd/core supplies the WASM engine, whose
+	// start-up cost no other binary or test should pay.
+	MJML ports.MJMLCompiler
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -1339,6 +1425,7 @@ func buildRateLimiter(cfg Config, drivers *Drivers) error {
 	switch name := cfg.RateLimitDriver; name {
 	case ratememory.Name:
 		drivers.RateLimiter, drivers.Reputation = ratememory.New(clock.Real{}), repmemory.New()
+		drivers.ScheduleLocker = schedulelockmemory.New(clock.Real{})
 		return nil
 	case ratevalkey.Name:
 		limiter, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
@@ -1350,7 +1437,12 @@ func buildRateLimiter(cfg Config, drivers *Drivers) error {
 			limiter.Close()
 			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
 		}
-		drivers.RateLimiter, drivers.RateLimiterPinger, drivers.Reputation = limiter, limiter, rep
+		locker, err := schedulelockvalkey.New(limiter)
+		if err != nil {
+			limiter.Close()
+			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
+		}
+		drivers.RateLimiter, drivers.RateLimiterPinger, drivers.Reputation, drivers.ScheduleLocker = limiter, limiter, rep, locker
 		closeNext := drivers.Close
 		drivers.Close = func(ctx context.Context) error {
 			limiter.Close()
@@ -1492,7 +1584,7 @@ func checkPlanned(variable, name string, planned []string) error {
 // drivers, wires the use cases, applies the dev seed, starts the outbox
 // relay, the DNS reconciler and the usage aggregator, and returns the ConnectRPC handler. Shutdown
 // stops them before the drivers are closed.
-func Setup(cfg Config) service.Setup {
+func Setup(cfg Config, mjml ports.MJMLCompiler) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
 		meter, interceptors, err := instrumentation(deps)
 		if err != nil {
@@ -1502,6 +1594,7 @@ func Setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, err
 		}
+		drivers.MJML = mjml
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, drivers.Close(context.WithoutCancel(ctx)))
 		}
@@ -1590,6 +1683,9 @@ type Options struct {
 	// Args are the command-line arguments after the program name. Empty
 	// runs the server; "migrate" and "bootstrap" run a one-shot command.
 	Args []string
+	// MJML compiles MJML templates (cmd/core passes the WASM engine); nil
+	// leaves them unavailable.
+	MJML ports.MJMLCompiler
 }
 
 // Main loads the Mail Core configuration and runs concord-core, or the
@@ -1614,5 +1710,5 @@ func Main(ctx context.Context, opts Options) int {
 	if len(opts.Args) > 0 {
 		return runCommand(ctx, program, cfg, opts.Args)
 	}
-	return service.RunProgram(ctx, program, cfg.Base, Setup(cfg))
+	return service.RunProgram(ctx, program, cfg.Base, Setup(cfg, opts.MJML))
 }

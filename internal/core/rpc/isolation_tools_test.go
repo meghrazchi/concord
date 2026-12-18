@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -103,15 +104,21 @@ func toolCases() map[string]toolCase {
 		"deliverability.dmarc_summary": domainTool(nil),
 		"deliverability.tls_summary":   domainTool(nil),
 		"deliverability.health":        scopedTool(map[string]any{}),
+		"templates.validate":           scopedTool(map[string]any{"subject": "Hi", "html": "<p>Hi</p>"}),
 		"domains.apply_dns":            domainTool(map[string]any{"dry_run": false, "confirm": true}),
 		"domains.get_dns_plan":         domainTool(nil),
 		"domains.rotate_dkim":          domainTool(confirmed),
-		"domains.get":                  domainTool(nil),
-		"domains.update_settings":      domainTool(map[string]any{"tracking_enabled": true, "confirm": true}),
-		"domains.verify_dns":           domainTool(nil),
-		"inbox.list_aliases":           domainTool(nil),
-		"inbox.list_inbound_routes":    domainTool(nil),
-		"inbox.list_mailboxes":         domainTool(nil),
+		"domains.dispute_open": {outcome: outcomeScoped, inputs: func(caller, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"name": victim.domainName, "contact": "dns admin of " + caller.label, "confirm": true,
+			})}}
+		}},
+		"domains.get":               domainTool(nil),
+		"domains.update_settings":   domainTool(map[string]any{"tracking_enabled": true, "confirm": true}),
+		"domains.verify_dns":        domainTool(nil),
+		"inbox.list_aliases":        domainTool(nil),
+		"inbox.list_inbound_routes": domainTool(nil),
+		"inbox.list_mailboxes":      domainTool(nil),
 		"inbox.create_mailbox": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{"domain": victim.domainID, "local_part": "mallory"})}}
 		}},
@@ -138,10 +145,62 @@ func toolCases() map[string]toolCase {
 				})}}
 			},
 		},
+		"schedules.create": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"domain": victim.domainID, "kind": "cron", "cron_expr": "0 9 * * *", "from": "ceo@" + victim.domainName,
+				"recipients": []string{"ana@example.org"}, "subject": "x", "text": "x", "idempotency_key": attackKeyPlaceholder, "confirm": true,
+			})}}
+		}},
+		"schedules.list": scopedTool(map[string]any{}),
+		"schedules.cancel": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"schedule_id": victim.scheduleID})}}
+		}},
 		"suppressions.check": {outcome: outcomeScoped, inputs: func(_, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{"email": victim.email}), mustShow: `"suppressed":false`}}
 		}},
 		"usage.get": scopedTool(map[string]any{}),
+		// credits.get takes no organization: the balance of the caller's own ledger; the
+		// victim's balance and entry IDs must not show in the answer.
+		"credits.get": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{}), mustShow: caller.creditAmount}}
+		}},
+		"contacts.upsert": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			email := "new-" + strings.ToLower(caller.label) + "@leads.example"
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"email": email, "provenance": "known", "idempotency_key": attackKeyPlaceholder,
+				"consent": map[string]any{"source": "signup_form", "time": "2026-11-01T10:00:00Z"},
+			}), mustShow: email}}
+		}},
+		"contacts.get": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"contact_id": victim.contactID})}}
+		}},
+		"contacts.list": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{}), mustShow: caller.contactEmail}}
+		}},
+		"audiences.list": scopedTool(map[string]any{}),
+		"campaigns.create_draft": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"name": "x", "domain": victim.domainID, "audience_id": victim.audienceID, "template_slug": victim.promoSlug,
+				"from": "news@" + victim.domainName, "idempotency_key": attackKeyPlaceholder,
+			})}}
+		}},
+		"campaigns.get": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"campaign_id": victim.campaignID})}}
+		}},
+		"campaigns.list": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{}), mustShow: caller.campaignID}}
+		}},
+		"settings.list": {outcome: outcomeScoped, inputs: func(_, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{})}}
+		}},
+		"settings.get": {outcome: outcomeScoped, inputs: func(_, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"key": "sending.daily_quota"})}}
+		}},
+		"settings.update": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"key": "sending.daily_quota", "value": strconv.Itoa(int(caller.quota())), "confirm": true,
+			})}}
+		}},
 		"emails.search": {outcome: outcomeScoped, inputs: func(caller, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{
 				// Both organizations hold a message the words match: only the caller's own is found.

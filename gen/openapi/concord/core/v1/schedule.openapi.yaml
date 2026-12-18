@@ -1,0 +1,1137 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.ScheduleService/CancelSchedule:
+    post:
+      tags:
+        - concord.core.v1.ScheduleService
+      summary: CancelSchedule
+      description: |-
+        CancelSchedule ends a schedule for good; a run in flight is fenced out.
+         Canceling a canceled schedule succeeds. Errors: NOT_FOUND,
+         SCHEDULE_STATE_CONFLICT (completed).
+      operationId: concord.core.v1.ScheduleService.CancelSchedule
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CancelScheduleRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CancelScheduleResponse'
+  /concord.core.v1.ScheduleService/CreateSchedule:
+    post:
+      tags:
+        - concord.core.v1.ScheduleService
+      summary: CreateSchedule
+      description: |-
+        CreateSchedule validates the payload, the sender and the timing and
+         stores an active schedule. A replay with the same idempotency_key returns
+         the same schedule. Errors: INVALID_ARGUMENT, DOMAIN_NOT_VERIFIED,
+         DOMAIN_NOT_ALIGNED, NOT_FOUND (domain), QUOTA_EXCEEDED (too many
+         unfinished schedules).
+      operationId: concord.core.v1.ScheduleService.CreateSchedule
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateScheduleRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateScheduleResponse'
+  /concord.core.v1.ScheduleService/GetSchedule:
+    post:
+      tags:
+        - concord.core.v1.ScheduleService
+      summary: GetSchedule
+      description: |-
+        GetSchedule returns one schedule with its time-zone slots. Errors:
+         NOT_FOUND.
+      operationId: concord.core.v1.ScheduleService.GetSchedule
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetScheduleRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetScheduleResponse'
+  /concord.core.v1.ScheduleService/ListSchedules:
+    post:
+      tags:
+        - concord.core.v1.ScheduleService
+      summary: ListSchedules
+      description: ListSchedules lists the organization's schedules, newest first.
+      operationId: concord.core.v1.ScheduleService.ListSchedules
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListSchedulesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListSchedulesResponse'
+  /concord.core.v1.ScheduleService/PauseSchedule:
+    post:
+      tags:
+        - concord.core.v1.ScheduleService
+      summary: PauseSchedule
+      description: |-
+        PauseSchedule stops a schedule until it is resumed; a run in flight is
+         fenced out. Pausing a paused schedule succeeds. Errors: NOT_FOUND,
+         SCHEDULE_STATE_CONFLICT (finished).
+      operationId: concord.core.v1.ScheduleService.PauseSchedule
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.PauseScheduleRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.PauseScheduleResponse'
+  /concord.core.v1.ScheduleService/ResumeSchedule:
+    post:
+      tags:
+        - concord.core.v1.ScheduleService
+      summary: ResumeSchedule
+      description: |-
+        ResumeSchedule makes a paused schedule run again; it fails with
+         SCHEDULE_STATE_CONFLICT when a one-off or recipient-time-zone moment
+         passed more than an hour ago.
+      operationId: concord.core.v1.ScheduleService.ResumeSchedule
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ResumeScheduleRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ResumeScheduleResponse'
+  /concord.core.v1.SchedulerService/ClaimDueSchedules:
+    post:
+      tags:
+        - concord.core.v1.SchedulerService
+      summary: ClaimDueSchedules
+      description: |-
+        ClaimDueSchedules leases up to limit due schedules to the caller, raising
+         each lease epoch by one. A schedule whose lease ended is claimed again.
+      operationId: concord.core.v1.SchedulerService.ClaimDueSchedules
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ClaimDueSchedulesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ClaimDueSchedulesResponse'
+  /concord.core.v1.SchedulerService/ExecuteScheduleRun:
+    post:
+      tags:
+        - concord.core.v1.SchedulerService
+      summary: ExecuteScheduleRun
+      description: |-
+        ExecuteScheduleRun sends the messages of a claimed run through the send
+         path and completes the run. Re-executing a completed run returns its
+         result without sending again. Errors: LEASE_STALE, NOT_FOUND,
+         UNAVAILABLE (the run is retried after the lease ends).
+      operationId: concord.core.v1.SchedulerService.ExecuteScheduleRun
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ExecuteScheduleRunRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ExecuteScheduleRunResponse'
+  /concord.core.v1.SchedulerService/RenewScheduleLease:
+    post:
+      tags:
+        - concord.core.v1.SchedulerService
+      summary: RenewScheduleLease
+      description: |-
+        RenewScheduleLease extends the lease of a claim. Errors: LEASE_STALE,
+         NOT_FOUND.
+      operationId: concord.core.v1.SchedulerService.RenewScheduleLease
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RenewScheduleLeaseRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RenewScheduleLeaseResponse'
+components:
+  schemas:
+    concord.core.v1.CancelScheduleRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Schedule ID.
+      title: CancelScheduleRequest
+      additionalProperties: false
+      description: CancelScheduleRequest names the schedule.
+    concord.core.v1.CancelScheduleResponse:
+      type: object
+      properties:
+        schedule:
+          title: schedule
+          description: The canceled schedule.
+          $ref: '#/components/schemas/concord.core.v1.Schedule'
+      title: CancelScheduleResponse
+      additionalProperties: false
+      description: CancelScheduleResponse returns the schedule.
+    concord.core.v1.ClaimDueSchedulesRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          title: limit
+          format: int32
+          description: Maximum number of schedules, 1 to 200.
+      title: ClaimDueSchedulesRequest
+      additionalProperties: false
+      description: ClaimDueSchedulesRequest asks for due schedules.
+    concord.core.v1.ClaimDueSchedulesResponse:
+      type: object
+      properties:
+        claims:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.ScheduleClaim'
+          title: claims
+          description: The claims.
+      title: ClaimDueSchedulesResponse
+      additionalProperties: false
+      description: ClaimDueSchedulesResponse returns the claims, oldest due first.
+    concord.core.v1.CreateScheduleRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Sending domain ID.
+        kind:
+          title: kind
+          description: Timing kind.
+          $ref: '#/components/schemas/concord.core.v1.ScheduleKind'
+        runTime:
+          title: run_time
+          description: Instant of a one_off schedule.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        cronExpr:
+          type: string
+          title: cron_expr
+          description: Five-field cron expression of a cron schedule.
+        localRunTime:
+          type: string
+          title: local_run_time
+          description: Local date and time of a recipient_tz schedule ("2026-12-20T09:00:00").
+        timezone:
+          type: string
+          title: timezone
+          description: IANA time zone (default UTC).
+        payload:
+          title: payload
+          description: The send.
+          $ref: '#/components/schemas/concord.core.v1.SchedulePayload'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key (1-255 printable ASCII characters).
+      title: CreateScheduleRequest
+      additionalProperties: false
+      description: |-
+        CreateScheduleRequest describes the schedule to create. Set the timing
+         field that belongs to kind: run_time for one_off, cron_expr for cron,
+         local_run_time for recipient_tz.
+    concord.core.v1.CreateScheduleResponse:
+      type: object
+      properties:
+        schedule:
+          title: schedule
+          description: The schedule.
+          $ref: '#/components/schemas/concord.core.v1.Schedule'
+      title: CreateScheduleResponse
+      additionalProperties: false
+      description: CreateScheduleResponse returns the new schedule.
+    concord.core.v1.ExecuteScheduleRunRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID of the claim.
+        scheduleId:
+          type: string
+          title: schedule_id
+          description: Schedule ID.
+        leaseEpoch:
+          type:
+            - integer
+            - string
+          title: lease_epoch
+          format: int64
+          description: Fencing token returned by the claim.
+      title: ExecuteScheduleRunRequest
+      additionalProperties: false
+      description: ExecuteScheduleRunRequest names a claim.
+    concord.core.v1.ExecuteScheduleRunResponse:
+      type: object
+      properties:
+        outcome:
+          title: outcome
+          description: Outcome of the run.
+          $ref: '#/components/schemas/concord.core.v1.ScheduleRunOutcome'
+        reason:
+          type: string
+          title: reason
+          description: Reason code of the first refusal, if any.
+        sentCount:
+          type: integer
+          title: sent_count
+          format: int32
+          description: Messages accepted and refused.
+        refusedCount:
+          type: integer
+          title: refused_count
+          format: int32
+        status:
+          title: status
+          description: The schedule's status after the run.
+          $ref: '#/components/schemas/concord.core.v1.ScheduleStatus'
+        nextRunTime:
+          title: next_run_time
+          description: When the next run is due (the last due time when completed).
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: ExecuteScheduleRunResponse
+      additionalProperties: false
+      description: ExecuteScheduleRunResponse is what the run did.
+    concord.core.v1.GetScheduleRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Schedule ID.
+      title: GetScheduleRequest
+      additionalProperties: false
+      description: GetScheduleRequest names the schedule.
+    concord.core.v1.GetScheduleResponse:
+      type: object
+      properties:
+        schedule:
+          title: schedule
+          description: The schedule.
+          $ref: '#/components/schemas/concord.core.v1.Schedule'
+      title: GetScheduleResponse
+      additionalProperties: false
+      description: GetScheduleResponse returns the schedule with its slots.
+    concord.core.v1.ListSchedulesRequest:
+      type: object
+      properties:
+        page:
+          title: page
+          description: Page request.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListSchedulesRequest
+      additionalProperties: false
+      description: ListSchedulesRequest asks for a page.
+    concord.core.v1.ListSchedulesResponse:
+      type: object
+      properties:
+        schedules:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Schedule'
+          title: schedules
+          description: Schedules, newest first.
+        page:
+          title: page
+          description: Next page.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListSchedulesResponse
+      additionalProperties: false
+      description: ListSchedulesResponse returns a page (without slots).
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.PauseScheduleRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Schedule ID.
+      title: PauseScheduleRequest
+      additionalProperties: false
+      description: PauseScheduleRequest names the schedule.
+    concord.core.v1.PauseScheduleResponse:
+      type: object
+      properties:
+        schedule:
+          title: schedule
+          description: The paused schedule.
+          $ref: '#/components/schemas/concord.core.v1.Schedule'
+      title: PauseScheduleResponse
+      additionalProperties: false
+      description: PauseScheduleResponse returns the schedule.
+    concord.core.v1.RenewScheduleLeaseRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID of the claim.
+        scheduleId:
+          type: string
+          title: schedule_id
+          description: Schedule ID.
+        leaseEpoch:
+          type:
+            - integer
+            - string
+          title: lease_epoch
+          format: int64
+          description: Fencing token returned by the claim.
+      title: RenewScheduleLeaseRequest
+      additionalProperties: false
+      description: RenewScheduleLeaseRequest names a claim.
+    concord.core.v1.RenewScheduleLeaseResponse:
+      type: object
+      properties:
+        leaseUntilTime:
+          title: lease_until_time
+          description: When the lease ends unless renewed again.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: RenewScheduleLeaseResponse
+      additionalProperties: false
+      description: RenewScheduleLeaseResponse returns the new end of the lease.
+    concord.core.v1.ResumeScheduleRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Schedule ID.
+      title: ResumeScheduleRequest
+      additionalProperties: false
+      description: ResumeScheduleRequest names the schedule.
+    concord.core.v1.ResumeScheduleResponse:
+      type: object
+      properties:
+        schedule:
+          title: schedule
+          description: The resumed schedule.
+          $ref: '#/components/schemas/concord.core.v1.Schedule'
+      title: ResumeScheduleResponse
+      additionalProperties: false
+      description: ResumeScheduleResponse returns the schedule.
+    concord.core.v1.Schedule:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Schedule ID ("sch_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Sending domain ID ("dom_...").
+        kind:
+          title: kind
+          description: Timing kind.
+          $ref: '#/components/schemas/concord.core.v1.ScheduleKind'
+        cronExpr:
+          type: string
+          title: cron_expr
+          description: Canonical cron expression (cron schedules).
+        timezone:
+          type: string
+          title: timezone
+          description: IANA time zone of the expression and the default recipient
+            zone.
+        localRunTime:
+          type: string
+          title: local_run_time
+          description: |-
+            Local date and time as an RFC 3339 string without offset
+             (recipient_tz schedules), for example "2026-12-20T09:00:00".
+        status:
+          title: status
+          description: Status.
+          $ref: '#/components/schemas/concord.core.v1.ScheduleStatus'
+        nextRunTime:
+          title: next_run_time
+          description: When the next run is due.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        payload:
+          title: payload
+          description: |-
+            The payload (variables are included; message content is the
+             customer's own).
+          $ref: '#/components/schemas/concord.core.v1.SchedulePayload'
+        runCount:
+          type:
+            - integer
+            - string
+          title: run_count
+          format: int64
+          description: Number of finished runs.
+        lastRunTime:
+          title: last_run_time
+          description: When and how the last run ended.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastRunOutcome:
+          title: last_run_outcome
+          $ref: '#/components/schemas/concord.core.v1.ScheduleRunOutcome'
+        lastRunReason:
+          type: string
+          title: last_run_reason
+          description: Reason code of the first refusal of the last run, if any.
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.ScheduleSlot'
+          title: slots
+          description: Time zone slots (GetSchedule of a recipient_tz schedule only).
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Schedule
+      additionalProperties: false
+      description: Schedule is one scheduled send.
+    concord.core.v1.ScheduleClaim:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...") the schedule belongs to.
+        scheduleId:
+          type: string
+          title: schedule_id
+          description: Schedule ID.
+        leaseEpoch:
+          type:
+            - integer
+            - string
+          title: lease_epoch
+          format: int64
+          description: 'Fencing token of the claim: every later call names it.'
+        dueTime:
+          title: due_time
+          description: When the run was due.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        leaseUntilTime:
+          title: lease_until_time
+          description: When the lease ends unless renewed.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        kind:
+          title: kind
+          description: Timing kind (for the scheduler's metrics).
+          $ref: '#/components/schemas/concord.core.v1.ScheduleKind'
+        attempt:
+          type: integer
+          title: attempt
+          format: int32
+          description: Number of attempts at this run, this one included.
+      title: ScheduleClaim
+      additionalProperties: false
+      description: ScheduleClaim is one leased schedule.
+    concord.core.v1.ScheduleKind:
+      type: string
+      title: ScheduleKind
+      enum:
+        - SCHEDULE_KIND_UNSPECIFIED
+        - SCHEDULE_KIND_ONE_OFF
+        - SCHEDULE_KIND_CRON
+        - SCHEDULE_KIND_RECIPIENT_TZ
+      description: ScheduleKind is how a schedule is timed.
+    concord.core.v1.SchedulePayload:
+      type: object
+      properties:
+        from:
+          type: string
+          title: from
+          description: Sender, "Name <user@domain>" on the schedule's domain.
+        recipients:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.ScheduleRecipient'
+          title: recipients
+          description: Recipients, at most 100, without duplicates.
+        subject:
+          type: string
+          title: subject
+          description: Subject and bodies (use these or template_slug).
+        text:
+          type: string
+          title: text
+        html:
+          type: string
+          title: html
+        templateSlug:
+          type: string
+          title: template_slug
+          description: |-
+            Slug of a published transactional template of the caller's
+             organization, rendered at each run instead of the subject and bodies.
+             Checked when the schedule is created (TEMPLATE_NOT_FOUND,
+             TEMPLATE_INVALID, TEMPLATE_VARIABLE_MISSING); a run that finds it
+             unpublished or deleted fails with TEMPLATE_NOT_FOUND.
+        variables:
+          title: variables
+          description: Template variables, one object for every recipient.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        tags:
+          type: array
+          items:
+            type: string
+          title: tags
+          description: Tags copied to every message.
+        tracking:
+          type:
+            - boolean
+            - "null"
+          title: tracking
+          description: Overrides the domain's tracking setting when set.
+      title: SchedulePayload
+      additionalProperties: false
+      description: |-
+        SchedulePayload is the send a schedule performs: one message per
+         recipient, on the transactional stream.
+    concord.core.v1.ScheduleRecipient:
+      type: object
+      properties:
+        email:
+          type: string
+          title: email
+          description: E-mail address.
+        timezone:
+          type: string
+          title: timezone
+          description: |-
+            IANA time zone of the recipient (recipient_tz schedules only); empty
+             uses the schedule's time zone.
+      title: ScheduleRecipient
+      additionalProperties: false
+      description: ScheduleRecipient is one recipient of a payload.
+    concord.core.v1.ScheduleRunOutcome:
+      type: string
+      title: ScheduleRunOutcome
+      enum:
+        - SCHEDULE_RUN_OUTCOME_UNSPECIFIED
+        - SCHEDULE_RUN_OUTCOME_SENT
+        - SCHEDULE_RUN_OUTCOME_PARTIAL
+        - SCHEDULE_RUN_OUTCOME_FAILED
+        - SCHEDULE_RUN_OUTCOME_ABANDONED
+      description: ScheduleRunOutcome is how the last run ended.
+    concord.core.v1.ScheduleSlot:
+      type: object
+      properties:
+        timezone:
+          type: string
+          title: timezone
+          description: IANA time zone.
+        dueTime:
+          title: due_time
+          description: When the zone's local time arrives.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        completeTime:
+          title: complete_time
+          description: When the zone was sent; unset while pending.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: ScheduleSlot
+      additionalProperties: false
+      description: ScheduleSlot is the run of one time zone of a recipient_tz schedule.
+    concord.core.v1.ScheduleStatus:
+      type: string
+      title: ScheduleStatus
+      enum:
+        - SCHEDULE_STATUS_UNSPECIFIED
+        - SCHEDULE_STATUS_ACTIVE
+        - SCHEDULE_STATUS_RUNNING
+        - SCHEDULE_STATUS_PAUSED
+        - SCHEDULE_STATUS_COMPLETED
+        - SCHEDULE_STATUS_CANCELED
+      description: ScheduleStatus is where a schedule is in its life.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.ListValue:
+      type: object
+      properties:
+        values:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Value'
+          title: values
+          description: Repeated field of dynamically typed values.
+      title: ListValue
+      additionalProperties: false
+      description: |-
+        `ListValue` is a wrapper around a repeated field of values.
+
+         The JSON representation for `ListValue` is JSON array.
+    google.protobuf.NullValue:
+      type: string
+      title: NullValue
+      enum:
+        - NULL_VALUE
+      description: |-
+        `NullValue` is a singleton enumeration to represent the null value for the
+         `Value` type union.
+
+         The JSON representation for `NullValue` is JSON `null`.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: |-
+        `Struct` represents a structured data value, consisting of fields
+         which map to dynamically typed values. In some languages, `Struct`
+         might be supported by a native representation. For example, in
+         scripting languages like JS a struct is represented as an
+         object. The details of that representation are described together
+         with the proto support for the language.
+
+         The JSON representation for `Struct` is JSON object.
+    google.protobuf.Struct.FieldsEntry:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        value:
+          title: value
+          $ref: '#/components/schemas/google.protobuf.Value'
+      title: FieldsEntry
+      additionalProperties: false
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: |-
+        `Value` represents a dynamically typed value which can be either
+         null, a number, a string, a boolean, a recursive struct value, or a
+         list of values. A producer of value is expected to set one of these
+         variants. Absence of any variant indicates an error.
+
+         The JSON representation for `Value` is JSON value.
+security: []
+tags:
+  - name: concord.core.v1.ScheduleService
+    description: |-
+      ScheduleService manages scheduled transactional sends (docs/API.md,
+       ARCHITECTURE.md section 4.5). A schedule holds one send (a payload of
+       recipients and content) and a timing: once at an instant (one_off), at
+       every match of a cron expression in an IANA time zone (cron), or at one
+       local wall-clock time in each recipient's own time zone (recipient_tz).
+       Every run goes through the normal send path and every policy gate.
+
+       Scopes: send:tx to create, pause, resume and cancel, send:read to read.
+  - name: concord.core.v1.SchedulerService
+    description: |-
+      SchedulerService is the scheduler-only half of scheduling: concord-scheduler
+       claims due schedules under a fencing token and asks the core to run them.
+       It authenticates with CONCORD_SCHEDULER_TOKEN (a service token, never a
+       tenant credential) and carries the organization of each claim in the
+       request. Every RPC after the claim names the lease epoch of the claim; the
+       core rejects a stale one with LEASE_STALE and changes nothing.

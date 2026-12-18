@@ -30,8 +30,13 @@
 // Tools available (backed by existing RPCs): send.transactional,
 // messages.get_status, messages.lint, domains.get, domains.update_settings,
 // domains.get_dns_plan, domains.verify_dns, domains.apply_dns,
-// domains.rotate_dkim, suppressions.check, usage.get and deliverability.health. The rest of the documented catalog (emails.search,
-// emails.get_thread, emails.create_draft, templates.validate,
-// campaigns.create_draft) is planned and not registered until the Mail
-// Core exposes the RPCs behind them (Planned).
+// domains.rotate_dkim, domains.dispute_open, suppressions.check, usage.get, deliverability.health,
+// templates.validate, contacts.upsert, contacts.get, contacts.list,
+// audiences.list, schedules.create, schedules.list, schedules.cancel,
+// campaigns.create_draft, campaigns.get and campaigns.list (no tool schedules
+// or sends a campaign), settings.list, settings.get and settings.update
+// (the organization's own settings; staff overrides are not tools).
+// The rest of the documented catalog (emails.get_thread, emails.create_draft)
+// is planned and not registered
+// until the Mail Core exposes the RPCs behind them (Planned).
 package tools

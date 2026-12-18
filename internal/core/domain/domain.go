@@ -61,6 +61,8 @@ type Deps struct {
 	// Inbox reads whether a domain receives mail, for the mail-client DNS
 	// records and autoconfig. When nil, no domain has inbound mail.
 	Inbox ports.InboxStore
+	// Disputes keeps domain disputes. When nil, disputes cannot be opened.
+	Disputes ports.DomainDisputeStore
 	// Resolver looks records up for Verify. When nil, Verify fails with
 	// model.ErrUnavailable.
 	Resolver ports.Resolver
@@ -85,6 +87,11 @@ type Deps struct {
 	// Meter records checks, failing records and transitions; optional (nil
 	// records nothing).
 	Meter metric.Meter
+	// Settings reads the catalog setting domains.inherit_parent_ownership.
+	// Nil means the catalog default (inheritance on); a read that fails
+	// switches inheritance off for that call, because it loosens
+	// verification.
+	Settings BoolSettings
 	// Certificates keeps the per-domain TLS certificate rows in step with
 	// the stored DNS checks, and owns the readiness of the tracking
 	// certificate when it is enabled (certificate.Service). Optional.
@@ -102,6 +109,13 @@ type CertificateAutomation interface {
 	Sync(ctx context.Context, tx ports.Stores, domain model.Domain, checks []model.DNSCheck) error
 }
 
+// BoolSettings reads bool settings of the catalog (implemented by
+// *settings.Service).
+type BoolSettings interface {
+	// Bool resolves the bool setting key for the organization.
+	Bool(ctx context.Context, orgID model.OrgID, key string) (bool, error)
+}
+
 // NoEvents is the ports.DomainEvents that ignores every transition.
 type NoEvents struct{}
 
@@ -110,26 +124,31 @@ func (NoEvents) DomainStatusChanged(context.Context, ports.Stores, model.DomainS
 	return nil
 }
 
+// DomainEnded implements ports.DomainEvents.
+func (NoEvents) DomainEnded(context.Context, ports.Stores, model.DomainEnd) error { return nil }
+
 // Service is the domain use case. It is safe for concurrent use.
 type Service struct {
-	domains     ports.DomainStore
-	credentials CredentialInvalidator
-	inbox       ports.InboxStore
-	tx          ports.Transactor
-	keys        ports.KeyManager
-	resolver    ports.Resolver
-	ids         ports.IDGenerator
-	clock       ports.Clock
-	audit       *audit.Recorder
-	log         *slog.Logger
-	cfg         Config
-	keyGen      KeyGenerator
-	once        audit.Idempotent
-	random      io.Reader
-	platform    []string
-	events      ports.DomainEvents
-	metrics     *metrics
-	keyZone     KeyZone
+	domains      ports.DomainStore
+	credentials  CredentialInvalidator
+	inbox        ports.InboxStore
+	tx           ports.Transactor
+	keys         ports.KeyManager
+	resolver     ports.Resolver
+	ids          ports.IDGenerator
+	clock        ports.Clock
+	audit        *audit.Recorder
+	log          *slog.Logger
+	cfg          Config
+	keyGen       KeyGenerator
+	once         audit.Idempotent
+	random       io.Reader
+	platform     []string
+	events       ports.DomainEvents
+	metrics      *metrics
+	keyZone      KeyZone
+	settings     BoolSettings
+	disputeStore ports.DomainDisputeStore
 	// certificates is nil without certificate automation.
 	certificates CertificateAutomation
 	// rotating is set once a DKIM rotator exists (NewRotator): manual
@@ -157,7 +176,7 @@ func New(deps Deps) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{
-		events: deps.Events, metrics: m, keyZone: deps.KeyZone, certificates: deps.Certificates,
+		events: deps.Events, metrics: m, keyZone: deps.KeyZone, settings: deps.Settings, disputeStore: deps.Disputes, certificates: deps.Certificates,
 		domains: deps.Domains, credentials: deps.Credentials, inbox: deps.Inbox, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
 		audit: deps.Audit, log: deps.Logger, cfg: cfg, keyGen: deps.KeyGen, random: rand.Reader,
 		once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
@@ -207,12 +226,24 @@ func (s *Service) Create(ctx context.Context, principal model.Principal, in Crea
 	if s.keys == nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: no key manager configured for DKIM keys: %w", model.ErrUnavailable)
 	}
+	holder, err := s.domains.LookupDomainByName(ctx, name)
+	switch {
+	case err == nil && holder.OrgID != principal.OrgID:
+		// Another organization added the name. Never say which one.
+		if !holder.VerifiedAt.IsZero() {
+			return model.Domain{}, nil, alreadyVerified()
+		}
+		return s.startClaim(ctx, principal, name, in.IdempotencyKey)
+	case err != nil && !errors.Is(err, model.ErrNotFound):
+		return model.Domain{}, nil, fmt.Errorf("domain: lookup: %w", err)
+	}
+	inherited := s.inheritsParent(ctx, principal.OrgID, name)
 	var created model.Domain
 	var createdKeys []model.DKIMKey
 	var plan []model.DNSRecord
 	out, err := s.once.Run(ctx, principal.OrgID, OperationCreate, in.IdempotencyKey, audit.RequestHash(name),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			d, keys, err := s.provisionWithKeys(ctx, tx, principal.OrgID, name, model.DomainPending)
+			d, keys, err := s.provisionWithKeys(ctx, tx, principal.OrgID, name, model.DomainPending, provisionOptions{inherited: inherited})
 			if err != nil {
 				return "", nil, err
 			}
@@ -226,7 +257,7 @@ func (s *Service) Create(ctx context.Context, principal model.Principal, in Crea
 		return model.Domain{}, nil, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if out.Replayed {
-		return s.planOf(ctx, principal.OrgID, model.DomainID(out.ResourceID))
+		return s.planOrClaim(ctx, principal.OrgID, model.DomainID(out.ResourceID))
 	}
 	// Publish the keys of a delegated domain now, so its CNAMEs verify as
 	// soon as the customer adds them. A failure is counted; the drift loop
@@ -259,7 +290,7 @@ func (s *Service) Provision(ctx context.Context, tx ports.Stores, orgID model.Or
 	if err != nil {
 		return model.Domain{}, err
 	}
-	d, _, err := s.provisionWithKeys(ctx, tx, orgID, name, status)
+	d, _, err := s.provisionWithKeys(ctx, tx, orgID, name, status, provisionOptions{})
 	return d, err
 }
 
@@ -278,25 +309,44 @@ func (s *Service) CheckProvision(name string) (string, error) {
 	return name, nil
 }
 
-func (s *Service) provisionWithKeys(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, []model.DKIMKey, error) {
-	u, err := s.ids.NewUUID()
-	if err != nil {
-		return model.Domain{}, nil, fmt.Errorf("domain: new id: %w", err)
+// provisionOptions are the optional parts of a new domain.
+type provisionOptions struct {
+	// id and token are the identifiers a claim or a dispute already gave
+	// the customer; empty means generate new ones.
+	id    model.DomainID
+	token string
+	// inherited marks a subdomain that takes its ownership from a verified
+	// parent of the organization.
+	inherited bool
+}
+
+func (s *Service) provisionWithKeys(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus, opts provisionOptions) (model.Domain, []model.DKIMKey, error) {
+	id := opts.id
+	if id == "" {
+		u, err := s.ids.NewUUID()
+		if err != nil {
+			return model.Domain{}, nil, fmt.Errorf("domain: new id: %w", err)
+		}
+		id = model.NewDomainID(u)
 	}
-	token := make([]byte, verifyTokenBytes)
-	if _, err := io.ReadFull(s.random, token); err != nil {
-		return model.Domain{}, nil, fmt.Errorf("domain: verify token: %w", err)
+	token := opts.token
+	if token == "" {
+		var err error
+		if token, err = s.newToken(); err != nil {
+			return model.Domain{}, nil, err
+		}
 	}
 	now := s.clock.Now()
 	domain := model.Domain{
-		ID:           model.NewDomainID(u),
-		OrgID:        orgID,
-		Name:         name,
-		Status:       model.DomainPending,
-		VerifyToken:  tokenEncoding.EncodeToString(token),
-		DKIMSelector: "c" + now.UTC().Format("200601"),
-		DKIMMode:     model.DKIMModeDirect,
-		CreatedAt:    now,
+		ID:                 id,
+		OrgID:              orgID,
+		Name:               name,
+		Status:             model.DomainPending,
+		VerifyToken:        token,
+		OwnershipInherited: opts.inherited,
+		DKIMSelector:       "c" + now.UTC().Format("200601"),
+		DKIMMode:           model.DKIMModeDirect,
+		CreatedAt:          now,
 	}
 	if s.cfg.DelegationEnabled() {
 		// New domains delegate: the customer publishes their DKIM CNAMEs
@@ -321,6 +371,15 @@ func (s *Service) provisionWithKeys(ctx context.Context, tx ports.Stores, orgID 
 		}
 	}
 	return domain, keys, nil
+}
+
+// newToken returns a fresh ownership token.
+func (s *Service) newToken() (string, error) {
+	token := make([]byte, verifyTokenBytes)
+	if _, err := io.ReadFull(s.random, token); err != nil {
+		return "", fmt.Errorf("domain: verify token: %w", err)
+	}
+	return tokenEncoding.EncodeToString(token), nil
 }
 
 func (s *Service) sealKeys(ctx context.Context, d model.Domain) ([]model.DKIMKey, error) {
@@ -364,7 +423,13 @@ func (s *Service) Get(ctx context.Context, p model.Principal, rawID string) (mod
 	if err := requireScope(p, model.ScopeDNSRead); err != nil {
 		return model.Domain{}, err
 	}
-	return s.getForPrincipal(ctx, p, rawID)
+	d, err := s.getForPrincipal(ctx, p, rawID)
+	if errors.Is(err, model.ErrNotFound) {
+		if claim, claimErr := s.claimForPrincipal(ctx, p, rawID); claimErr == nil {
+			return claimDomain(claim), nil
+		}
+	}
+	return d, err
 }
 
 func (s *Service) getForPrincipal(ctx context.Context, p model.Principal, rawID string) (model.Domain, error) {
@@ -410,15 +475,20 @@ func (s *Service) List(ctx context.Context, principal model.Principal, page mode
 
 // GetDNSPlan returns the domain and the records to publish. Requires
 // dns:read.
-func (s *Service) GetDNSPlan(ctx context.Context, p model.Principal, rawID string) (model.Domain, []model.DNSRecord, error) {
-	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+func (s *Service) GetDNSPlan(ctx context.Context, principal model.Principal, rawID string) (model.Domain, []model.DNSRecord, error) {
+	if err := requireScope(principal, model.ScopeDNSRead); err != nil {
 		return model.Domain{}, nil, err
 	}
-	d, err := s.getForPrincipal(ctx, p, rawID)
+	d, err := s.getForPrincipal(ctx, principal, rawID)
+	if errors.Is(err, model.ErrNotFound) {
+		if claim, claimErr := s.claimForPrincipal(ctx, principal, rawID); claimErr == nil {
+			return claimDomain(claim), []model.DNSRecord{s.cfg.OwnershipRecord(claim.Name, claim.Token)}, nil
+		}
+	}
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
-	return s.planOf(ctx, p.OrgID, d.ID)
+	return s.planOf(ctx, principal.OrgID, d.ID)
 }
 
 func (s *Service) planOf(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, []model.DNSRecord, error) {
@@ -460,6 +530,11 @@ func (s *Service) Verify(ctx context.Context, principal model.Principal, rawID, 
 		}
 	}
 	domain, err := s.getForPrincipal(ctx, principal, rawID)
+	if errors.Is(err, model.ErrNotFound) {
+		if claim, claimErr := s.claimForPrincipal(ctx, principal, rawID); claimErr == nil {
+			return s.verifyClaim(ctx, principal, claim)
+		}
+	}
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
@@ -470,7 +545,7 @@ func (s *Service) Verify(ctx context.Context, principal model.Principal, rawID, 
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
-	checks, err := s.check(ctx, plan, triggerManual)
+	checks, err := s.check(ctx, domain, plan, triggerManual)
 	if err != nil {
 		return model.Domain{}, nil, err
 	}

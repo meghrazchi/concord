@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -35,6 +36,39 @@ func (f *fixture) join(t *testing.T, owner string, org model.OrgID, email string
 	require.NoError(t, err)
 	assert.Equal(t, role, m.Role)
 	return tok, u
+}
+
+// Signup applies the catalog's defaults (ADR-032 point 4): the default plan of
+// plans.yaml and the creator as owner. A second signup with the same slug
+// is refused and leaves the first organization as it was.
+func TestCreateOrganizationAppliesTheSignupDefaults(t *testing.T) {
+	t.Parallel()
+	plans, err := plan.Default()
+	require.NoError(t, err)
+	fixture := newFixture(t)
+	svc := fixture.with(t, func(d *Deps) { d.Plans = plans })
+	tok, creator := fixture.signup(t, "owner@example.com")
+	ctx := t.Context()
+
+	var firstOrg model.Organization
+	for attempt := range 2 {
+		org, membership, err := svc.CreateOrganization(ctx, fixture.c, tok, "acme", "Acme")
+		if attempt == 1 {
+			require.ErrorIs(t, err, model.ErrConflict, "the same signup again changes nothing")
+			continue
+		}
+		require.NoError(t, err)
+		firstOrg = org
+		assert.Equal(t, plans.DefaultName(), org.Plan)
+		assert.Equal(t, model.TrustProbation, org.TrustTier)
+		assert.Equal(t, model.RoleOwner, membership.Role)
+	}
+	stored, err := fixture.store.GetMembership(ctx, firstOrg.ID, creator.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.RoleOwner, stored.Role)
+	list, err := svc.ListMemberships(ctx, tok)
+	require.NoError(t, err)
+	assert.Len(t, list, 1, "one organization, one owner membership")
 }
 
 func TestCreateOrganization(t *testing.T) {
@@ -391,4 +425,62 @@ func TestMemberStoreFailures(t *testing.T) {
 	fixture.store.set("GetMembership", errBoom)
 	require.ErrorIs(t, fixture.svc.RemoveMember(ctx, fixture.c, owner, org, dev.ID), errBoom)
 	fixture.store.set("GetMembership", nil)
+}
+
+// SessionPrincipal is what lets the console's session call the REST API: the
+// role's scopes, in an organization of the user's memberships, with the
+// member as the actor.
+func TestSessionPrincipal(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	ownerTok, _ := fixture.signup(t, "owner@example.com")
+	acme := fixture.org(t, ownerTok, "acme")
+	globex := fixture.org(t, ownerTok, "globex")
+	devTok, dev := fixture.join(t, ownerTok, acme, "dev@example.com", model.RoleDeveloper)
+	otherTok, _ := fixture.signup(t, "other@example.com")
+	leaverTok, _ := fixture.join(t, ownerTok, acme, "leaver@example.com", model.RoleMarketer)
+
+	t.Run("the role's scopes in the named organization", func(t *testing.T) {
+		t.Parallel()
+		p, err := fixture.svc.SessionPrincipal(ctx, devTok, acme)
+		require.NoError(t, err)
+		assert.Equal(t, acme, p.OrgID)
+		assert.Equal(t, model.CredentialSession, p.Kind)
+		assert.Equal(t, string(dev.ID), p.ActorID())
+		assert.True(t, p.HasScope(model.ScopeDNSWrite))
+		assert.False(t, p.HasScope(model.ScopeMemberWrite), "a developer does not manage members")
+	})
+	t.Run("one membership needs no organization", func(t *testing.T) {
+		t.Parallel()
+		p, err := fixture.svc.SessionPrincipal(ctx, devTok, "")
+		require.NoError(t, err)
+		assert.Equal(t, acme, p.OrgID)
+	})
+	t.Run("several memberships need a choice", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixture.svc.SessionPrincipal(ctx, ownerTok, "")
+		require.ErrorIs(t, err, model.ErrInvalid)
+		p, err := fixture.svc.SessionPrincipal(ctx, ownerTok, globex)
+		require.NoError(t, err)
+		assert.Equal(t, globex, p.OrgID)
+		assert.True(t, p.HasScope(model.ScopeMemberWrite))
+	})
+	t.Run("an organization the user is not a member of", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixture.svc.SessionPrincipal(ctx, devTok, globex)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = fixture.svc.SessionPrincipal(ctx, otherTok, acme)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = fixture.svc.SessionPrincipal(ctx, devTok, "not-an-org")
+		require.ErrorIs(t, err, model.ErrNotFound)
+	})
+	t.Run("a revoked or unknown session", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, fixture.svc.Logout(ctx, fixture.c, leaverTok))
+		_, err := fixture.svc.SessionPrincipal(ctx, leaverTok, acme)
+		require.ErrorIs(t, err, model.ErrUnauthenticated)
+		_, err = fixture.svc.SessionPrincipal(ctx, "cses_unknown", acme)
+		require.ErrorIs(t, err, model.ErrUnauthenticated)
+	})
 }

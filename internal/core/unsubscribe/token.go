@@ -85,6 +85,7 @@ type Token struct {
 type key struct {
 	aead cipher.AEAD
 	iv   []byte
+	mac  []byte
 }
 
 // Codec seals and opens tokens with a keyring.
@@ -118,7 +119,7 @@ func New(secrets ...[]byte) (*Codec, error) {
 		if err != nil {
 			return nil, fmt.Errorf("unsubscribe: gcm: %w", err)
 		}
-		codec.keys = append(codec.keys, key{aead: aead, iv: derive(secret, "iv")})
+		codec.keys = append(codec.keys, key{aead: aead, iv: derive(secret, "iv"), mac: derive(secret, "mac")})
 	}
 	return codec, nil
 }
@@ -133,6 +134,34 @@ func ParseSecrets(s string) (*Codec, error) {
 		}
 	}
 	return New(secrets...)
+}
+
+// Sign returns an HMAC-SHA256 of data under the first secret of the
+// keyring, separated by purpose from every other use of the secret (tokens
+// of other features, such as the double opt-in confirmation of a contact,
+// share the keyring and its rotation).
+func (c *Codec) Sign(purpose string, data []byte) []byte {
+	return purposeMAC(c.keys[0].mac, purpose, data)
+}
+
+// Verify reports whether mac is Sign(purpose, data) under any secret of the
+// keyring. Every secret is tried, without an early exit.
+func (c *Codec) Verify(purpose string, data, mac []byte) bool {
+	valid := false
+	for i := range c.keys {
+		if hmac.Equal(purposeMAC(c.keys[i].mac, purpose, data), mac) {
+			valid = true
+		}
+	}
+	return valid
+}
+
+func purposeMAC(macKey []byte, purpose string, data []byte) []byte {
+	h := hmac.New(sha256.New, macKey)
+	h.Write([]byte(purpose))
+	h.Write([]byte{0})
+	h.Write(data)
+	return h.Sum(nil)
 }
 
 func streamCode(s model.Stream) (byte, bool) {

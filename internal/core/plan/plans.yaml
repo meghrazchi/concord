@@ -1,0 +1,77 @@
+# Concord plans (ADR-027 addendum 2026-12-15). A plan is a named set of
+# limits; organizations.plan selects one. Changing a limit is a pull request
+# to this file, never a hand-edited database row. Counts are per organization.
+#
+#   daily_sends             recipients accepted per UTC day, all streams
+#                           (the unit of the daily quota gate)
+#   mailboxes               mailboxes (reported; see ADR-027 addendum)
+#   storage_bytes           mailbox storage in bytes (reported)
+#   mcp_hourly_budget       recipients one MCP credential may send to per hour
+#   max_body_retention_days upper bound of the transactional body retention
+#
+#   prices_cents            price per billing interval (monthly, yearly) in the
+#                           smallest unit of `currency` (cents for usd). A
+#                           plan that is bought needs a monthly one when the
+#                           stripe billing driver is on; free and restricted
+#                           have none. `concordctl admin billing sync` creates
+#                           the Stripe products and prices from these amounts;
+#                           Stripe prices are found by lookup key
+#                           concord_<plan>_<interval>_v<price_version>, never
+#                           by ID (ADR-027 addendum 2026-12-16).
+#   metered_usage           true adds a metered usage price at a unit price of
+#                           zero (usage is reported to Stripe, never charged;
+#                           there is no overage)
+#   payment_methods         the payment methods the plan offers (card,
+#                           sepa_debit, us_bank_account, bank_transfer, paypal,
+#                           invoice); empty means the platform value of the
+#                           setting billing.payment_methods (card)
+#
+# "restricted" is where non-payment moves an organization (ADR-027 point 6):
+# the normal quota gate then keeps sending to a trickle; no data is deleted.
+version: 1
+default_plan: free
+restricted_plan: restricted
+# currency of every price (ISO 4217, lower case); price_version is in every
+# lookup key and is bumped only for a change Stripe cannot make to a price
+# (currency or interval), never for a new amount.
+currency: usd
+price_version: 1
+plans:
+  free:
+    daily_sends: 1000
+    mailboxes: 1
+    storage_bytes: 1073741824
+    mcp_hourly_budget: 50
+    max_body_retention_days: 30
+  starter:
+    prices_cents: {monthly: 2900, yearly: 29000}
+    metered_usage: true
+    daily_sends: 10000
+    mailboxes: 10
+    storage_bytes: 10737418240
+    mcp_hourly_budget: 200
+    max_body_retention_days: 60
+  growth:
+    prices_cents: {monthly: 14900, yearly: 149000}
+    metered_usage: true
+    payment_methods: [card, sepa_debit, us_bank_account]
+    daily_sends: 100000
+    mailboxes: 100
+    storage_bytes: 107374182400
+    mcp_hourly_budget: 1000
+    max_body_retention_days: 90
+  scale:
+    prices_cents: {monthly: 69900, yearly: 699000}
+    metered_usage: true
+    payment_methods: [card, sepa_debit, us_bank_account, bank_transfer, invoice]
+    daily_sends: 1000000
+    mailboxes: 1000
+    storage_bytes: 1099511627776
+    mcp_hourly_budget: 5000
+    max_body_retention_days: 90
+  restricted:
+    daily_sends: 50
+    mailboxes: 1
+    storage_bytes: 1073741824
+    mcp_hourly_budget: 10
+    max_body_retention_days: 30

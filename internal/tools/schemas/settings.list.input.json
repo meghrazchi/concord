@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "category": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "Keep one category, the first part of the key, for example sending. Omit for all."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "Page size, 1-100 (default 50)."
+    },
+    "cursor": {
+      "type": "string",
+      "description": "next_cursor of the previous page; omit for the first page.",
+      "maxLength": 1024
+    }
+  }
+}

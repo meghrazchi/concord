@@ -15,7 +15,7 @@
 | Node.js + pnpm | Current LTS | Only for `web/` |
 | make, git | Any recent | |
 
-Run `make setup` once. It builds the pinned lefthook to `.git/concord-tools/lefthook` and installs `scripts/hooks/git-hook.sh` as the pre-commit, commit-msg and pre-push hooks. The hooks fail closed: when lefthook cannot run, or `LEFTHOOK=0` is set, they refuse the commit or push. Run `make hooks` again to repair them; preflight fails until the installed hooks are current. Go tools are downloaded on first use of `go tool <name>`.
+Run `make setup` once. It builds the pinned lefthook to `.git/concord-tools/lefthook` and installs `scripts/hooks/git-hook.sh` as the pre-commit, commit-msg and pre-push hooks. The pre-push hook refuses a working tree with uncommitted or untracked changes, because preflight would check them instead of the pushed commits. The hooks fail closed: when lefthook cannot run, or `LEFTHOOK=0` is set, they refuse the commit or push. Run `make hooks` again to repair them; preflight fails until the installed hooks are current. Go tools are downloaded on first use of `go tool <name>`.
 
 ## 2. First run
 
@@ -42,7 +42,7 @@ Not in the local stack yet: Unbound, PowerDNS, Grafana and a demo organization w
 | `http://localhost:8080` | `concord-api` |
 | `http://localhost:8081/mcp` | `concord-mcp` |
 | `localhost:4650` / `localhost:5870` | `concord-smtp` (465 / 587 equivalents, self-signed certificate) |
-| `http://localhost:5173` | Console and webmail (Vite dev server; not built yet, Phase 6) |
+| `http://localhost:5173` | Console and webmail (Next.js dev server, started with `next dev -p 5173` so it does not take Grafana's port 3000; see [Running the console](#running-the-console)) |
 | `http://localhost:8025` | Mailpit: every outbound message lands here. Nothing leaves your machine |
 | `http://localhost:3000` | Grafana with local traces, logs, and metrics (not in the local stack yet) |
 
@@ -55,9 +55,42 @@ go run ./cmd/concordctl send --api http://localhost:8080 --key "$DEMO_KEY" \
 
 For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the same services in a local kind cluster.
 
+### Running the console
+
+The organization console and webmail are a Next.js static export in [`web/`](../web) ([ADR-007 addenda](./adr/ADR-007-web-ui-react19-vite-pwa-and-mjml.md#addendum-2026-12-16-the-consoles-use-nextjs-as-a-static-export)). Node 24 and pnpm 10 are needed.
+
+```bash
+cd web
+pnpm install
+pnpm dev          # http://localhost:5173 (next dev -p 5173)
+```
+
+The dev server proxies `/console/v1`, `/v1` and `/jmap` to `CONCORD_API_URL` (default `http://localhost:8080`), so the browser sees one origin, as it does behind the edge: the session cookie is `__Host-` bound and the API sends no CORS headers. For sign-in and passkeys to work, the API must accept that origin and the core must use it as the relying party: start `concord-api` with `CONCORD_CONSOLE_ORIGIN=http://localhost:5173` and `concord-core` with `CONCORD_CONSOLE_URL=http://localhost:5173` (the core's default; the compose file still sets `http://localhost:8080`). Chrome and Firefox accept the `Secure` session cookie on `localhost` over HTTP. Passkeys need a host name, so use `localhost`, not `127.0.0.1`.
+
+Checks, all run by `make web-check` and CI's `web` job: `pnpm lint` (ESLint with typescript-eslint strict and jsx-a11y, Prettier), `pnpm typecheck`, `pnpm test` (Vitest and Testing Library), `pnpm build` (static export plus the CSP and Subresource Integrity step), `pnpm size` (entry JavaScript against the ADR-007 budget) and `pnpm e2e` (Playwright against a fake origin in `web/e2e/mock-server.mjs` that serves `out/` with the generated headers and checks every page with axe for WCAG 2.2 AA). `pnpm lighthouse` runs Lighthouse against the same fake origin and needs Chrome (`CHROME_PATH`). The first `pnpm e2e` needs `pnpm exec playwright install chromium`.
+
+`pnpm build` writes `out/` (what the edge serves) and `csp/` (not served, not committed): `content-security-policy.txt` is the header value for the pages, `viewer-content-security-policy.txt` the one for the message viewer, `headers.json` the same headers as data, and `nginx-headers.conf` a server snippet. The inline-script hashes belong to one build, so serve `out/` and its header together. The static server must also send `Content-Type: text/x-component` for the `.txt` files of the export (Next.js reads them as route payloads; any other type makes it reload the page).
+
+The console calls `/v1/*` with its session cookie. `concord-api` accepts that session on `/v1` only on the console host (`CONCORD_CONSOLE_ORIGIN`), with the CSRF token and the organization in `X-Concord-Org` ([API.md](./API.md#the-console-session)), so run the console and the API behind one host in development.
+
+### Running the staff console
+
+The staff console is a second Next.js static export in [`web-staff/`](../web-staff), a separate app so that its code never ships in the customer console and it is never served from the customer origin ([ADR-007 addenda](./adr/ADR-007-web-ui-react19-vite-pwa-and-mjml.md#addendum-2026-12-16-the-consoles-use-nextjs-as-a-static-export)). It talks only to `concord-api --role=admin` under `/admin/v1` ([API.md §6i](./API.md#6i-staff-console-api)). It has no dev server: the Zero Trust proxy is what gives the backend its identity, so locally `pnpm local` plays that proxy. Start the core and `concord-api --role=admin` as described under [Configuration](#3-configuration) (a roster file with your subject, `CONCORD_ADMIN_ORIGIN=http://localhost:5174`), then:
+
+```bash
+cd web-staff
+pnpm install && pnpm build
+CONCORD_ADMIN_API_URL=http://localhost:8080 \
+CONCORD_ADMIN_DEV_SUBJECT=ada@corp.test \
+CONCORD_ADMIN_INGRESS_TOKEN=<the value the API has> \
+pnpm local        # http://localhost:5174
+```
+
+`pnpm local` serves `out/` with the generated CSP and forwards `/admin/v1` to the API with the subject and ingress headers (override their names with `CONCORD_ADMIN_SUBJECT_HEADER` and `CONCORD_ADMIN_INGRESS_HEADER`). It listens on loopback only and has no authentication of its own. Open the page and use "Start a staff session". The checks are the customer console's: `make web-staff-check` and CI's `web-staff` job (`pnpm lint`, `typecheck`, `test`, `build`, `size`, `e2e` against `web-staff/e2e/mock-server.mjs`, `lighthouse`), with its own size budget in `web-staff/size-baseline.json`. The unit tests read `internal/staffapi/routes.go` and `internal/staff/role.go`, so a menu or permission changed in the backend fails them until the console follows. Menus the core cannot serve show "not available yet".
+
 ### Local stack
 
-The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, Meilisearch, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
+The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, Meilisearch, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-scheduler` (runs scheduled sends), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
 
 ```bash
 make dev        # make images-local + self-signed cert + docker compose up + wait for /readyz
@@ -217,6 +250,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_EDGE_TOKEN` | empty | Service token the edge role of `concord-api` presents to the core's `EdgeService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN` and `CONCORD_CONSOLE_TOKEN`, compared in constant time). Set, the core serves one-click unsubscribe and MTA-STS policies to the edge; it opens no other service. Empty disables it; never logged ([API.md §10](./API.md#10-public-edge-endpoints)) |
 | `CONCORD_REPORT_TOKEN_SECRETS` | empty | Keyring of the per-domain report address tokens: comma-separated secrets of at least 32 bytes, the deriving one first ([DNS.md, Report addresses](./DNS.md#report-addresses)). Set, every DNS plan names the domain's own `dmarc+<token>@…` and `tlsrpt+<token>@…` addresses. Empty keeps the shared addresses and ingests no reports |
 | `CONCORD_INBOX_TOKEN` | empty | Service token `concord-inbox` presents to the core's `InboxSyncService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_EDGE_TOKEN` and `CONCORD_REPORTS_TOKEN`, compared in constant time). Empty leaves the sync RPCs unmounted; the tenant `InboxService` is served either way. Never logged ([INBOX.md](./INBOX.md)) |
+| `CONCORD_SCHEDULER_TOKEN` | empty | Service token `concord-scheduler` presents to the core's `SchedulerService` (at least 32 bytes, different from every other service token, compared in constant time). Empty leaves `SchedulerService` unmounted, so no scheduled send ever runs; the tenant `ScheduleService` and `/v1/schedules` are served either way. Never logged ([API.md §3a](./API.md#3a-scheduled-sends), [runbook](./runbooks/scheduler.md)) |
 | `CONCORD_REPORTS_TOKEN` | empty | Service token the report mailbox and `concordctl deliverability import-report` present to the core's `FeedbackIngestService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN` and `CONCORD_EDGE_TOKEN`, compared in constant time; needs `CONCORD_REPORT_TOKEN_SECRETS`). Empty disables ingestion; never logged ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)) |
 | `CONCORD_FEEDBACK_DAILY_QUOTA` | `200` | DMARC and TLS-RPT reports stored per domain and 24 hours; the rest are dropped. 0 keeps the default |
 | `CONCORD_FEEDBACK_PURGE` | `true` | Runs the report retention purge in this replica (13 months, hourly; [OPERATIONS.md §6](./OPERATIONS.md#feedback-report-purge)). Every replica may run it |
@@ -232,7 +266,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_DNS_MX_HOSTS` | `mx1.concord.example,mx2.concord.example` | Inbound MX hosts, in preference order: the MX records of the DNS plan and the `mx` lines of MTA-STS policies |
 | `CONCORD_IDENTITY_DATABASE_URL` | empty | Connection string of the identity store, connecting as `concord_identity`, the only role that reaches the platform identity tables (users, sessions, tokens). Required with `CONCORD_STORE_DRIVER=postgres` when `CONCORD_CONSOLE_TOKEN` is set; never logged |
 | `CONCORD_IDENTITY_MAIL_ORG_ID`, `CONCORD_IDENTITY_MAIL_FROM` | empty | Platform organization and sender address of identity e-mail (verification, password reset, invitations, notices). The mail goes through the normal send path, so the policy applies and the sender must be on a verified domain of that organization. Required when `CONCORD_ENV=prod` and the console is on; unset in development, the mail is dropped with a warning. The local stack uses the dev seed organization, so the mail lands in Mailpit |
-| `CONCORD_CONSOLE_URL` | `http://localhost:3000` | Base URL of the console in e-mailed links (the token travels in the URL fragment). https required when `CONCORD_ENV=prod`. It is also the passkey relying party: its host name is the relying party ID and its origin the only accepted origin, so it must be the URL the console is served from, with a DNS host name (not an IP address); changing it makes existing passkeys unusable ([API.md §9](./API.md#passkeys-webauthn)) |
+| `CONCORD_CONSOLE_URL` | `http://localhost:5173` (the `next dev -p 5173` server of [web/](../web), see [Running the console](#running-the-console)) | Base URL of the console in e-mailed links (the token travels in the URL fragment). https required when `CONCORD_ENV=prod`. It is also the passkey relying party: its host name is the relying party ID and its origin the only accepted origin, so it must be the URL the console is served from, with a DNS host name (not an IP address); changing it makes existing passkeys unusable ([API.md §9](./API.md#passkeys-webauthn)) |
 | `CONCORD_OAUTH_RESOURCES` | empty | Protected resources the OAuth 2.1 authorization server issues access tokens for, comma-separated canonical URLs such as `https://mcp.concord.example/mcp` (https required when `CONCORD_ENV=prod`). Set, the core serves `OAuthService` to the console's service token and accepts audience-bound access tokens; requires `CONCORD_CONSOLE_TOKEN`. Empty disables OAuth ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)) |
 | `CONCORD_OAUTH_ACCESS_TTL`, `CONCORD_OAUTH_REFRESH_TTL`, `CONCORD_OAUTH_GRANT_TTL` | `1h`, `720h`, `2160h` | Lifetime of an access token, of a refresh token, and of a consent with every token of it (no token outlives its grant) |
 | `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
@@ -241,6 +275,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
 | `CONCORD_DNS_AUTOCONFIG_HOST`, `CONCORD_DNS_IMAP_HOST`, `CONCORD_DNS_POP3_HOST`, `CONCORD_DNS_SMTP_HOST` | `autoconfig.`, `imap.`, `pop.`, `smtp.concord.example` | The target of the `autoconfig.<domain>` and `autodiscover.<domain>` CNAMEs of inbox domains, the servers mail-client autoconfig names and the targets of the SRV discovery records ([DNS.md](./DNS.md#mail-client-autoconfig-as-built)); each a host name |
 | `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA`, `CONCORD_DNS_TLSRPT_RUA` | platform defaults | Shape the DNS plan given to customer domains. The two report addresses are mailboxes at the report host (production: `mailto:dmarc@dmarc.concord.example`, `mailto:tlsrpt@dmarc.concord.example`) |
+| `CONCORD_DNS_OWNERSHIP_ZONE`, `CONCORD_DNS_OWNERSHIP_LOSS_AFTER` | `verify.concord.example`, `72h` | The zone of the CNAME form of the ownership record, `_concord.<domain> CNAME <token>.<zone>` (`deploy/dns` answers `*.<zone>` with address records), and how long an active domain's ownership record may be missing before the domain is paused ([DNS.md](./DNS.md#domain-claiming-as-built)) |
 | `CONCORD_WEBHOOK_ALLOW_INSECURE` | `false` | Accept `http://` webhook endpoints and loopback, private, CGNAT and unique-local addresses, so a receiver on `localhost` works in development. Link-local (cloud metadata) and other reserved ranges stay blocked. Rejected when `CONCORD_ENV=prod`. Webhooks are enabled only when `CONCORD_KEYS_DRIVER` is set (signing secrets are sealed) |
 | `CONCORD_DNS_PROVIDERS` | `cloudflare,hetzner` | DNS providers customers may connect for automatic DNS ([DNS.md §2](./DNS.md#provider-api-libdns)), comma-separated: `cloudflare`, `hetzner`, `route53`, `digitalocean`, `azure`, or `memory` (in-process, development only, rejected when `CONCORD_ENV=prod`, cannot be combined). Empty disables provider connections. Needs `CONCORD_KEYS_DRIVER` (credentials are sealed); the core then needs HTTPS egress to the providers' APIs |
 | `CONCORD_DNS_PROVIDER_TIMEOUT` | `20s` | Bounds the provider calls of one connect or apply request together (1s to 25s, so an apply fits concord-api's 30 s write timeout) |
@@ -249,6 +284,13 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL`, `CONCORD_DNS_RECONCILE_RETRY_MIN`, `CONCORD_DNS_RECONCILE_RETRY_MAX`, `CONCORD_DNS_RECONCILE_PENDING_EXPIRY` | `6h`, `1m`, `1h`, `168h` | Drift-check period of healthy domains; the doubling retry wait of pending and degraded domains; how long a pending domain is polled. 0 keeps the default; `RETRY_MIN` ≤ `RETRY_MAX` ≤ `ACTIVE_INTERVAL` |
 | `CONCORD_DNS_RECONCILE_POLL_INTERVAL`, `CONCORD_DNS_RECONCILE_CONCURRENCY` | `30s`, `4` | Idle wait between claims and domains checked at once per replica (1 to 64) |
 | `CONCORD_USAGE_AGGREGATOR` | `true` | Runs the usage aggregator in this replica: it rolls the message ledger up into `usage_daily` ([OPERATIONS.md §6](./OPERATIONS.md#usage-metering)). Every replica may run it; each message and event is counted once |
+| `CONCORD_BILLING_DRIVER` | empty (off) | Billing driver: empty, `file`, `memory` or `stripe` (`stripe` needs `CONCORD_STRIPE_API_KEY`, `CONCORD_STRIPE_WEBHOOK_SECRET` and a Stripe Price for every plan that is sold) ([OPERATIONS.md §6](./OPERATIONS.md#billing-export-and-reconciliation), [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)). `memory` is refused in production |
+| `CONCORD_STRIPE_API_KEY`, `CONCORD_STRIPE_WEBHOOK_SECRET` | none | Secrets of the `stripe` billing driver: an `sk_` or `rk_` key, and one or more `whsec_` signing secrets separated by commas. Never in plain `env`; OpenBao `concord/shared/stripe` |
+| `CONCORD_BILLING_RETURN_URL` | none | Where Stripe sends the browser after Checkout or the Customer Portal (https in production). Without it the hosted pages answer `BILLING_NOT_ENABLED` |
+| `CONCORD_BILLING_ACCOUNT_INTERVAL` | `10m` | Wait between payment grace checks of the core (`restricted` after `billing.payment_grace_days`) |
+| `CONCORD_CREDITS_INTERVAL` | `5m` | Wait between the credit expiry pass and the credit ledger consistency check (1m to 5m: the alert gauges must be sampled at least every five minutes) |
+| `CONCORD_BILLING_FILE_PATH` | none | JSON Lines export of the `file` driver; required with it. One replica must own the file |
+| `CONCORD_BILLING_EXPORT_INTERVAL`, `CONCORD_BILLING_EXPORT_GRACE`, `CONCORD_BILLING_EXPORT_LOOKBACK_DAYS`, `CONCORD_BILLING_EXPORT_BATCH` | `1h`, `1h`, `35`, `200` | Wait between passes (at least `1m`), how long after midnight UTC a day stays open for late metering (at most `12h`), the closed days compared with the ledger (1 to 366), and the balances read per page (1 to 1000). 0 keeps the default |
 | `CONCORD_USAGE_AGGREGATOR_INTERVAL`, `CONCORD_USAGE_AGGREGATOR_BATCH` | `1m`, `1000` | Idle wait between metering passes (at least `1s`; also the usual lag of `GET /v1/usage`) and the messages and events one pass meters, each (1 to 10000). Passes follow each other at once while a backlog remains. 0 keeps the default |
 | `CONCORD_BODY_PURGE` | `true` | Runs the message body purge job in this replica: it deletes bodies past their retention ([OPERATIONS.md §6](./OPERATIONS.md#message-body-purge), [COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)). Every replica may run it |
 | `CONCORD_BODY_PURGE_INTERVAL`, `CONCORD_BODY_PURGE_BATCH` | `10m`, `500` | Idle wait between purge passes (at least `1s`) and the bodies one pass purges (1 to 10000). Passes follow each other at once while a backlog remains. 0 keeps the default |
@@ -269,6 +311,19 @@ Every service reads its configuration from environment variables with the `CONCO
 Secret-bearing variables (`AWS_SECRET_ACCESS_KEY`, `CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_NATS_URL`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_EDGE_TOKEN`, `CONCORD_REPORTS_TOKEN`, `CONCORD_INBOX_TOKEN`, `CONCORD_REPORT_TOKEN_SECRETS`, `CONCORD_SPAMHAUS_DQS_KEY`, `CONCORD_UNSUBSCRIBE_SECRETS`, `CONCORD_TRACKING_SECRETS`, `CONCORD_IDENTITY_DATABASE_URL`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once. Platform operators also have `concord-core reputation reset -org <id> -scope organization|domain|volume [-stream <stream>] [-domain <id>] [-exempt <duration>]` ([runbooks/breaker-tripped.md](./runbooks/breaker-tripped.md)) `concord-core egress list|sync|render -file egress|shaping` ([runbooks/ip-warmup.md](./runbooks/ip-warmup.md)), and `concord-core egress blocklist` and `egress release -ip <ip>` ([runbooks/ip-blocklisted.md](./runbooks/ip-blocklisted.md)).
 
 `concordctl deliverability <check>` runs the platform deliverability checks of [DELIVERABILITY.md §7](./DELIVERABILITY.md#7-continuous-verification-deliverabilityyml--runtime) (`dnsbl`, `fcrdns`, `audit-dns`, `tls-expiry`, `seed-test`, which fails closed until seed mailboxes exist) and imports saved reports: `CONCORD_CORE_URL=… CONCORD_REPORTS_TOKEN=… go run ./cmd/concordctl deliverability import-report --recipient dmarc+<token>@dmarc.concord.example report.xml.gz`. `dnsbl` reads `SPAMHAUS_DQS_KEY`. Exit codes: 0 passed, 1 problem found or check impossible, 2 usage.
+
+`concord-scheduler` runs due scheduled sends ([API.md §3a](./API.md#3a-scheduled-sends), [scheduler.md](./runbooks/scheduler.md)). It needs `CONCORD_CORE_URL` and `CONCORD_SCHEDULER_TOKEN` (the core's value; at least 32 bytes), has no database, and serves only the admin listener. Replicas need no coordination. It adds:
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_SCHEDULER_POLL_INTERVAL` | `5s` | Time between two claims of due schedules |
+| `CONCORD_SCHEDULER_POLL_JITTER` | `0.2` | Each wait varies by up to this fraction of the interval (0 to 0.9), so replicas do not poll in step |
+| `CONCORD_SCHEDULER_CLAIM_BATCH` | `20` | Schedules one claim asks for (at most 200; never more than the free run slots) |
+| `CONCORD_SCHEDULER_CONCURRENCY` | `8` | Runs in flight in this replica |
+| `CONCORD_SCHEDULER_RUN_TIMEOUT` | `5m` | Bound on one `ExecuteScheduleRun` call; it must exceed the core's 2-minute lease |
+| `CONCORD_SCHEDULER_RENEW_INTERVAL` | `30s` | How often a running schedule's lease is extended; well below the lease |
+| `CONCORD_SCHEDULER_CALL_TIMEOUT` | `15s` | Bound on a claim or a renewal call |
+| `CONCORD_SCHEDULER_SHUTDOWN_GRACE` | `25s` | Time to let runs in flight finish after a termination signal (less than `CONCORD_SHUTDOWN_TIMEOUT`) |
 
 `concord-worker` consumes the delivery queues ([OPERATIONS.md](./OPERATIONS.md#delivery-queue)). It needs `CONCORD_CORE_URL`, `CONCORD_WORKER_TOKEN` (the core's value), `CONCORD_NATS_URL` and optionally `CONCORD_NATS_CREDS_FILE`, and adds:
 
@@ -292,6 +347,8 @@ Secret-bearing variables (`AWS_SECRET_ACCESS_KEY`, `CONCORD_DATABASE_URL`, `CONC
 `CONCORD_OAUTH_ENABLED=true` (`concord-api`, off by default, needs the console) serves the OAuth 2.1 authorization server of the MCP server on the console origin: `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` and the console's grant list ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)). `CONCORD_MCP_AUTHORIZATION_SERVER` (`concord-mcp`, empty by default) names that issuer, the console origin; set, `/mcp` also accepts OAuth access tokens issued for `<CONCORD_MCP_PUBLIC_URL>/mcp` (the core's `CONCORD_OAUTH_RESOURCES` must list exactly that URL). The local stack enables all three.
 
 `CONCORD_TRUSTED_PROXIES` (`concord-api`, empty by default) lists the addresses or CIDR prefixes of the proxies in front of the API, comma-separated, for example `10.0.0.0/8`. When the TCP peer is one of them, the client address used for per-address rate limits and the identity trail is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy; entries the client wrote further left are ignored. Empty ignores `X-Forwarded-For` entirely (the peer is the client), which is right for the local stack. It is required when `CONCORD_ENV=prod`: behind the ingress every request has the same peer, so every client would share one limit.
+
+`concord-api --role=admin` runs the staff console backend instead of the API ([API.md §6i](./API.md#6i-staff-console-api)); `concord-mcp --role=admin` runs the staff MCP server ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md#staff-tools-as-built)). Both read `CONCORD_CORE_URL`, `CONCORD_ADMIN_TOKEN` (the core's `AdminService` token, at least 32 bytes), `CONCORD_ADMIN_ROSTER_FILE` (JSON `{"staff":[{"id":"stf-ada","subject":"ada@corp.test","role":"admin"}]}`; roles `support`, `abuse`, `sre`, `admin`), `CONCORD_ADMIN_INGRESS_TOKEN` (at least 32 bytes, different from the admin token) and optionally `CONCORD_ADMIN_SUBJECT_HEADER` and `CONCORD_ADMIN_INGRESS_HEADER` (default `X-Concord-Staff-Subject`, `X-Concord-Ingress-Token`). The API role also needs `CONCORD_ADMIN_ORIGIN` (the console origin; https when `CONCORD_ENV=prod`), `CONCORD_ADMIN_SESSION_KEY` (at least 32 bytes) and takes `CONCORD_ADMIN_SESSION_TTL` (default 2h, 1m to 12h); the MCP role needs `CONCORD_MCP_PUBLIC_URL` and takes `CONCORD_MCP_ALLOWED_ORIGINS`. Locally, start the core with `CONCORD_ADMIN_TOKEN` set, then run `concord-api --role=admin` with a roster file and `curl` with the headers a Zero Trust proxy would add: `curl -s -X POST -H 'X-Concord-Staff-Subject: ada@corp.test' -H "X-Concord-Ingress-Token: $CONCORD_ADMIN_INGRESS_TOKEN" -H "Origin: $CONCORD_ADMIN_ORIGIN" -c jar localhost:8080/admin/v1/session` returns the CSRF token for later writes (`-b jar`, `X-Concord-CSRF`, `Origin`). `CONCORD_SERVICE_NAME` defaults to `concord-admin` and `concord-mcp-admin`. The local stack does not run them yet; in a cluster set `admin.enabled` in the `concord-api` and `concord-mcp` charts (disabled by default, reachable only from the Zero Trust connector named in `admin.networkPolicy.ingressFrom`).
 
 `concord-api --role=edge` runs the edge role instead of the API ([API.md §10](./API.md#10-public-edge-endpoints)): the public one-click unsubscribe, MTA-STS policy and mail-client autoconfig hosts. It reads `CONCORD_CORE_URL`, `CONCORD_EDGE_TOKEN` (the core's value, required), `CONCORD_UNSUBSCRIBE_BASE_URL` (the core's value; its host serves `/u/{token}`, empty serves MTA-STS only), `CONCORD_TRUSTED_PROXIES` (required when `CONCORD_ENV=prod`), `CONCORD_VALKEY_URL` with `CONCORD_VALKEY_POOL_SIZE`, `_TIMEOUT` and `_DIAL_TIMEOUT` (the core's rules and defaults; required when `CONCORD_ENV=prod`: every replica counts the per-address limit there, under `rl:edge:ip:<hash>`, so a client gets one limit rather than one per replica; when Valkey fails each replica falls back to its own limiter and counts it in `concord_edge_ratelimit_fallback_total`; empty limits per replica only) and the base variables; `CONCORD_SERVICE_NAME` defaults to `concord-edge`. It routes by `Host`, so locally use `curl -H 'Host: mta-sts.acme.test' localhost:8080/.well-known/mta-sts.txt`. The local stack does not run it yet.
 
@@ -359,6 +416,7 @@ The full layout is in [PLAN.md §2](../PLAN.md#2-monorepo-directory-blueprint-co
 | End-to-end tests against the compose stack | `make e2e` |
 | Coverage with thresholds | `make cover` |
 | Fuzz for 30 s per target | `make fuzz FUZZTIME=30s` |
+| Build the developer documentation site | `make docs-site` (output in `dist/docs-site`) |
 
 The pre-commit hook runs formatters and fast linters on changed files; the pre-push hook runs the unit tests.
 
@@ -373,6 +431,23 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 - Coverage: `make test` writes `unit.cov`; `go tool go-test-coverage --config=.testcoverage.yml --profile=unit.cov` checks it. Paths in `.testcoverage.yml` are module-relative (`^gen/`, not the full import path).
 
 ## 6. Common changes
+
+### Building the developer documentation site
+
+`make docs-site` writes a static site to `dist/docs-site` (git-ignored). Open `dist/docs-site/index.html` in a browser: every link is relative, so no web server is needed (`python3 -m http.server -d dist/docs-site` works too). There is no Node toolchain: the generator is Go, in `internal/devtools/docsite`.
+
+It reads four sources, so a new endpoint, RPC, tool or error reason appears without any docs edit:
+
+| Source | Becomes |
+| :--- | :--- |
+| `internal/httpapi/openapi.json` | `rest/`: every operation with parameters, bodies, responses, authentication, plus all schemas |
+| `proto/` (a `buf build` image, which keeps the comments) | `rpc/`: services, methods, messages, enums |
+| the tool registry (`internal/tools`, built in process with no Mail Core) | `tools/`: scope, risk class, input and output schema of every tool |
+| `internal/platform/reason` | `errors.html`: reason codes with HTTP, SMTP and Connect status, retry advice, fix |
+
+The guides `docs/API.md`, `MCP_AND_TOOLS.md`, `SMTP.md` and `INTEGRATIONS.md` are rendered from Markdown; add another by listing it in `repositoryGuides` in `internal/devtools/docsite/cli.go`. All text is escaped; a guide cannot inject HTML.
+
+`go test ./internal/devtools/docsite` checks that everything above is on the site, that every internal link and anchor resolves, that two builds are byte-identical, and compares a small fixture site with `testdata/golden/`. After an intended change to the HTML, run `go test ./internal/devtools/docsite -run Golden -update` and review the diff. CI builds the site on pull requests and publishes it from `main` ([CI_CD.md](./CI_CD.md#developer-documentation-site)).
 
 ### Add or change a Mail Core RPC
 

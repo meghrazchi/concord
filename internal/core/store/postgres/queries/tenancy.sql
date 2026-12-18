@@ -8,11 +8,11 @@ SELECT
     set_config('statement_timeout', @statement_timeout::text, true);
 
 -- name: CreateOrganization :exec
-INSERT INTO organizations (id, slug, name, trust_tier, daily_send_quota, created_at)
-VALUES (@id, @slug, @name, @trust_tier, @daily_send_quota, @created_at);
+INSERT INTO organizations (id, slug, name, trust_tier, daily_send_quota, plan, created_at)
+VALUES (@id, @slug, @name, @trust_tier, @daily_send_quota, @plan, @created_at);
 
 -- name: GetOrganization :one
-SELECT id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+SELECT id, slug, name, trust_tier, daily_send_quota, plan, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
        suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 FROM organizations
 WHERE id = @id;

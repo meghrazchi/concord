@@ -50,6 +50,13 @@ type SendRequest struct {
 	IdempotencyKey string
 	// Stream is the stream; StreamAll means transactional.
 	Stream model.Stream
+	// TemplateSlug, when set, takes the subject and bodies from the
+	// published version of the template with that slug rendered with
+	// Variables; Subject, Text and HTML must then be empty.
+	TemplateSlug string
+	// Variables are the values the template is rendered with (JSON
+	// values: strings, numbers, booleans, null, arrays, objects).
+	Variables map[string]any
 	// Tracking is the sender's choice of click and open tracking: nil
 	// follows the stream, true asks for it (refused when the sending domain
 	// has not turned tracking on), false switches it off.

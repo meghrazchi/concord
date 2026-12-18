@@ -56,7 +56,20 @@ type Config struct {
 	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); zero
 	// means DefaultMTASTSEnforceAfter.
 	MTASTSEnforceAfter time.Duration
+	// OwnershipZone is the platform zone below which the CNAME form of the
+	// ownership record points: _concord.<domain> CNAME <token>.<zone>
+	// (CONCORD_DNS_OWNERSHIP_ZONE, for example "verify.concord.example").
+	OwnershipZone string
+	// OwnershipLossAfter is how long the ownership record of an active or
+	// degraded domain may stay missing before the domain is paused
+	// (CONCORD_DNS_OWNERSHIP_LOSS_AFTER); zero means
+	// DefaultOwnershipLossAfter.
+	OwnershipLossAfter time.Duration
 }
+
+// DefaultOwnershipLossAfter is the default Config.OwnershipLossAfter
+// (docs/DNS.md, "Domain claiming").
+const DefaultOwnershipLossAfter = 72 * time.Hour
 
 // ReportAddresser derives a domain's report address from a mailbox
 // (implemented by *feedback.Tokens).
@@ -85,6 +98,7 @@ func DefaultConfig() Config {
 		MTASTSHost:     "mta-sts.concord.example",
 		TLSRPTRUA:      "mailto:tlsrpt@concord.example",
 		AutoconfigHost: "autoconfig.concord.example",
+		OwnershipZone:  "verify.concord.example",
 		IMAPHost:       "imap.concord.example",
 		POP3Host:       "pop.concord.example",
 		SubmissionHost: "smtp.concord.example",
@@ -119,6 +133,10 @@ func (c Config) withDefaults() Config {
 	}
 	if c.TTL == 0 {
 		c.TTL = defaults.TTL
+	}
+	c.OwnershipZone = hostOrDefault(c.OwnershipZone, defaults.OwnershipZone)
+	if c.OwnershipLossAfter == 0 {
+		c.OwnershipLossAfter = DefaultOwnershipLossAfter
 	}
 	c.AutoconfigHost = hostOrDefault(c.AutoconfigHost, defaults.AutoconfigHost)
 	c.IMAPHost = hostOrDefault(c.IMAPHost, defaults.IMAPHost)
@@ -171,7 +189,7 @@ func (c Config) Plan(domain model.Domain, keys []model.DKIMKey, now time.Time) [
 	}
 	out := make([]model.DNSRecord, 0, 8+len(keys)+len(c.MXHosts))
 	out = append(out,
-		rec(model.DNSOwnership, model.DNSTypeTXT, ownershipLabel+"."+domain.Name, verifyPrefix+domain.VerifyToken, true),
+		c.OwnershipRecord(domain.Name, domain.VerifyToken),
 		rec(model.DNSSPF, model.DNSTypeTXT, domain.Name, "v=spf1 include:"+c.SPFInclude+" ~all", true),
 	)
 	for i := range keys {
@@ -197,6 +215,23 @@ func (c Config) Plan(domain model.Domain, keys []model.DKIMKey, now time.Time) [
 		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+domain.Name, "v=TLSRPTv1; rua="+c.reportURI(c.TLSRPTRUA, domain), false),
 	)
 	return out
+}
+
+// OwnershipRecord is the TXT record that proves a customer controls the
+// DNS of name: _concord.<name> TXT concord-verify=<token>. The CNAME form
+// _concord.<name> CNAME <token>.<OwnershipZone> is accepted in its place
+// (the checker tries both) and is not a second row of the plan.
+func (c Config) OwnershipRecord(name, token string) model.DNSRecord {
+	return model.DNSRecord{
+		Purpose: model.DNSOwnership, Type: model.DNSTypeTXT, Name: ownershipLabel + "." + name,
+		Value: verifyPrefix + token, TTL: c.TTL, Required: true,
+	}
+}
+
+// OwnershipCNAMETarget is the target of the CNAME form of the ownership
+// record for token.
+func (c Config) OwnershipCNAMETarget(token string) string {
+	return strings.ToLower(token) + "." + c.OwnershipZone
 }
 
 // Withdrawn returns the DKIM records of d's erased keys: they left the plan,
