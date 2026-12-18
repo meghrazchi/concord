@@ -34,7 +34,7 @@ gitGraph
 ## 2. Rules
 
 1. **Nobody commits directly to `main` or `develop`.** Work happens on a short-lived branch, merged by pull request (on GitHub) or with `git merge --no-ff` when integrating locally. `--no-ff` keeps a merge commit, so each feature stays visible as a unit in the history.
-2. **Only `release/X.Y.Z` and `hotfix/X.Y.Z` branches may open pull requests into `main`.** The `gitflow` CI job enforces this, checks that `VERSION` matches the branch, that it is greater than the latest tag, and that `CHANGELOG.md` has a section for it.
+2. **Only `release/X.Y.Z` and `hotfix/X.Y.Z` branches may open pull requests into `main`.** The `gitflow` CI job enforces this, checks that `VERSION` matches the branch, that it is greater than the latest tag, that `CHANGELOG.md` has a section for it, and that `README.md` names it as the latest release.
 3. **Merge into `main` with a merge commit**, never squash or rebase, so the release branch's history and the tag stay reachable from `develop` after the back-merge.
 4. **Feature branches may be squash-merged into `develop`** when their history is noisy; the pull request title (Conventional Commits) becomes the commit message.
 5. **Rebase a feature branch on `develop` before merging** if it has fallen behind; never rebase `develop`, `main`, `release/*`, or `hotfix/*`.
@@ -54,9 +54,13 @@ gitGraph
 
 ## 5. Making a release
 
+**Documents first.** Before the version bump, the release branch brings the documents up to date in a `docs:` commit: `PLAN.md` (ticked items, each item's built and not-built text, the phase status lines), the `README.md` roadmap and its `Latest release: [vX.Y.Z](…)` line, the status lines of ADRs and addenda changed since the last release, and the guides and runbooks in `docs/` that describe what was merged. Only existing text is corrected; new design content goes through its own pull request. `scripts/check-release-branch.sh` (the `gitflow` CI job) refuses a release whose README does not name the new version as the latest release.
+
 ```bash
 git switch develop && git pull --ff-only
 git switch -c release/0.2.0
+# update PLAN.md, README.md (Latest release: [v0.2.0](…)) and docs/, then:
+git commit -am "docs: bring the plan and documents up to date for 0.2.0"
 echo "0.2.0" > VERSION
 scripts/changelog-release.sh 0.2.0   # CHANGELOG.md [0.2.0] from changelog.d/, fragments removed
 git add -A CHANGELOG.md changelog.d VERSION && git commit -m "chore(release): 0.2.0"
@@ -79,6 +83,7 @@ gh pr create --base main --head release/0.2.0 --title "chore(release): 0.2.0" --
 git switch main && git pull --ff-only
 git switch -c hotfix/0.2.1
 # fix, with a test that reproduces the bug
+# README.md: Latest release: [v0.2.1](…), and any document the fix changes
 echo "0.2.1" > VERSION   # add changelog.d/<topic>.fixed.md, then scripts/changelog-release.sh 0.2.1
 git commit -am "fix(smtp): …" && git commit -am "chore(release): 0.2.1"
 gh pr create --base main --head hotfix/0.2.1 --title "fix: 0.2.1"

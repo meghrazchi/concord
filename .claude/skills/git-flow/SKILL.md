@@ -33,9 +33,16 @@ Never edit `CHANGELOG.md` on a feature, bugfix or ci branch. Add `changelog.d/<t
 
 ## Releases
 
+Every release brings the documents up to date first; a release never ships documents that say something is "not built", "design" or "planned" when it is built, or the other way round.
+
 1. `git switch -c release/X.Y.Z develop`.
-2. Write `X.Y.Z` to `VERSION`; run `scripts/changelog-release.sh X.Y.Z`, which writes `[X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md` from the `changelog.d/` fragments and deletes them.
-3. `chore(release): X.Y.Z` commit, push, open the PR into `main`. `scripts/check-release-branch.sh release/X.Y.Z` must pass locally.
-4. After the merge, CI tags `vX.Y.Z` and merges `main` back into `develop` with a merge commit (`scripts/release-back-merge.sh`). Do not create tags by hand. If the `back-merge` job fails on a conflict, resolve it with `git switch develop && git merge --no-ff main` on a branch and a PR into `develop`.
+2. Update the documents on the release branch, as a `docs:` commit (only existing text, no new design content):
+   - `PLAN.md`: tick finished items; correct each unticked item's "Built / Not built" text and each phase's `**Status (date)…**` line, naming the release.
+   - `README.md`: the roadmap table's status per phase, and `Latest release: [vX.Y.Z](…)`, which `scripts/check-release-branch.sh` enforces.
+   - The status lines of the ADRs and addenda touched since the last release ("Design, not built yet", "Built (date)…"), and `docs/` guides and runbooks that describe what changed (OPERATIONS, API, DEVELOPMENT, DNS, COMPLIANCE, MCP_AND_TOOLS, THREAT_MODEL).
+   - Find stale text with `git log --merges vPREVIOUS..` (what was merged) and `grep -rn -i "not built\|design, not built\|planned" docs PLAN.md README.md`, and check each hit against the code.
+3. Write `X.Y.Z` to `VERSION`; run `scripts/changelog-release.sh X.Y.Z`, which writes `[X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md` from the `changelog.d/` fragments and deletes them. Read the section: a fragment written before a later change may be stale; correct it there.
+4. `chore(release): X.Y.Z` commit, push, open the PR into `main`. `scripts/check-release-branch.sh release/X.Y.Z` must pass locally.
+5. After the merge, CI tags `vX.Y.Z` and merges `main` back into `develop` with a merge commit (`scripts/release-back-merge.sh`). Do not create tags by hand. If the `back-merge` job fails on a conflict, resolve it with `git switch develop && git merge --no-ff main` on a branch and a PR into `develop`.
 
 Version choice: `feat` since last tag → minor; only fixes → patch; breaking → major (minor before 1.0.0).

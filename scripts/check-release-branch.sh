@@ -3,6 +3,9 @@
 #   - the head branch must be release/X.Y.Z or hotfix/X.Y.Z
 #   - VERSION must equal X.Y.Z and be greater than the latest vX.Y.Z tag
 #   - CHANGELOG.md must contain a non-empty section for X.Y.Z
+#   - README.md must name vX.Y.Z as the latest release: the documents are
+#     brought up to date before a release (docs/GIT_FLOW.md §5), and this
+#     line is the one every release must touch
 # Usage: scripts/check-release-branch.sh <head-branch>
 set -euo pipefail
 
@@ -31,4 +34,9 @@ if [[ -n "$latest" ]]; then
 fi
 
 "$(dirname "$0")/changelog-section.sh" "$version" > /dev/null
+
+if ! grep -qF "Latest release: [v$version](" README.md; then
+  echo "error: README.md does not name v$version as the latest release: update the documents before the release (docs/GIT_FLOW.md §5)" >&2
+  exit 1
+fi
 echo "ok: $head releases v$version (previous: ${latest:-none})"

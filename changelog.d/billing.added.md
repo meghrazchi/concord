@@ -1,1 +1,0 @@
-- Usage metering export to a billing provider behind `internal/billing` (memory and file drivers), organization plans from `plans.yaml` enforced by the quota gate, `UsageService.GetPlanLimits` and `concordctl admin org plan`.

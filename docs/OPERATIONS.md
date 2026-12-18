@@ -430,7 +430,7 @@ Methods that confirm later (SEPA, ACH, bank transfer, net terms) show as pending
 - **Customer data:** staff see tenant data only through the staff console with a `staff_access_grants` row (reason, ticket, ≤ 4 h, read-only by default). The staff console backend and staff MCP server expose no tenant message, contact or mailbox data until the core implements that table. **Staff roster:** until the `platform_staff` table exists, the roster file (OpenBao `concord/staff/roster`, key `roster`, mounted by the `admin` role of the charts) maps each Zero Trust subject to a staff ID and role; adding or removing a person is a roster change and a rollout (bump `secretsRevision`). The tenant sees these entries in its own audit log ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
 - Access is reviewed quarterly by an automated report of who holds which role.
 
-### Setting overrides (design, not built yet)
+### Setting overrides (as built)
 
 The staff console's Tenants menu is built (`web-staff/`); the catalog's list of platform values is not served to it yet. This is the procedure ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md), [ADR-026 addendum](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md#addendum-2026-12-16-the-staff-consoles-menus-overrides-and-domain-disputes)).
 
