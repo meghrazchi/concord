@@ -246,11 +246,11 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 | 3 | DNS automation + deliverability engine | 🟡 Partly built: DNS runs inside the core, provider writes for Cloudflare, Hetzner, Route 53, DigitalOcean and Azure (not Google Cloud DNS yet), CNAME-delegated DKIM, seed-inbox test built (needs the real seed mailboxes), opt-in click and open tracking built, BIMI in the DNS plan once DMARC is enforced, per-domain customer certificates obtained and renewed by the edge (built, not yet run against a live CA) |
 | 4 | Business inboxes + search | 🟡 Mostly built: Stalwart in the cluster (dev), search, app passwords, import, webmail JMAP proxy, shared mailboxes, Sieve, retention, erase and export; Stalwart backups not running, nothing run against a live Stalwart yet |
 | 5 | MCP + tool calling | 🟢 Built: MCP conformance and the e2e agent loop pass in CI; the private beta remains |
-| 6 | Templates, marketing, scheduler, web UI | ⚪ Not started (only fair-share lanes, unsubscribe and metering) |
+| 6 | Templates, marketing, scheduler, web UI | 🟡 Mostly built: templates, contacts, scheduler, campaigns, settings catalog, domain claim rules, Stripe billing, credits ledger, docs site, the organization console with webmail and the staff console; not yet run against a real Stripe account, credit `usage` entries, console gaps (sign-up screens, `/jmap` on the console host, a chart that serves the pages) |
 | 7 | Production hardening and launch | ⚪ Early: no backups, DR, chaos or load tests |
 | 8 | Self-hosted AI (on-prem only) | ⚪ |
 
-Latest release: [v0.6.0](https://github.com/meghrazchi/concord/releases/tag/v0.6.0). What each phase still lacks, item by item, is in the status notes of [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
+Latest release: [v0.8.0](https://github.com/meghrazchi/concord/releases/tag/v0.8.0). What each phase still lacks, item by item, is in the status notes of [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
 
 ---
 
