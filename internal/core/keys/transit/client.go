@@ -148,7 +148,7 @@ func (c *client) sendOnce(ctx context.Context, operation, path, token string, in
 		outcome = outcomeInvalidAnswer
 		return fmt.Errorf("keys transit: encode %s request: %w", operation, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base.JoinPath(path).String(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base.JoinPath(path).String(), bytes.NewReader(body)) //nolint:gosec // G125: path is built from operator configuration (mount, key name), never from request data
 	if err != nil {
 		outcome = outcomeInvalidAnswer
 		return fmt.Errorf("keys transit: build %s request: %w", operation, err)
