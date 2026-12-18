@@ -167,6 +167,9 @@ if touches '^deploy/|^trivy\.yaml$|^\.trivyignore\.yaml$|Dockerfile|^scripts/(ch
 fi
 # Always: moving or deleting any file can break a reference to it.
 step "every referenced path exists (workflows, Makefile, coverage, compose)" "$root/scripts/check-referenced-paths.sh"
+if touches '(^|/)go\.mod$'; then
+  step "every Go module pins the same patched toolchain" "$root/scripts/check-go-toolchain.sh"
+fi
 if touches '(^|/)go\.(mod|sum)$'; then
   step "known vulnerabilities (govulncheck, every module)" "$root/scripts/check-vulns.sh"
 fi

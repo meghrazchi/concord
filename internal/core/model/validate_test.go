@@ -17,7 +17,6 @@ func TestNormalizeDomain(t *testing.T) {
 		{"bücher.example", "xn--bcher-kva.example"},
 		{"xn--bcher-kva.example", "xn--bcher-kva.example"},
 		{"ＥＸＡＭＰＬＥ.com", "example.com"},
-		{"example.com.\u00ad", "example.com"}, // mapping leaves a trailing dot, trimmed again
 	}
 	for _, pair := range ok {
 		in, want := pair[0], pair[1]
@@ -25,7 +24,11 @@ func TestNormalizeDomain(t *testing.T) {
 		require.NoError(t, err, in)
 		assert.Equal(t, want, got, in)
 	}
-	for _, bad := range []string{"", ".", "localhost", "exa mple.com", "-bad.example", "a..b", "foo_bar.example", strings.Repeat("a", 64) + ".com", "\xff.com", "xn--a.example", "0.\u00ad", "a.\u00ad.example"} {
+	for _, bad := range []string{
+		"", ".", "localhost", "exa mple.com", "-bad.example", "a..b", "foo_bar.example", strings.Repeat("a", 64) + ".com", "\xff.com", "xn--a.example", "0.\u00ad", "a.\u00ad.example",
+		// x/net 0.65 rejects a trailing dot that IDNA mapping exposes (a soft hyphen after the dot); refusing the disguised dot is the safe choice
+		"example.com.\u00ad",
+	} {
 		_, err := NormalizeDomain(bad)
 		require.ErrorIs(t, err, ErrInvalid, bad)
 	}

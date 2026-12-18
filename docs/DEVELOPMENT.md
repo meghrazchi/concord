@@ -8,8 +8,8 @@
 
 | Tool | Version | Notes |
 | :--- | :--- | :--- |
-| Go | 1.26.0+ | `go.mod` says `go 1.26.0` (the minimum language version) and `toolchain go1.26.11` (the patched release CI, release builds and `govulncheck` use; bump it with each Go security release). With `GOTOOLCHAIN=auto` an older local Go downloads that toolchain. Most Go tools are pinned as `tool` directives in `go.mod` and need no separate install |
-| golangci-lint | v2.15.0 | Install the release binary (the project recommends against building it as a module tool). CI pins the same version |
+| Go | 1.27.4+ | `go.mod` says `go 1.27.4` (the minimum language version) and `toolchain go1.27.5` (the patched release CI, release builds and `govulncheck` use; bump it with each Go security release, in every `go.mod`; `scripts/check-go-toolchain.sh` fails if one lacks it). With `GOTOOLCHAIN=auto` an older local Go downloads that toolchain. Most Go tools are pinned as `tool` directives in `go.mod` and need no separate install |
+| golangci-lint | v2.16.0 | Install the release binary (the project recommends against building it as a module tool). CI pins the same version |
 | ko | v0.19+ | Only for `make images-local` |
 | Docker | Recent, with Compose v2 | 8 GB of memory for the full stack |
 | Node.js + pnpm | Current LTS | Only for `web/` |
@@ -423,7 +423,7 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 ### Tooling notes
 
 - Run `go tool <name>` for buf, protoc plugins, sqlc, gofumpt, gocovmerge, go-test-coverage, and lefthook. Their versions live in `go.mod`; `ci.yml`'s `BUF_VERSION` must equal the buf version there.
-- Some tools are pinned to the newest release that still builds with Go 1.26.0 and shares a dependency graph with the others (buf v1.72.0, go-test-coverage v2.19.0, lefthook v2.1.8, `github.com/sudorandom/protoc-gen-connect-openapi` v0.25.7). Upgrade them together and run `make generate lint test` afterwards.
+- Some tools are pinned to the newest release that still builds with Go 1.26.0 (the tools module still declares go 1.26.10) and shares a dependency graph with the others (buf v1.72.0, go-test-coverage v2.19.0, lefthook v2.1.8, `github.com/sudorandom/protoc-gen-connect-openapi` v0.25.7). Upgrade them together and run `make generate lint test` afterwards.
 - actionlint and gremlins conflict with the module's dependencies, so the Makefile runs them with `go run <pkg>@<version>`. markdownlint runs through `npx`.
 - Every external tool is a Makefile variable you can override: `GOLANGCI_LINT`, `ACTIONLINT`, `MARKDOWNLINT`, `SQUAWK`, `KO`, `GREMLINS`. Example: `make lint GOLANGCI_LINT=$(go env GOPATH)/bin/golangci-lint`.
 - `make generate` skips sqlc and `make lint` skips squawk until queries and migrations exist. `make mutation` skips packages that do not exist yet.
