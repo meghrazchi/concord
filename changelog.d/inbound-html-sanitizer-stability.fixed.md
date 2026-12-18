@@ -1,1 +1,0 @@
-- Inbound HTML sanitizing is now stable: a carriage return written as a character reference (`&#13;`) is normalized to a line break, invalid UTF-8 becomes U+FFFD, and a run of stray bytes can no longer cut a sanitized body far below its size limit.
