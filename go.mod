@@ -30,7 +30,7 @@ require (
 	github.com/aws/smithy-go v1.30.1
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/digitalocean/godo v1.256.0
-	github.com/emersion/go-imap/v2 v2.0.0-beta.9
+	github.com/emersion/go-imap/v2 v2.0.0-beta.10
 	github.com/emersion/go-msgauth v0.7.1
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
