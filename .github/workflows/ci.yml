@@ -16,7 +16,7 @@ concurrency:
 
 env:
   GOTOOLCHAIN: local
-  GOLANGCI_LINT_VERSION: v2.15.0
+  GOLANGCI_LINT_VERSION: v2.16.0
   BUF_VERSION: 1.72.0   # keep equal to github.com/bufbuild/buf in go.mod
 
 jobs:
@@ -101,6 +101,8 @@ jobs:
         run: scripts/check-scheduled-workflows.sh
       - name: every workflow job has a timeout
         run: scripts/check-workflow-timeouts.sh
+      - name: every Go module pins the same patched toolchain
+        run: scripts/check-go-toolchain.sh
       - name: every dependency manifest gets updates
         run: scripts/check-dependency-updates.sh
       - name: normalisers are fuzzed

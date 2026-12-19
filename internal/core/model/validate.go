@@ -38,9 +38,9 @@ func NormalizeDomain(name string) (string, error) {
 	if err != nil {
 		return "", Invalid("domain", "not a valid internationalized domain name")
 	}
-	// IDNA mapping can remove characters (a soft hyphen after the trailing
-	// dot), so the trailing dot is trimmed again on the result: the output
-	// must normalize to itself.
+	// The IDNA library refuses a trailing dot that mapping exposes (a soft
+	// hyphen after the dot); the trim below keeps the output normalizing to
+	// itself should a library version allow it.
 	ascii = strings.TrimSuffix(strings.ToLower(ascii), ".")
 	if !strings.Contains(ascii, ".") {
 		return "", Invalid("domain", "must have at least two labels")
