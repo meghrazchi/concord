@@ -6,6 +6,10 @@
 ignorefile: .trivyignore.yaml
 scan:
   skip-dirs:
+    # Other checkouts of this repository (git worktrees): their paths do not
+    # match .trivyignore.yaml, and each branch is scanned on its own.
+    - .claude/worktrees
+    - .worktrees
     # Third-party packages of the web build, scanned by dependency review.
     - web/node_modules
     - web-staff/node_modules
