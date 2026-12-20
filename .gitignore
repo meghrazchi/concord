@@ -19,6 +19,7 @@ coverage.out
 
 # Local worktrees used for parallel feature work
 /.worktrees/
+/.claude/worktrees/
 
 # Editors and OS
 .idea/

@@ -1,0 +1,1 @@
+- The local stack (`make dev`) now expects the console at `http://localhost:5173`, and `pnpm dev` keeps the browser's `Host` when it forwards API requests, so signing in to the console and its `/v1` pages work in development. The OAuth issuer of the local MCP server moves to the same address.

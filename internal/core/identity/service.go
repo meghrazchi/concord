@@ -99,7 +99,7 @@ type Config struct {
 }
 
 // DefaultConsoleURL is the console's URL when none is configured: the
-// development server (`next dev -p 5173`). It is also the passkey relying
+// development server (`pnpm dev` in web/). It is also the passkey relying
 // party origin, so tests that sign in with a passkey use it instead of a
 // literal.
 const DefaultConsoleURL = "http://localhost:5173"
