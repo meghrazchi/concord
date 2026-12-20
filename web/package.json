@@ -9,7 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "next dev -p 5173",
+    "dev": "node scripts/dev-server.mjs",
     "build": "next build --webpack && node scripts/postbuild.mjs",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",

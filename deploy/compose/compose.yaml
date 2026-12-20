@@ -223,7 +223,9 @@ services:
       CONCORD_IDENTITY_DATABASE_URL: postgres://concord_identity:concord_identity_dev@postgres:5432/concord?sslmode=disable
       CONCORD_IDENTITY_MAIL_ORG_ID: org_5BWR8G4K1CHW192MEX8TT8KTB6
       CONCORD_IDENTITY_MAIL_FROM: no-reply@example.test
-      CONCORD_CONSOLE_URL: http://localhost:8080
+      # The console runs on the host (`pnpm dev` in web/), which proxies the API:
+      # this is the address in the browser, not the API's own port.
+      CONCORD_CONSOLE_URL: &console-origin http://localhost:5173
       # OAuth 2.1 for the local MCP server (docs/MCP_AND_TOOLS.md §6).
       CONCORD_OAUTH_RESOURCES: http://localhost:8081/mcp
     ports:
@@ -282,7 +284,7 @@ services:
       CONCORD_SERVICE_NAME: concord-api
       CONCORD_CORE_URL: http://concord-core:8080
       CONCORD_CONSOLE_TOKEN: *console-token
-      CONCORD_CONSOLE_ORIGIN: http://localhost:8080
+      CONCORD_CONSOLE_ORIGIN: *console-origin
       # OAuth 2.1 authorization server of the MCP server (issuer: the console origin).
       CONCORD_OAUTH_ENABLED: "true"
     ports:
@@ -300,7 +302,7 @@ services:
       CONCORD_CORE_URL: http://concord-core:8080
       CONCORD_MCP_PUBLIC_URL: http://localhost:8081
       CONCORD_MCP_ALLOWED_ORIGINS: http://localhost:8081,http://localhost:5173
-      CONCORD_MCP_AUTHORIZATION_SERVER: http://localhost:8080
+      CONCORD_MCP_AUTHORIZATION_SERVER: *console-origin
     ports:
       - "127.0.0.1:8081:8080"
       - "127.0.0.1:9092:9090"
