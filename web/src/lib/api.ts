@@ -50,6 +50,11 @@ export function setActiveOrg(orgId: string): void {
   activeOrg = orgId
 }
 
+/** The organization chosen last (memory only), so a page can open the console in it. */
+export function getActiveOrg(): string {
+  return activeOrg
+}
+
 /** Called when a console or `/v1` endpoint answers 401: the session is gone. */
 export function setSessionEndedHandler(handler: (() => void) | undefined): void {
   onSessionEnded = handler

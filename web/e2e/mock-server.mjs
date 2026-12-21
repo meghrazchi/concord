@@ -156,6 +156,10 @@ function reset() {
     passkeys: [],
     org: { id: 'org_1', slug: 'acme', name: 'Acme', tx_body_purge_days: 30, suspended: false },
     sent: [],
+    // Accounts made by the sign-up flow and the "mail" the core would send them.
+    accounts: {},
+    joined: {},
+    mail: [],
   }
 }
 reset()
@@ -194,7 +198,7 @@ function cookieOf(req) {
 }
 
 function newSession(res, email) {
-  const user = users[email]
+  const user = users[email] ?? state.accounts[email]
   const token = randomBytes(16).toString('hex')
   const session = {
     id: `ses_${token.slice(0, 6)}`,
@@ -230,6 +234,23 @@ function guard(req, res, needSession = true) {
   return session ?? null
 }
 
+// The mail the core would send: a token the tests read at /__mock/mail.
+function mailTo(to, kind) {
+  state.mail.push({ to, kind, token: `tok_${kind}_${base64url(8)}` })
+}
+function takeMail(token, kind) {
+  const index = state.mail.findIndex((m) => m.token === token && m.kind === kind)
+  return index < 0 ? undefined : state.mail.splice(index, 1)[0]
+}
+
+// A new account starts with no organization; accepting an invitation adds one.
+function membershipsOf(session) {
+  const { user, email } = session
+  if (users[email]) return [{ org_id: 'org_1', user_id: user.id, email, role: user.role }]
+  const joined = state.joined[email]
+  return joined ? [{ ...joined, email }] : []
+}
+
 const page = (data) => ({ data, next_cursor: null })
 const base64url = (n) => randomBytes(n).toString('base64url')
 
@@ -238,10 +259,69 @@ async function consoleApi(req, res, path) {
   if (method === 'POST' && path === '/login') {
     if (guard(req, res, false) === undefined) return
     const body = await readBody(req)
-    if (!users[body.email] || body.password !== password)
-      return problem(res, 401, 'UNAUTHENTICATED', 'Invalid credentials.')
+    const account = state.accounts[body.email]
+    const known = users[body.email]
+      ? body.password === password
+      : account?.verified === true && account.password === body.password
+    if (!known) return problem(res, 401, 'UNAUTHENTICATED', 'Invalid credentials.')
     const session = newSession(res, body.email)
     return json(res, 200, { mfa_required: false, csrf_token: session.csrf })
+  }
+  if (method === 'POST' && path === '/signup') {
+    if (guard(req, res, false) === undefined) return
+    const body = await readBody(req)
+    if (
+      typeof body.password !== 'string' ||
+      body.password.length < 12 ||
+      body.password.length > 128
+    )
+      return problem(res, 400, 'INVALID_ARGUMENT', 'The password must have 12 to 128 characters.')
+    // 202 whether or not the address exists, like the real API.
+    if (!users[body.email] && !state.accounts[body.email]) {
+      state.accounts[body.email] = {
+        id: `usr_new_${Object.keys(state.accounts).length + 1}`,
+        role: 'owner',
+        password: body.password,
+        verified: false,
+      }
+      mailTo(body.email, 'verify-email')
+    }
+    return json(res, 202, { status: 'check your inbox' })
+  }
+  if (method === 'POST' && path === '/verify-email/resend') {
+    if (guard(req, res, false) === undefined) return
+    const body = await readBody(req)
+    if (state.accounts[body.email] && !state.accounts[body.email].verified)
+      mailTo(body.email, 'verify-email')
+    return json(res, 202, { status: 'check your inbox' })
+  }
+  if (method === 'POST' && path === '/verify-email') {
+    if (guard(req, res, false) === undefined) return
+    const body = await readBody(req)
+    const mail = takeMail(body.token, 'verify-email')
+    if (!mail) return problem(res, 400, 'INVALID_ARGUMENT', 'The link is invalid or expired.')
+    state.accounts[mail.to].verified = true
+    res.writeHead(204)
+    return res.end()
+  }
+  if (method === 'POST' && path === '/password-reset') {
+    if (guard(req, res, false) === undefined) return
+    const body = await readBody(req)
+    if (users[body.email] || state.accounts[body.email]) mailTo(body.email, 'reset-password')
+    return json(res, 202, { status: 'check your inbox' })
+  }
+  if (method === 'POST' && path === '/password-reset/complete') {
+    if (guard(req, res, false) === undefined) return
+    const body = await readBody(req)
+    const mail = takeMail(body.token, 'reset-password')
+    if (!mail) return problem(res, 400, 'INVALID_ARGUMENT', 'The link is invalid or expired.')
+    const account = state.accounts[mail.to]
+    if (account) {
+      account.password = body.new_password
+      account.verified = true
+    }
+    res.writeHead(204)
+    return res.end()
   }
   if (method === 'POST' && path === '/login/passkey/begin') {
     if (guard(req, res, false) === undefined) return
@@ -266,6 +346,15 @@ async function consoleApi(req, res, path) {
   }
   const session = guard(req, res)
   if (!session) return
+  if (method === 'POST' && path === '/invitations/accept') {
+    const body = await readBody(req)
+    const mail = takeMail(body.token, 'invitation')
+    if (!mail) return problem(res, 400, 'INVALID_ARGUMENT', 'The invitation is invalid or expired.')
+    if (mail.to !== session.email)
+      return problem(res, 403, 'UNAUTHORIZED_SCOPE', 'The invitation is for another address.')
+    state.joined[session.email] = { org_id: 'org_1', user_id: session.user.id, role: mail.role }
+    return json(res, 200, state.joined[session.email])
+  }
   if (method === 'GET' && path === '/session') {
     const { user } = session
     return json(res, 200, {
@@ -277,7 +366,7 @@ async function consoleApi(req, res, path) {
         passkey_enabled: state.passkeys.length > 0,
       },
       session: sessionJson(session),
-      memberships: [{ org_id: 'org_1', user_id: user.id, email: session.email, role: user.role }],
+      memberships: membershipsOf(session),
       csrf_token: session.csrf,
     })
   }
@@ -374,6 +463,12 @@ async function consoleApi(req, res, path) {
       expires_at: '2026-12-23T10:00:00Z',
     }
     state.invitations.push(invitation)
+    state.mail.push({
+      to: body.email,
+      kind: 'invitation',
+      role: body.role,
+      token: `tok_invitation_${base64url(8)}`,
+    })
     return json(res, 201, invitation)
   }
   if (/^\/orgs\/org_1\/invitations\/[^/]+$/.test(path) && method === 'DELETE') {
@@ -824,6 +919,7 @@ createServer(async (req, res) => {
       res.writeHead(204)
       return res.end()
     }
+    if (url.pathname === '/__mock/mail') return json(res, 200, state.mail)
     if (url.pathname === '/__mock/sent') return json(res, 200, state.sent)
     if (url.pathname.startsWith('/console/v1/'))
       return await consoleApi(req, res, url.pathname.slice('/console/v1'.length))
