@@ -104,3 +104,16 @@ The `owner` sees every menu. The `admin` sees every menu and can do everything e
 **Rejected: Next.js with a Node server.** It adds a server that holds sessions and a larger attack surface. The 2025 middleware authorization bypass and the React Server Components remote code execution affected that mode. A static export has neither.
 
 **Consequences.** Whatever needs a server (session checks, redirects by role) is done by the Go API and by the client. The console's menus and settings pages already follow that ([addendum above](#addendum-2026-12-16-the-organization-consoles-menus)).
+
+## Addendum (2026-12-22): serving the static exports in the cluster
+
+**Decision.** A small Go file server serves each export, built with ko like every other service: the same base image, SBOM, cosign signature and Kyverno admission. The export is baked into the image through ko's data directory (`kodata/`, found at run time through `KO_DATA_PATH`), so an image is exactly one build of the console and its header file. There is one implementation, `internal/consoleserver`, and two thin binaries: `cmd/console` (organization console and webmail, `web/`) and `cmd/staff-console` (staff console, `web-staff/`), each with its chart and its image. The API stays a separate service.
+
+- **Routing.** On the console host the ingress sends `/console/v1`, `/v1`, `/jmap`, `/oauth` and `/.well-known/oauth-authorization-server` to concord-api (`ingress.consolePaths` of its chart) and every other path to `concord-console`; Traefik prefers the longer prefix. The staff console has no ingress: only the Zero Trust connector reaches `concord-staff-console` (its NetworkPolicy admits that connector and nothing else, as for `concord-api --role=admin`), and the connector sends `/admin/v1` to the admin workload and everything else to the file server.
+- **What the server guarantees.** It reads the whole export into memory at start and serves only the files in it (no traversal, no directory listing, no dotfiles). It sends the headers of the build's `csp/headers.json` exactly (the viewer's own set on the message viewer), `text/x-component` for the `.txt` route payloads, immutable caching for `/_next/static/`, revalidation for everything else, gzip when the client accepts it, and a relative `308` to the trailing-slash route that keeps the URL fragment of e-mailed links. It refuses to start on an incomplete export, so a build that skipped the web step fails loudly and never ships an empty console.
+
+**Rejected: embedding the exports in concord-api.** Every console change would redeploy the API (canary, analysis, the whole release path of the service that carries the send intake), and the Go build would depend on the Node build. Separate images keep the API's release independent of the interface.
+
+**Rejected: nginx.** It is a second server type to patch, scan and sign outside the Go toolchain, with its own base image and configuration language, for a job that is a few hundred lines of Go that are unit-tested here.
+
+**Consequences.** CI and the release build the exports once (`scripts/stage-console-kodata.sh`) before ko runs, and a console change is a new image of one of the two file servers only. Headers and the page hashes of one build always travel together, because they live in one image.

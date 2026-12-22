@@ -1,0 +1,120 @@
+# concord-staff-console: the file server of the staff console (web-staff/,
+# a Next.js static export; ADR-026, ADR-007 addendum "serving the static
+# exports in the cluster"). The image carries the export in its ko data
+# directory; the server holds no state and calls nothing, so it needs no
+# secrets and no egress except telemetry.
+#
+# There is no Ingress: the staff console is reachable only through the Zero
+# Trust connector. The NetworkPolicy admits that connector's pods and nothing
+# else; the connector sends /admin/v1 to concord-api --role=admin
+# (concord-api's admin workload) and everything else here, and its own
+# configuration is in deploy/infra. The static files hold nothing secret
+# (every call is authorized by the admin API), but the console is never
+# exposed to the internet.
+#
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-staff-console.values.yaml. Images are
+# referenced by digest.
+replicaCount: 2
+
+image:
+  repository: ghcr.io/meghrazchi/concord/github.com/meghrazchi/concord/cmd/staff-console
+  # sha256:<64 hex>; when set it wins over tag. An empty tag means the chart appVersion.
+  digest: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Trust the internal CA (concord-platform): the OpenTelemetry Collector
+# agent presents a certificate of it.
+trustInternalCA: true
+
+secretsRevision: ""
+
+ports:
+  - name: http
+    port: 80
+    containerPort: 8080
+
+# Admin listener (/livez /readyz /metrics). Never exposed by the Service.
+adminPort: 9090
+
+# Plain environment variables. Every variable cmd/staff-console reads is set
+# or documented below (scripts/check-env-wiring.sh).
+env:
+  CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+  CONCORD_SHUTDOWN_TIMEOUT: 30s
+  # CONCORD_SERVICE_NAME defaults to concord-staff-console.
+  # Where the export and its headers.json are. They default to site/ and
+  # headers.json in the image's ko data directory (KO_DATA_PATH), where the
+  # release build puts them: leave both unset.
+  # CONCORD_CONSOLE_SITE_DIR: /var/run/ko/site
+  # CONCORD_CONSOLE_HEADERS_FILE: /var/run/ko/headers.json
+  # CONCORD_WORKLOAD_TOKEN_FILE is not set: the server calls no service, so it
+  # presents no workload token to the Mail Core.
+
+secretEnv: {}
+secretFiles: []
+
+externalSecrets:
+  enabled: false
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  existing: []
+  secrets: {}
+
+# The export is held in memory (a few MiB, plus a gzip copy of each text file).
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+preStopSleepSeconds: 5
+terminationGracePeriodSeconds: 45
+
+podDisruptionBudget:
+  maxUnavailable: 1
+
+# Staff traffic is a handful of people: two replicas, no autoscaling or canary.
+autoscaling:
+  enabled: false
+
+rollout:
+  enabled: false
+
+serviceAccount:
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+
+networkPolicy:
+  enabled: true
+  monitoringNamespace: monitoring
+  # Only the Zero Trust connector. Set the namespace and app label of the
+  # connector's pods (deploy/infra); no other peer is ever listed here.
+  ingressFrom:
+    - {namespace: zero-trust, app: access-connector}
+  # Telemetry only: the server calls nothing else.
+  egressTo:
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}

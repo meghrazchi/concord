@@ -9,12 +9,14 @@ coverage.out
 # Binaries that a plain "go build ./cmd/<name>" writes to the repo root
 /api
 /concordctl
+/console
 /core
 /dns
 /inbox
 /mcp
 /scheduler
 /smtp
+/staff-console
 /worker
 
 # Local worktrees used for parallel feature work
@@ -45,6 +47,9 @@ web-staff/node_modules/
 web-staff/.next/
 web-staff/out/
 web-staff/csp/
+# The web builds ko packs into the console images (scripts/stage-console-kodata.sh)
+cmd/console/kodata/
+cmd/staff-console/kodata/
 .claude/settings.local.json
 
 # Python bytecode (examples)

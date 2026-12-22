@@ -16,6 +16,14 @@
 | [`infra.yml`](../.github/workflows/infra.yml) | PR / push touching `deploy/infra/**` or the egress inventory | `check` (offline); `plan`, `apply-staging`, `apply-prod` when `vars.INFRA_ENABLED` | ✔ check |
 | [`deliverability.yml`](../.github/workflows/deliverability.yml) | every 30 min, manual | `dnsbl`, `auth-records`, `seed-inbox` | — (pages on failure) |
 
+## Console images
+
+The two web exports are packed into images by ko ([ADR-007 addendum](./adr/ADR-007-web-ui-react19-vite-pwa-and-mjml.md#addendum-2026-12-22-serving-the-static-exports-in-the-cluster)): `cmd/console` carries `web/`, `cmd/staff-console` carries `web-staff/`, both served by `internal/consoleserver`. The web build has to run first, so two steps surround ko:
+
+- `ci.yml` `build` and `release.yml` `images` install pnpm and Node, run `scripts/stage-console-kodata.sh --build` (one `pnpm build` of each app, copied to `cmd/*/kodata/`, which is not committed) and run `scripts/stage-console-kodata.sh --check` right before ko. Every platform's image, and both architectures, pack that one staged copy; the signing, SBOM and provenance steps treat the console images like any other, and the Kyverno policy admits them under the same `cmd/*` identity.
+- The `web` and `web-staff` jobs still build the exports for their own tests; the image jobs build them again from the commit they publish, so an image never contains an export that CI did not build from its source.
+- A missing or incomplete export fails the build at the check, and the binary refuses to start on one, so an empty console image cannot be released or run.
+
 Dependabot (`.github/dependabot.yml`) opens update pull requests against `develop` weekly for Go modules, GitHub Actions and OpenTofu providers, grouped by minor and patch, and security updates when an advisory is published. `scripts/check-dependency-updates.sh` fails when a manifest is not listed.
 
 ## Developer documentation site

@@ -71,7 +71,7 @@ The pages outside the session-protected console are `/login`, `/signup`, `/verif
 
 Checks, all run by `make web-check` and CI's `web` job: `pnpm lint` (ESLint with typescript-eslint strict and jsx-a11y, Prettier), `pnpm typecheck`, `pnpm test` (Vitest and Testing Library), `pnpm build` (static export plus the CSP and Subresource Integrity step), `pnpm size` (entry JavaScript against the ADR-007 budget) and `pnpm e2e` (Playwright against a fake origin in `web/e2e/mock-server.mjs` that serves `out/` with the generated headers and checks every page with axe for WCAG 2.2 AA). `pnpm lighthouse` runs Lighthouse against the same fake origin and needs Chrome (`CHROME_PATH`). The first `pnpm e2e` needs `pnpm exec playwright install chromium`.
 
-`pnpm build` writes `out/` (what the edge serves) and `csp/` (not served, not committed): `content-security-policy.txt` is the header value for the pages, `viewer-content-security-policy.txt` the one for the message viewer, `headers.json` the same headers as data, and `nginx-headers.conf` a server snippet. The inline-script hashes belong to one build, so serve `out/` and its header together. The static server must also send `Content-Type: text/x-component` for the `.txt` files of the export (Next.js reads them as route payloads; any other type makes it reload the page).
+`pnpm build` writes `out/` (what the edge serves) and `csp/` (not served, not committed): `content-security-policy.txt` is the header value for the pages, `viewer-content-security-policy.txt` the one for the message viewer, `headers.json` the same headers as data, and `nginx-headers.conf` a server snippet. The inline-script hashes belong to one build, so serve `out/` and its header together. The static server must also send `Content-Type: text/x-component` for the `.txt` files of the export (Next.js reads them as route payloads; any other type makes it reload the page). In the cluster, `internal/consoleserver` (the binaries `cmd/console` for `web/` and `cmd/staff-console` for `web-staff/`) is that server: it sends these headers from `csp/headers.json`, and the images carry the export, see [Console images](#console-images).
 
 The console calls `/v1/*` with its session cookie. `concord-api` accepts that session on `/v1` only on the console host (`CONCORD_CONSOLE_ORIGIN`), with the CSRF token and the organization in `X-Concord-Org` ([API.md](./API.md#the-console-session)), so run the console and the API behind one host in development.
 
@@ -89,6 +89,17 @@ pnpm local        # http://localhost:5174
 ```
 
 `pnpm local` serves `out/` with the generated CSP and forwards `/admin/v1` to the API with the subject and ingress headers (override their names with `CONCORD_ADMIN_SUBJECT_HEADER` and `CONCORD_ADMIN_INGRESS_HEADER`). It listens on loopback only and has no authentication of its own. Open the page and use "Start a staff session". The checks are the customer console's: `make web-staff-check` and CI's `web-staff` job (`pnpm lint`, `typecheck`, `test`, `build`, `size`, `e2e` against `web-staff/e2e/mock-server.mjs`, `lighthouse`), with its own size budget in `web-staff/size-baseline.json`. The unit tests read `internal/staffapi/routes.go` and `internal/staff/role.go`, so a menu or permission changed in the backend fails them until the console follows. Menus the core cannot serve show "not available yet".
+
+### Console images
+
+The two exports are served in the cluster by one Go file server, `internal/consoleserver`, behind two binaries: `cmd/console` (`web/`, the organization console and webmail) and `cmd/staff-console` (`web-staff/`). ko packs each export into its image's `kodata/` directory ([ADR-007 addendum](./adr/ADR-007-web-ui-react19-vite-pwa-and-mjml.md#addendum-2026-12-22-serving-the-static-exports-in-the-cluster)), so the web build must run before ko:
+
+```bash
+make console-images-local      # pnpm build in web/ and web-staff/, stage, then ko build of the two images
+scripts/stage-console-kodata.sh [--build]   # only the staging: out/ -> cmd/<name>/kodata/site, csp/headers.json -> kodata/headers.json
+```
+
+`cmd/console/kodata/` and `cmd/staff-console/kodata/` are build output and not committed. The server reads them from `KO_DATA_PATH` (set in the image), or from `CONCORD_CONSOLE_SITE_DIR` and `CONCORD_CONSOLE_HEADERS_FILE`, so it also runs on a workstation: `CONCORD_CONSOLE_SITE_DIR=web/out CONCORD_CONSOLE_HEADERS_FILE=web/csp/headers.json go run ./cmd/console`. It exits at start, with the reason, when the export has no `index.html` or `404.html`, `headers.json` has no `console` policy, or the message viewer files and their header sets do not match, so an image built without the web step never serves. `scripts/stage-console-kodata.sh --check` is the same check for CI and the release build, before ko runs. The staff console server does not proxy `/admin/v1`; in the cluster the Zero Trust connector routes it, and locally `pnpm local` does.
 
 ### Local stack
 
@@ -430,6 +441,7 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 - Every external tool is a Makefile variable you can override: `GOLANGCI_LINT`, `ACTIONLINT`, `MARKDOWNLINT`, `SQUAWK`, `KO`, `GREMLINS`. Example: `make lint GOLANGCI_LINT=$(go env GOPATH)/bin/golangci-lint`.
 - `make generate` skips sqlc and `make lint` skips squawk until queries and migrations exist. `make mutation` skips packages that do not exist yet.
 - `make images-local` and CI pass `./cmd/*` to ko, because ko does not expand `./cmd/...` into several main packages.
+- `make images-local` skips the two console images, which need the web builds; `make console-images-local` builds both exports, stages them and builds those two images. `make dev` keeps using `pnpm dev` for the consoles.
 - Coverage: `make test` writes `unit.cov`; `go tool go-test-coverage --config=.testcoverage.yml --profile=unit.cov` checks it. Paths in `.testcoverage.yml` are module-relative (`^gen/`, not the full import path).
 
 ## 6. Common changes

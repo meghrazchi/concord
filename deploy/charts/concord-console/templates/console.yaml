@@ -1,0 +1,12 @@
+{{- /* concord-console: the file server of the organization console and
+     webmail, from the concord-lib templates. Its Ingress takes the console
+     host's remaining paths; concord-api's Ingress (ingress.consolePaths)
+     takes the API paths of the same host, and Traefik prefers the longer
+     prefix. */}}
+{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{- $rules := list }}
+{{- with .Values.ingress.host }}
+{{- $rules = append $rules (dict "host" . "paths" $.Values.ingress.paths) }}
+{{- end }}
+{{- $_ := set $ctx "rules" (toJson $rules) }}
+{{ include "concord-lib.component" $ctx }}

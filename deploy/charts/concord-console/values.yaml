@@ -1,0 +1,150 @@
+# concord-console: the file server of the organization console and webmail
+# (web/, a Next.js static export; ADR-007 addendum "serving the static
+# exports in the cluster"). The image carries the export in its ko data
+# directory; the server holds no state and calls nothing, so it needs no
+# secrets and no egress except telemetry.
+#
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-console.values.yaml; the app-of-apps
+# (deploy/gitops/apps) sets the console host. Images are referenced by digest.
+replicaCount: 2
+
+image:
+  repository: ghcr.io/meghrazchi/concord/github.com/meghrazchi/concord/cmd/console
+  # sha256:<64 hex>; when set it wins over tag. An empty tag means the chart appVersion.
+  digest: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Trust the internal CA (concord-platform): the OpenTelemetry Collector
+# agent presents a certificate of it.
+trustInternalCA: true
+
+secretsRevision: ""
+
+ports:
+  - name: http
+    port: 80
+    containerPort: 8080
+
+# Admin listener (/livez /readyz /metrics). Never exposed by the Service.
+adminPort: 9090
+
+# Plain environment variables. Every variable cmd/console reads is set or
+# documented below (scripts/check-env-wiring.sh).
+env:
+  CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+  CONCORD_SHUTDOWN_TIMEOUT: 30s
+  # CONCORD_SERVICE_NAME defaults to concord-console.
+  # Where the export and its headers.json are. They default to site/ and
+  # headers.json in the image's ko data directory (KO_DATA_PATH), where the
+  # release build puts them: leave both unset.
+  # CONCORD_CONSOLE_SITE_DIR: /var/run/ko/site
+  # CONCORD_CONSOLE_HEADERS_FILE: /var/run/ko/headers.json
+  # CONCORD_WORKLOAD_TOKEN_FILE is not set: the server calls no service, so it
+  # presents no workload token to the Mail Core.
+
+secretEnv: {}
+secretFiles: []
+
+externalSecrets:
+  enabled: false
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  existing: []
+  secrets: {}
+
+# The export is held in memory (a few MiB, plus a gzip copy of each text file).
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+preStopSleepSeconds: 5
+terminationGracePeriodSeconds: 45
+
+podDisruptionBudget:
+  maxUnavailable: 1
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+rollout:
+  enabled: true
+  pause: 5m
+  analysis:
+    enabled: true
+    # OpenTelemetry HTTP server histogram (seconds; http_route).
+    requestsMetric: http_server_request_duration_seconds_count
+    requestFilter: ""
+    errorMatcher: 'http_response_status_code=~"5.."'
+    latencyMetric: http_server_request_duration_seconds_bucket
+    latencyFilter: ""
+    maxErrorRate: 0.01
+    # Files from memory: the budget is far below the API's.
+    maxP99: 0.25
+
+serviceAccount:
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+
+# The console host's pages and assets: every path that concord-api's
+# Ingress does not take (its ingress.consolePaths: /console/v1, /v1, /jmap,
+# /oauth and the OAuth authorization server metadata). Traefik routes the
+# longer prefix, so the API paths win on the shared host. The host is set by
+# the app-of-apps from hosts.console.
+ingress:
+  enabled: false
+  className: traefik
+  annotations: {}
+  host: ""
+  paths:
+    - /
+  certificate:
+    enabled: true
+    issuerRef:
+      kind: ClusterIssuer
+      name: letsencrypt
+  # Per client address (after the load balancer's PROXY protocol header). A
+  # page load fetches a few dozen files, so the burst is generous.
+  limits:
+    enabled: true
+    average: 100
+    burst: 300
+    period: 1s
+
+networkPolicy:
+  enabled: true
+  monitoringNamespace: monitoring
+  # The ingress controller.
+  ingressFrom:
+    - {namespace: traefik, app: traefik}
+  # Telemetry only: the server calls nothing else.
+  egressTo:
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}

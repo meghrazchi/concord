@@ -67,6 +67,13 @@
       "edge" (dict "enabled" (ne $h.unsubscribe "") "env" $edgeEnv "hosts" (dict "unsubscribe" $h.unsubscribe) "ingress" (dict "enabled" (ne $h.unsubscribe ""))))
 }}
 
+{{- /* The console file servers (ADR-007 addendum): the console host's
+     Ingress takes the pages; concord-api's takes the API paths of the same
+     host. The staff console has no host here: only the Zero Trust connector
+     reaches it. */}}
+{{- $_ := set $shared "concord-console" (dict "env" (dict "CONCORD_ENV" $env) "ingress" (dict "enabled" (ne $h.console "") "host" $h.console)) }}
+{{- $_ := set $shared "concord-staff-console" (dict "env" (dict "CONCORD_ENV" $env)) }}
+
 {{- $mcpEnv := dict "CONCORD_ENV" $env }}
 {{- with $mcp }}{{ $_ := set $mcpEnv "CONCORD_MCP_PUBLIC_URL" . }}{{ end }}
 {{- if and $v.oauth.enabled $v.oauth.advertise }}{{ $_ := set $mcpEnv "CONCORD_MCP_AUTHORIZATION_SERVER" $console }}{{ end }}

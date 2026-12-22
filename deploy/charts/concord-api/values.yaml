@@ -141,9 +141,12 @@ service:
 
 # Public routes (Traefik; TLS from cert-manager, one Certificate per host).
 # The API host routes everything to concord-api. The console host routes
-# only the console JSON endpoints and the OAuth authorization server
-# (/oauth/ and /.well-known/oauth-authorization-server) here; the web
-# console itself is served elsewhere. Hosts are set by the app-of-apps.
+# only the paths the web console calls here: the console JSON endpoints, the
+# REST API (/v1) and the JMAP proxy (/jmap) it uses under the console
+# session, and the OAuth authorization server (/oauth/ and
+# /.well-known/oauth-authorization-server). The web console itself is served
+# by concord-console on the same host (its Ingress takes every other path;
+# Traefik prefers the longer prefix). Hosts are set by the app-of-apps.
 ingress:
   enabled: false
   className: traefik
@@ -152,6 +155,8 @@ ingress:
   consoleHost: ""
   consolePaths:
     - /console/v1
+    - /v1
+    - /jmap
     - /oauth
     - /.well-known/oauth-authorization-server
   certificate:

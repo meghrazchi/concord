@@ -18,7 +18,8 @@ destinationServer: https://kubernetes.default.svc
 hosts:
   # REST API.
   api: ""
-  # Console origin: /console/v1 and the OAuth authorization server.
+  # Console origin: the web console (concord-console) and, on the same host,
+  # concord-api's /console/v1, /v1, /jmap and the OAuth authorization server.
   console: ""
   # MCP server (Streamable HTTP, RFC 9728 metadata, tool-calling REST).
   mcp: ""
@@ -330,6 +331,15 @@ concord:
     wave: 1
   concord-mcp:
     wave: 2
+  # The file servers of the two web consoles (ADR-007 addendum "serving the
+  # static exports in the cluster"): the organization console and webmail on
+  # hosts.console (next to concord-api's console paths), and the staff
+  # console, reachable only through the Zero Trust connector. They call
+  # nothing, so they sync with the services.
+  concord-console:
+    wave: 2
+  concord-staff-console:
+    wave: 2
   # The scanner of the core's attachments and the inbox's MTA hook
   # (concord-data, next to the other data services). The core and the
   # inbox fail closed without it, so it syncs before them.
@@ -381,6 +391,8 @@ valueFiles:
   concord-worker: [concord-worker.values.yaml]
   concord-scheduler: [concord-scheduler.values.yaml]
   concord-mcp: [concord-mcp.values.yaml]
+  concord-console: [concord-console.values.yaml]
+  concord-staff-console: [concord-staff-console.values.yaml]
   clamav: [clamav.values.yaml]
   concord-inbox: [concord-inbox.values.yaml]
   stalwart: [stalwart.values.yaml]

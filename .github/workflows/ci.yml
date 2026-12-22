@@ -350,11 +350,26 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+      # The console images carry the web exports (ADR-007 addendum): build
+      # both once, stage them under cmd/*/kodata, and let ko pack that copy.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: web/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            web-staff/pnpm-lock.yaml
+      - name: Build and stage the console exports
+        run: scripts/stage-console-kodata.sh --build
       - name: Build all service images (no push)
         env:
           KO_DOCKER_REPO: ko.local
         # ko does not expand ./cmd/... into several main packages; list them.
-        run: ko build --bare=false --preserve-import-paths --platform=linux/amd64,linux/arm64 --push=false ./cmd/*
+        run: |
+          scripts/stage-console-kodata.sh --check
+          ko build --bare=false --preserve-import-paths --platform=linux/amd64,linux/arm64 --push=false ./cmd/*
       - name: Trivy scan of built images
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
