@@ -2,8 +2,10 @@
 
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
+import { AuthLink } from '@/components/auth-card'
 import { Button, ErrorNote, Field, Notice, useAction } from '@/components/ui'
 import { api, setCsrfToken } from '@/lib/api'
+import { useFragmentParam, withInvitation } from '@/lib/fragment'
 import { signInWithPasskey, usePasskeysSupported } from '@/lib/passkey'
 
 type LoginAnswer =
@@ -18,6 +20,7 @@ interface SecondStep {
 
 export default function LoginPage() {
   const router = useRouter()
+  const invitation = useFragmentParam('invitation')
   const action = useAction()
   const supported = usePasskeysSupported()
   const [email, setEmail] = useState('')
@@ -26,7 +29,8 @@ export default function LoginPage() {
   const [second, setSecond] = useState<SecondStep>()
 
   const done = () => {
-    router.replace('/')
+    // An invitation link that sent the user here continues where it left off.
+    router.replace(invitation ? `/accept-invitation/#token=${encodeURIComponent(invitation)}` : '/')
   }
 
   function submitPassword() {
@@ -166,6 +170,13 @@ export default function LoginPage() {
                 Sign in
               </Button>
             </form>
+            <p className="mt-4 text-sm">
+              <AuthLink href="/forgot-password/">Forgot your password?</AuthLink>
+            </p>
+            <p className="mt-2 text-sm">
+              New here?{' '}
+              <AuthLink href={withInvitation('/signup/', invitation)}>Create an account</AuthLink>
+            </p>
           </>
         )}
       </div>

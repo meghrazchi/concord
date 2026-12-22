@@ -3,7 +3,14 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
-import { ApiError, api, setActiveOrg, setCsrfToken, setSessionEndedHandler } from '@/lib/api'
+import {
+  ApiError,
+  api,
+  getActiveOrg,
+  setActiveOrg,
+  setCsrfToken,
+  setSessionEndedHandler,
+} from '@/lib/api'
 import { menu, menuFor } from '@/lib/menu'
 import { type ConsoleSession, SessionContext } from '@/lib/session'
 import type { Organization, SessionResponse } from '@/lib/types'
@@ -108,8 +115,10 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
   const value = useMemo<ConsoleSession | undefined>(() => {
     if (!session) return undefined
+    // A page outside the console (accepting an invitation) may have chosen one.
+    const wanted = selectedOrg ?? getActiveOrg()
     const membership =
-      session.memberships.find((m) => m.org_id === selectedOrg) ?? session.memberships[0]
+      session.memberships.find((m) => m.org_id === wanted) ?? session.memberships[0]
     if (!membership) return undefined
     // Before the pages below render: their effects load `/v1` data for this
     // organization, and effects of children run before the shell's own.

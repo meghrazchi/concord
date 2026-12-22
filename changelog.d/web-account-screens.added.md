@@ -1,0 +1,1 @@
+- The organization console has the account screens the core's e-mails link to: sign-up with a check-your-inbox step and resend, e-mail confirmation, forgot and reset password (also for accounts created by an invitation) and accepting an invitation. Tokens are read from the URL fragment and cleared from the address bar.

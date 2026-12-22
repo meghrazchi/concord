@@ -48,6 +48,27 @@ for (const { path, heading } of consolePages) {
   })
 }
 
+const accountPages: { path: string; heading: string | RegExp }[] = [
+  { path: '/signup/', heading: 'Create an account' },
+  { path: '/forgot-password/', heading: 'Reset your password' },
+  { path: '/verify-email/#token=tok_verify', heading: 'Confirm your address' },
+  { path: '/reset-password/#token=tok_reset', heading: 'Choose your password' },
+  { path: '/accept-invitation/#token=tok_invite', heading: 'Accept an invitation' },
+]
+
+for (const { path, heading } of accountPages) {
+  test(`${path.split('#')[0]} is accessible, under the CSP, and has no failed requests`, async ({
+    page,
+  }) => {
+    const violations = watchViolations(page)
+    await page.goto(path)
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
+    await expect(page.getByText('Loading…')).toHaveCount(0)
+    await expectAccessible(page)
+    expect(violations()).toEqual([])
+  })
+}
+
 test('the webmail pages are accessible', async ({ page }) => {
   const violations = watchViolations(page)
   await page.goto('/webmail/')
