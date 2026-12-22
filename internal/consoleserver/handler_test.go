@@ -132,6 +132,15 @@ func TestFolderRedirectKeepsTheFragmentAndQuery(t *testing.T) {
 	}
 }
 
+func TestOnlyFoldersOfTheExportRedirect(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"//evil.example", "/evil.example", `/\evil.example`, "/login/x", "/LOGIN"} {
+		rec := get(t, http.MethodGet, target, nil)
+		assert.Equal(t, http.StatusNotFound, rec.Code, target)
+		assert.Empty(t, rec.Header().Get("Location"), target)
+	}
+}
+
 func TestNotFound(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{

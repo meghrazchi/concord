@@ -61,9 +61,10 @@ type asset struct {
 type Site struct {
 	assets   map[string]*asset
 	notFound *asset
-	// folders are the routes of pages that end in a slash; a request for the
-	// route without the slash is redirected to it.
-	folders map[string]bool
+	// folderRedirects maps the route of a page without its trailing slash to
+	// the relative Location that adds it ("/a/verify-email" -> "verify-email/").
+	// The Location comes from the export, never from the request.
+	folderRedirects map[string]string
 	// Files and Bytes describe the export, for the start-up log line.
 	Files int
 	Bytes int
@@ -77,7 +78,7 @@ func LoadSite(files fs.FS, headersJSON []byte, strictTransportSecurity string) (
 	if err != nil {
 		return nil, err
 	}
-	site := &Site{assets: map[string]*asset{}, folders: map[string]bool{}}
+	site := &Site{assets: map[string]*asset{}, folderRedirects: map[string]string{}}
 	walkErr := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
@@ -124,7 +125,8 @@ func (s *Site) add(files fs.FS, name string, sets headerSets) error {
 		page := strings.TrimSuffix(route, indexFile)
 		s.assets[page] = a
 		if page != "/" {
-			s.folders[strings.TrimSuffix(page, "/")] = true
+			folder := strings.TrimSuffix(page, "/")
+			s.folderRedirects[folder] = path.Base(folder) + "/"
 		}
 	}
 	return nil

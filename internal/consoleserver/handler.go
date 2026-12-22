@@ -23,19 +23,19 @@ func (s *Site) serve(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, a)
 		return
 	}
-	if s.folders[route] {
-		s.redirectToFolder(w, r)
+	if location, ok := s.folderRedirects[route]; ok {
+		s.redirectToFolder(w, r, location)
 		return
 	}
 	s.respondNotFound(w, r)
 }
 
 // redirectToFolder sends /verify-email to /verify-email/ (the export uses
-// trailing slashes). The Location is relative and carries no fragment, so the
-// browser keeps the fragment of the e-mailed link (/verify-email#token=...).
-func (s *Site) redirectToFolder(w http.ResponseWriter, r *http.Request) {
-	last := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-	location := last + "/"
+// trailing slashes). The Location is the export's own relative folder name,
+// so no part of it before the query comes from the request, and it carries no
+// fragment, so the browser keeps the fragment of the e-mailed link
+// (/verify-email#token=...).
+func (s *Site) redirectToFolder(w http.ResponseWriter, r *http.Request, location string) {
 	if r.URL.RawQuery != "" {
 		location += "?" + r.URL.RawQuery
 	}
