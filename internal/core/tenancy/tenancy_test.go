@@ -98,7 +98,7 @@ func TestBootstrap(t *testing.T) {
 	page, err := fixture.deps.Domains.ListDomains(ctx, res.Organization.ID, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)
-	events, err := fixture.mem.Stores().Audit.ListAudit(ctx, res.Organization.ID, model.PageRequest{})
+	events, err := fixture.mem.Stores().Audit.ListAudit(ctx, res.Organization.ID, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	actions := make([]string, 0, len(events.Items))
 	for i := range events.Items {

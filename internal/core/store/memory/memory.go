@@ -108,6 +108,8 @@ type state struct {
 	claims claimTables
 	// credits holds the credit ledger (credits.go).
 	credits creditTables
+	// privacyExports are the data export jobs (privacy.go).
+	privacyExports map[model.PrivacyExportID]model.PrivacyExport
 }
 
 type supKey struct {
@@ -161,6 +163,7 @@ func newState() *state {
 		settings:        newSettingTables(),
 		claims:          newClaimTables(),
 		credits:         newCreditTables(),
+		privacyExports:  map[model.PrivacyExportID]model.PrivacyExport{},
 	}
 }
 
@@ -244,7 +247,7 @@ func (s *view) stores() ports.Stores {
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
 		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, Campaigns: s, OrganizationPurge: s,
-		Billing: s, Settings: s, Disputes: s, Credits: s,
+		Billing: s, Settings: s, Disputes: s, Credits: s, Privacy: s,
 	}
 }
 

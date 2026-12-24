@@ -81,6 +81,9 @@ const (
 	// AdminServiceSyncBillingPaymentMethodsProcedure is the fully-qualified name of the AdminService's
 	// SyncBillingPaymentMethods RPC.
 	AdminServiceSyncBillingPaymentMethodsProcedure = "/concord.core.v1.AdminService/SyncBillingPaymentMethods"
+	// AdminServiceListAuditEventsProcedure is the fully-qualified name of the AdminService's
+	// ListAuditEvents RPC.
+	AdminServiceListAuditEventsProcedure = "/concord.core.v1.AdminService/ListAuditEvents"
 )
 
 // AdminServiceClient is a client for the concord.core.v1.AdminService service.
@@ -180,6 +183,10 @@ type AdminServiceClient interface {
 	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
 	// billing; UNAVAILABLE when the provider fails.
 	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
+	// ListAuditEvents reads the audit log across organizations, or of one,
+	// newest first, for the staff Audit menu (ADR-026). The events hold
+	// metadata only. Errors: INVALID_ARGUMENT.
+	ListAuditEvents(context.Context, *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error)
 }
 
 // NewAdminServiceClient constructs a client for the concord.core.v1.AdminService service. By
@@ -289,6 +296,13 @@ func NewAdminServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(adminServiceMethods.ByName("SyncBillingPaymentMethods")),
 			connect.WithClientOptions(opts...),
 		),
+		listAuditEvents: connect.NewClient[v1.ListAuditEventsRequest, v1.ListAuditEventsResponse](
+			httpClient,
+			baseURL+AdminServiceListAuditEventsProcedure,
+			connect.WithSchema(adminServiceMethods.ByName("ListAuditEvents")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -310,6 +324,7 @@ type adminServiceClient struct {
 	reverseCreditEntry           *connect.Client[v1.ReverseCreditEntryRequest, v1.ReverseCreditEntryResponse]
 	listOrganizationCreditLedger *connect.Client[v1.ListOrganizationCreditLedgerRequest, v1.ListOrganizationCreditLedgerResponse]
 	syncBillingPaymentMethods    *connect.Client[v1.SyncBillingPaymentMethodsRequest, v1.SyncBillingPaymentMethodsResponse]
+	listAuditEvents              *connect.Client[v1.ListAuditEventsRequest, v1.ListAuditEventsResponse]
 }
 
 // SuspendOrganization calls concord.core.v1.AdminService.SuspendOrganization.
@@ -390,6 +405,11 @@ func (c *adminServiceClient) ListOrganizationCreditLedger(ctx context.Context, r
 // SyncBillingPaymentMethods calls concord.core.v1.AdminService.SyncBillingPaymentMethods.
 func (c *adminServiceClient) SyncBillingPaymentMethods(ctx context.Context, req *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error) {
 	return c.syncBillingPaymentMethods.CallUnary(ctx, req)
+}
+
+// ListAuditEvents calls concord.core.v1.AdminService.ListAuditEvents.
+func (c *adminServiceClient) ListAuditEvents(ctx context.Context, req *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error) {
+	return c.listAuditEvents.CallUnary(ctx, req)
 }
 
 // AdminServiceHandler is an implementation of the concord.core.v1.AdminService service.
@@ -489,6 +509,10 @@ type AdminServiceHandler interface {
 	// It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
 	// billing; UNAVAILABLE when the provider fails.
 	SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error)
+	// ListAuditEvents reads the audit log across organizations, or of one,
+	// newest first, for the staff Audit menu (ADR-026). The events hold
+	// metadata only. Errors: INVALID_ARGUMENT.
+	ListAuditEvents(context.Context, *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error)
 }
 
 // NewAdminServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -594,6 +618,13 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(adminServiceMethods.ByName("SyncBillingPaymentMethods")),
 		connect.WithHandlerOptions(opts...),
 	)
+	adminServiceListAuditEventsHandler := connect.NewUnaryHandler(
+		AdminServiceListAuditEventsProcedure,
+		svc.ListAuditEvents,
+		connect.WithSchema(adminServiceMethods.ByName("ListAuditEvents")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.AdminService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AdminServiceSuspendOrganizationProcedure:
@@ -628,6 +659,8 @@ func NewAdminServiceHandler(svc AdminServiceHandler, opts ...connect.HandlerOpti
 			adminServiceListOrganizationCreditLedgerHandler.ServeHTTP(w, r)
 		case AdminServiceSyncBillingPaymentMethodsProcedure:
 			adminServiceSyncBillingPaymentMethodsHandler.ServeHTTP(w, r)
+		case AdminServiceListAuditEventsProcedure:
+			adminServiceListAuditEventsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -699,4 +732,8 @@ func (UnimplementedAdminServiceHandler) ListOrganizationCreditLedger(context.Con
 
 func (UnimplementedAdminServiceHandler) SyncBillingPaymentMethods(context.Context, *connect.Request[v1.SyncBillingPaymentMethodsRequest]) (*connect.Response[v1.SyncBillingPaymentMethodsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.SyncBillingPaymentMethods is not implemented"))
+}
+
+func (UnimplementedAdminServiceHandler) ListAuditEvents(context.Context, *connect.Request[v1.ListAuditEventsRequest]) (*connect.Response[v1.ListAuditEventsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AdminService.ListAuditEvents is not implemented"))
 }

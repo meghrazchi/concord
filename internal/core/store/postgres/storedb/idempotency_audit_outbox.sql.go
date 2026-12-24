@@ -250,13 +250,23 @@ SELECT id, org_id, actor_type, actor_id, action, tool_name, args_sha256, result_
        request_id, occurred_at
 FROM audit_logs
 WHERE org_id = $1
-  AND (occurred_at, id) < ($2::timestamptz, $3::uuid)
+  AND ($2::text = '' OR actor_type = $2::text)
+  AND ($3::text = '' OR actor_id = $3::text)
+  AND ($4::text = '' OR action = $4::text
+       OR (right($4::text, 1) = '.' AND starts_with(action, $4::text)))
+  AND occurred_at >= $5::timestamptz AND occurred_at < $6::timestamptz
+  AND (occurred_at, id) < ($7::timestamptz, $8::uuid)
 ORDER BY occurred_at DESC, id DESC
-LIMIT $4
+LIMIT $9
 `
 
 type ListAuditParams struct {
 	OrgID            uuid.UUID
+	ActorType        string
+	ActorID          string
+	Action           string
+	OccurredFrom     time.Time
+	OccurredTo       time.Time
 	BeforeOccurredAt time.Time
 	BeforeID         uuid.UUID
 	RowLimit         int32
@@ -265,6 +275,77 @@ type ListAuditParams struct {
 func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error) {
 	rows, err := q.db.Query(ctx, listAudit,
 		arg.OrgID,
+		arg.ActorType,
+		arg.ActorID,
+		arg.Action,
+		arg.OccurredFrom,
+		arg.OccurredTo,
+		arg.BeforeOccurredAt,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditLog{}
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.ToolName,
+			&i.ArgsSha256,
+			&i.ResultReason,
+			&i.DurationNs,
+			&i.RequestID,
+			&i.OccurredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlatformAudit = `-- name: ListPlatformAudit :many
+SELECT id, org_id, actor_type, actor_id, action, tool_name, args_sha256, result_reason, duration_ns,
+       request_id, occurred_at
+FROM concord_list_platform_audit(
+    $1::uuid, $2::text, $3::text, $4::text,
+    $5::timestamptz, $6::timestamptz,
+    $7::timestamptz, $8::uuid, $9::bigint)
+ORDER BY occurred_at DESC, id DESC
+LIMIT $9::bigint
+`
+
+type ListPlatformAuditParams struct {
+	OrgID            *uuid.UUID
+	ActorType        string
+	ActorID          string
+	Action           string
+	OccurredFrom     time.Time
+	OccurredTo       time.Time
+	BeforeOccurredAt time.Time
+	BeforeID         uuid.UUID
+	RowLimit         int64
+}
+
+// Cross-tenant through the SECURITY DEFINER function (the staff audit view).
+func (q *Queries) ListPlatformAudit(ctx context.Context, arg ListPlatformAuditParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listPlatformAudit,
+		arg.OrgID,
+		arg.ActorType,
+		arg.ActorID,
+		arg.Action,
+		arg.OccurredFrom,
+		arg.OccurredTo,
 		arg.BeforeOccurredAt,
 		arg.BeforeID,
 		arg.RowLimit,

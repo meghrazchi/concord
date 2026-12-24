@@ -32,7 +32,7 @@ func (env *dataFixture) request(kind model.MailboxDataRequestKind) model.Mailbox
 
 func (env *dataFixture) auditActions() []string {
 	env.t.Helper()
-	page, err := env.mem.Stores().Audit.ListAudit(env.t.Context(), env.orgA, model.PageRequest{Size: 100})
+	page, err := env.mem.Stores().Audit.ListAudit(env.t.Context(), env.orgA, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(env.t, err)
 	actions := make([]string, len(page.Items))
 	for i := range page.Items {

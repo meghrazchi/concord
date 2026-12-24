@@ -204,8 +204,24 @@ func (v *view) AppendAudit(ctx context.Context, orgID model.OrgID, event model.A
 	})
 }
 
+// auditBounds is the time range of a filter: an unset bound admits every
+// event.
+func auditBounds(filter model.AuditFilter) (from, to time.Time) {
+	from, to = filter.From, filter.To
+	if from.IsZero() {
+		from = firstPageAfter
+	}
+	if to.IsZero() {
+		to = firstPageBefore
+	}
+	return from, to
+}
+
 // ListAudit implements ports.AuditStore.
-func (v *view) ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+func (v *view) ListAudit(ctx context.Context, orgID model.OrgID, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	if err := filter.Validate(); err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
 	org, err := orgParam(orgID)
 	if err != nil {
 		return model.Page[model.AuditEvent]{}, err
@@ -214,16 +230,50 @@ func (v *view) ListAudit(ctx context.Context, orgID model.OrgID, page model.Page
 	if err != nil {
 		return model.Page[model.AuditEvent]{}, err
 	}
+	from, to := auditBounds(filter)
 	var rows []storedb.AuditLog
 	err = v.tenantCall(ctx, "list audit", orgID, false, func(q *storedb.Queries) error {
 		rows, err = q.ListAudit(ctx, storedb.ListAuditParams{
-			OrgID: org, BeforeOccurredAt: start.at, BeforeID: start.id, RowLimit: pageLimit(page),
+			OrgID: org, ActorType: string(filter.ActorType), ActorID: filter.ActorID, Action: filter.Action,
+			OccurredFrom: from, OccurredTo: to, BeforeOccurredAt: start.at, BeforeID: start.id, RowLimit: pageLimit(page),
 		})
 		return err
 	})
 	if err != nil {
 		return model.Page[model.AuditEvent]{}, err
 	}
+	return auditPage(rows, page), nil
+}
+
+// ListPlatformAudit implements ports.AuditStore.
+func (v *view) ListPlatformAudit(ctx context.Context, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	if err := filter.Validate(); err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
+	org, err := optionalUUID(filter.OrgID, parseOrg)
+	if err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
+	start, err := pageStart(page, true)
+	if err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
+	from, to := auditBounds(filter)
+	var rows []storedb.AuditLog
+	err = v.platformCall(ctx, "list platform audit", false, func(q *storedb.Queries) error {
+		rows, err = q.ListPlatformAudit(ctx, storedb.ListPlatformAuditParams{
+			OrgID: org, ActorType: string(filter.ActorType), ActorID: filter.ActorID, Action: filter.Action,
+			OccurredFrom: from, OccurredTo: to, BeforeOccurredAt: start.at, BeforeID: start.id, RowLimit: int64(pageLimit(page)),
+		})
+		return err
+	})
+	if err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
+	return auditPage(rows, page), nil
+}
+
+func auditPage(rows []storedb.AuditLog, page model.PageRequest) model.Page[model.AuditEvent] {
 	return finishPage(rows, page,
 		func(r storedb.AuditLog) cursor { return cursor{r.OccurredAt, r.ID} },
 		func(r storedb.AuditLog) model.AuditEvent {
@@ -233,7 +283,7 @@ func (v *view) ListAudit(ctx context.Context, orgID model.OrgID, page model.Page
 				ResultReason: r.ResultReason, Duration: time.Duration(r.DurationNs), RequestID: r.RequestID,
 				OccurredAt: utc(r.OccurredAt),
 			}
-		}), nil
+		})
 }
 
 // natsSubject is the queue subject of a stream (PLAN.md §4).

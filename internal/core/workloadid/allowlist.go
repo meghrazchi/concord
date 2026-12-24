@@ -67,9 +67,18 @@ var allowList = map[string][]Workload{
 	corev1connect.AdminServiceGrantCreditProcedure:                  {Operator},
 	corev1connect.AdminServiceReverseCreditEntryProcedure:           {Operator},
 	corev1connect.AdminServiceListOrganizationCreditLedgerProcedure: {Operator},
+	corev1connect.AdminServiceListAuditEventsProcedure:              {Operator},
 
 	// AuditService
 	corev1connect.AuditServiceRecordEventProcedure: {API, MCP},
+	corev1connect.AuditServiceListEventsProcedure:  {API, MCP},
+
+	// PrivacyService: no tool exports data, so only the REST API and the
+	// console call it.
+	corev1connect.PrivacyServiceCreateExportProcedure:   {API},
+	corev1connect.PrivacyServiceGetExportProcedure:      {API},
+	corev1connect.PrivacyServiceListExportsProcedure:    {API},
+	corev1connect.PrivacyServiceDownloadExportProcedure: {API},
 
 	// CertificateService: the edge only. The issuance decision, the
 	// encrypted storage and the lease of per-domain TLS certificates.
@@ -180,6 +189,7 @@ var allowList = map[string][]Workload{
 	corev1connect.IdentityServiceListInvitationsProcedure:           {API},
 	corev1connect.IdentityServiceRevokeInvitationProcedure:          {API},
 	corev1connect.IdentityServiceAcceptInvitationProcedure:          {API},
+	corev1connect.IdentityServiceEraseAccountProcedure:              {API},
 
 	// InboxService
 	corev1connect.InboxServiceGetInboundSettingsProcedure:       {API},

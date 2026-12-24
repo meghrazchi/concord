@@ -622,6 +622,23 @@ type PlatformSetting struct {
 	UpdatedAt time.Time
 }
 
+type PrivacyExport struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	Subject       string
+	SubjectUserID *uuid.UUID
+	RequestedBy   string
+	Status        string
+	BlobKey       *string
+	SizeBytes     int64
+	Attempts      int64
+	LeaseUntil    time.Time
+	FailureCode   *string
+	CreatedAt     time.Time
+	CompletedAt   *time.Time
+	ExpiresAt     *time.Time
+}
+
 type PurgedOrganization struct {
 	OrganizationID        uuid.UUID
 	PurgedAt              time.Time

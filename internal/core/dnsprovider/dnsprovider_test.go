@@ -65,7 +65,7 @@ func TestConnectGetListDelete(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrNotFound)
 	require.ErrorIs(t, env.svc.Delete(t.Context(), env.adminA, string(env.domA.ID), ""), model.ErrNotFound)
 
-	events, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.PageRequest{})
+	events, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	actions := make([]string, 0, len(events.Items))
 	for _, e := range events.Items {
@@ -486,7 +486,7 @@ func TestCredentialsNeverLeak(t *testing.T) {
 	env.zones.AddZone("acme.com", secretToken)
 	note(env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)}))
 
-	events, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.PageRequest{})
+	events, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.AuditFilter{}, model.PageRequest{})
 	note(events, err)
 	seen = append(seen, env.logs.String())
 	require.NotEmpty(t, env.logs.String(), "failures were logged")

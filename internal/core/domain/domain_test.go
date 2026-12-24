@@ -52,7 +52,7 @@ func TestCreate(t *testing.T) {
 		"c202612e._domainkey.acme.test v=DKIM1; k=ed25519; p=" + pubB64(byAlg[model.DKIMEd25519SHA256].PublicKey),
 	}, dkim)
 
-	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, ActionCreate, page.Items[0].Action)
@@ -102,7 +102,7 @@ func TestCreateAppliesTheDomainDefaultsOnce(t *testing.T) {
 		keys, err := fixture.stores.Domains.ListDKIMKeys(ctx, fixture.orgA, domain.ID)
 		require.NoError(t, err)
 		assert.Len(t, keys, 2, "one RSA and one Ed25519 key, never more")
-		page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.PageRequest{})
+		page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.AuditFilter{}, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Len(t, page.Items, 1, "one audit event for the event")
 	}
@@ -329,7 +329,7 @@ func TestVerifyLifecycle(t *testing.T) {
 	assert.Equal(t, model.DomainActive, got.Status)
 	assert.Equal(t, model.DNSCheckError, checkOf(t, checks, model.DNSDMARC, model.DNSTypeTXT).Status)
 
-	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	actions := make([]string, 0, len(page.Items))
 	for _, e := range page.Items {

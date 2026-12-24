@@ -771,6 +771,62 @@ func (s *IdentityStore) RemoveMember(ctx context.Context, orgID model.OrgID, act
 	})
 }
 
+// EraseUser implements ports.IdentityStore. It locks the user and, for every
+// organization the user owns, its owners, so a concurrent change of owners
+// serializes with the check.
+func (s *IdentityStore) EraseUser(ctx context.Context, id model.UserID, placeholder string) error {
+	if placeholder == "" {
+		return model.Invalid("placeholder", "is required")
+	}
+	uid, err := lookupUUID(id, parseUser, "user")
+	if err != nil {
+		return err
+	}
+	return s.run(ctx, "erase user", func(queries *storedb.Queries) error {
+		email, err := queries.LockUserEmail(ctx, uid)
+		if err != nil {
+			return err
+		}
+		if err := refuseLastOwner(ctx, queries, uid); err != nil {
+			return err
+		}
+		if err := queries.DeleteInvitationsByEmail(ctx, email); err != nil {
+			return err
+		}
+		for _, erase := range []func(context.Context, uuid.UUID) error{
+			queries.DeleteUserMemberships, queries.DeleteUserOAuthGrants, queries.DeleteAllUserSessions,
+			queries.DeleteAllUserTokens, queries.DeleteRecoveryCodes, queries.DeleteUserPasskeys, queries.DeleteUserPasskeyChallenges,
+		} {
+			if err := erase(ctx, uid); err != nil {
+				return err
+			}
+		}
+		return queries.AnonymizeUser(ctx, storedb.AnonymizeUserParams{ID: uid, Email: placeholder})
+	})
+}
+
+// refuseLastOwner locks the owners of every organization the user owns and
+// refuses with a conflict when the user is the only one of any of them.
+func refuseLastOwner(ctx context.Context, queries *storedb.Queries, uid uuid.UUID) error {
+	memberships, err := queries.ListUserMemberships(ctx, storedb.ListUserMembershipsParams{UserID: uid, Lim: ports.MaxUserMemberships})
+	if err != nil {
+		return err //nolint:wrapcheck // mapped by the caller's run.
+	}
+	for _, membership := range memberships {
+		if model.Role(membership.Role) != model.RoleOwner {
+			continue
+		}
+		owners, err := queries.LockOwners(ctx, membership.OrgID)
+		if err != nil {
+			return err //nolint:wrapcheck // mapped by the caller's run.
+		}
+		if len(owners) <= 1 {
+			return conflict("last owner")
+		}
+	}
+	return nil
+}
+
 // CreateInvitation implements ports.IdentityStore.
 func (s *IdentityStore) CreateInvitation(ctx context.Context, inv model.Invitation) error {
 	if inv.ID == "" || inv.OrgID == "" || inv.Email == "" || !inv.Role.Valid() || !validHash(inv.TokenHash) {

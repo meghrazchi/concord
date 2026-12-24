@@ -93,7 +93,7 @@ func grant(org model.Organization, amount int64, key string) credits.GrantInput 
 
 func (fix *fixture) auditOf(t *testing.T, org model.Organization) []model.AuditEvent {
 	t.Helper()
-	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org.ID, model.PageRequest{Size: 100})
+	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org.ID, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	return page.Items
 }

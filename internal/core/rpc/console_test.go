@@ -331,6 +331,10 @@ func (errUC) ChangePassword(context.Context, identity.Client, string, string, st
 	return identity.NewSession{}, model.ErrNotFound
 }
 
+func (errUC) EraseAccount(context.Context, identity.Client, string, string, string) error {
+	return model.ErrNotFound
+}
+
 func (errUC) RequestPasswordReset(context.Context, identity.Client, string) error {
 	return model.ErrNotFound
 }

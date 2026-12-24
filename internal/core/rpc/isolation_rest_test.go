@@ -146,6 +146,13 @@ func idArgs(id func(isolationOrg) string) func(isolationOrg) map[string]string {
 func restCases() []restCase {
 	const denied, scoped = outcomeDenied, outcomeScoped
 	return []restCase{
+		// Audit log and data exports.
+		restRoute("GET", "/v1/audit", noArgs, scoped),
+		restRoute("POST", "/v1/privacy/exports", noArgs, scoped).answering(http.StatusAccepted).withBody(`{"subject":"organization"}`),
+		restRoute("GET", "/v1/privacy/exports", noArgs, scoped),
+		restRoute("GET", "/v1/privacy/exports/{id}", idArgs(func(v isolationOrg) string { return v.exportID }), denied),
+		restRoute("GET", "/v1/privacy/exports/{id}/download", idArgs(func(v isolationOrg) string { return v.exportID }), denied),
+
 		// Messages.
 		restRoute("POST", "/v1/send/transactional", noArgs, denied).answering(http.StatusConflict, http.StatusUnprocessableEntity, http.StatusForbidden, http.StatusNotFound).
 			withBody(`{"from":"ceo@{victim_domain}","to":["ana@example.org"],"subject":"x","text":"x"}`),

@@ -327,13 +327,13 @@ func TestScanMessageAuditsInfectedFindingsWithoutContent(t *testing.T) {
 
 	_, err := fix.svc.ScanMessage(t.Context(), fix.mailbox(), strings.NewReader("hello"))
 	require.NoError(t, err)
-	page, err := fix.stores.Audit.ListAudit(t.Context(), fix.org, model.PageRequest{})
+	page, err := fix.stores.Audit.ListAudit(t.Context(), fix.org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, page.Items, "a clean scan writes no audit row; it is only counted")
 
 	_, err = fix.svc.ScanMessage(t.Context(), fix.mailbox(), strings.NewReader(eicarTestString))
 	require.NoError(t, err)
-	page, err = fix.stores.Audit.ListAudit(t.Context(), fix.org, model.PageRequest{})
+	page, err = fix.stores.Audit.ListAudit(t.Context(), fix.org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	event := page.Items[0]

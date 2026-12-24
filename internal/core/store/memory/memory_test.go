@@ -101,7 +101,7 @@ func TestCanceledContext(t *testing.T) {
 	errs = append(errs, err)
 	_, _, err = store.Reserve(ctx, org, "op", "k", model.RequestHash{}, now, time.Minute)
 	errs = append(errs, err)
-	_, err = store.ListAudit(ctx, org, model.PageRequest{})
+	_, err = store.ListAudit(ctx, org, model.AuditFilter{}, model.PageRequest{})
 	errs = append(errs, err)
 	_, err = store.Claim(ctx, now, time.Minute, 1)
 	errs = append(errs, err)

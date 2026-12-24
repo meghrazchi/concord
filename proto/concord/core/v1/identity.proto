@@ -41,6 +41,12 @@ service IdentityService {
   // ChangePassword sets a new password; every session ends and a new one is
   // returned.
   rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse) {}
+  // EraseAccount erases the caller's own account after they repeat their
+  // address and password (docs/COMPLIANCE.md section 2). Errors:
+  // INVALID_ARGUMENT when the address does not match; UNAUTHENTICATED for a
+  // wrong password or session; ALREADY_EXISTS (CONFLICT) while the caller is
+  // the only owner of an organization.
+  rpc EraseAccount(EraseAccountRequest) returns (EraseAccountResponse) {}
   // RequestPasswordReset e-mails a reset link when the address has an
   // account.
   rpc RequestPasswordReset(RequestPasswordResetRequest) returns (RequestPasswordResetResponse) {}
@@ -318,6 +324,21 @@ message ChangePasswordRequest {
   // New password.
   string new_password = 4;
 }
+
+// EraseAccountRequest confirms the erasure of the caller's account.
+message EraseAccountRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // The account's address, repeated by the user to confirm.
+  string confirm_email = 3;
+  // Current password.
+  string current_password = 4;
+}
+
+// EraseAccountResponse is empty.
+message EraseAccountResponse {}
 
 // ChangePasswordResponse holds the replacement session.
 message ChangePasswordResponse {

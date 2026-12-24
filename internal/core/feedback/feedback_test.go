@@ -168,7 +168,7 @@ func TestIngestDMARCAndSummarize(t *testing.T) {
 	assert.Empty(t, env.warn.calls, "the platform IP passed")
 
 	// One audit event per stored report.
-	page, err := env.store.ListAudit(ctx, domain.OrgID, model.PageRequest{})
+	page, err := env.store.ListAudit(ctx, domain.OrgID, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, "feedback_report.dmarc.ingest", page.Items[0].Action)

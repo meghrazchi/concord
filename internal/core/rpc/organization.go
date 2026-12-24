@@ -149,6 +149,7 @@ type AdminHandler struct {
 	disputes StaffDisputeUseCases
 	credits  StaffCreditUseCases
 	billing  StaffBillingUseCases
+	audit    StaffAuditUseCases
 	log      *slog.Logger
 }
 
@@ -292,4 +293,45 @@ func (h *AdminHandler) SetOrganizationPlan(ctx context.Context, req *connect.Req
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	return connect.NewResponse(&corev1.SetOrganizationPlanResponse{Organization: organizationMessage(&got)}), nil
+}
+
+// StaffAuditUseCases reads the audit log across organizations (implemented
+// by *audit.Service).
+type StaffAuditUseCases interface {
+	ListPlatformEvents(ctx context.Context, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error)
+}
+
+// WithAudit turns on ListAuditEvents; without it the call answers NOT_FOUND.
+// It returns h.
+func (h *AdminHandler) WithAudit(uc StaffAuditUseCases) *AdminHandler {
+	h.audit = uc
+	return h
+}
+
+// ListAuditEvents is the staff audit view.
+func (h *AdminHandler) ListAuditEvents(ctx context.Context, req *connect.Request[corev1.ListAuditEventsRequest]) (*connect.Response[corev1.ListAuditEventsResponse], error) {
+	const proc = corev1connect.AdminServiceListAuditEventsProcedure
+	svc, err := RequireServicePrincipal(ctx)
+	if err == nil && svc.Name != AdminService {
+		err = model.ErrPermissionDenied
+	}
+	if err == nil && h.audit == nil {
+		err = model.ErrNotFound
+	}
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	filter := auditFilter(req.Msg.GetFilter())
+	if raw := req.Msg.GetOrganizationId(); raw != "" {
+		if filter.OrgID, err = model.ParseOrgID(raw); err != nil {
+			return nil, identFail(ctx, h.log, proc, err)
+		}
+	}
+	events, err := h.audit.ListPlatformEvents(ctx, filter, identPageRequest(req.Msg.GetPage()))
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.ListAuditEventsResponse{
+		Events: auditEvents(events.Items), Page: identPageResponse(events.NextCursor),
+	}), nil
 }

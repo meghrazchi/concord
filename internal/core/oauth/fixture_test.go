@@ -212,7 +212,7 @@ func (f *fixture) tokens(t *testing.T, client model.OAuthClient, user model.User
 
 func (f *fixture) auditActions(t *testing.T, org model.OrgID) []string {
 	t.Helper()
-	page, err := f.mem.Stores().Audit.ListAudit(t.Context(), org, model.PageRequest{Size: 100})
+	page, err := f.mem.Stores().Audit.ListAudit(t.Context(), org, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	out := make([]string, 0, len(page.Items))
 	for i := range page.Items {

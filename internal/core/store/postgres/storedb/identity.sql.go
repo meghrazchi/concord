@@ -78,6 +78,23 @@ func (q *Queries) AdvanceTOTPStep(ctx context.Context, arg AdvanceTOTPStepParams
 	return result.RowsAffected(), nil
 }
 
+const anonymizeUser = `-- name: AnonymizeUser :exec
+UPDATE users
+SET email = $1, password_hash = NULL, email_verified_at = NULL, totp_secret_enc = NULL,
+    totp_enabled_at = NULL, totp_last_step = 0, passkey_enabled = false, password_changed_at = NULL
+WHERE id = $2
+`
+
+type AnonymizeUserParams struct {
+	Email string
+	ID    uuid.UUID
+}
+
+func (q *Queries) AnonymizeUser(ctx context.Context, arg AnonymizeUserParams) error {
+	_, err := q.db.Exec(ctx, anonymizeUser, arg.Email, arg.ID)
+	return err
+}
+
 const appendIdentityEvent = `-- name: AppendIdentityEvent :exec
 INSERT INTO identity_events (id, user_id, org_id, action, result, ip_address, request_id, occurred_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -383,12 +400,39 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 	return err
 }
 
+const deleteAllUserSessions = `-- name: DeleteAllUserSessions :exec
+DELETE FROM user_sessions WHERE user_id = $1
+`
+
+func (q *Queries) DeleteAllUserSessions(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteAllUserSessions, userID)
+	return err
+}
+
+const deleteAllUserTokens = `-- name: DeleteAllUserTokens :exec
+DELETE FROM user_tokens WHERE user_id = $1
+`
+
+func (q *Queries) DeleteAllUserTokens(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteAllUserTokens, userID)
+	return err
+}
+
 const deleteExpiredPasskeyChallenges = `-- name: DeleteExpiredPasskeyChallenges :exec
 DELETE FROM webauthn_challenges WHERE expires_at < $1
 `
 
 func (q *Queries) DeleteExpiredPasskeyChallenges(ctx context.Context, before time.Time) error {
 	_, err := q.db.Exec(ctx, deleteExpiredPasskeyChallenges, before)
+	return err
+}
+
+const deleteInvitationsByEmail = `-- name: DeleteInvitationsByEmail :exec
+DELETE FROM org_invitations WHERE email = $1
+`
+
+func (q *Queries) DeleteInvitationsByEmail(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, deleteInvitationsByEmail, email)
 	return err
 }
 
@@ -415,6 +459,43 @@ DELETE FROM user_recovery_codes WHERE user_id = $1
 
 func (q *Queries) DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteRecoveryCodes, userID)
+	return err
+}
+
+const deleteUserMemberships = `-- name: DeleteUserMemberships :exec
+DELETE FROM org_members WHERE user_id = $1
+`
+
+func (q *Queries) DeleteUserMemberships(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserMemberships, userID)
+	return err
+}
+
+const deleteUserOAuthGrants = `-- name: DeleteUserOAuthGrants :exec
+DELETE FROM oauth_grants WHERE user_id = $1
+`
+
+// Codes and tokens go with their grant (cascade).
+func (q *Queries) DeleteUserOAuthGrants(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserOAuthGrants, userID)
+	return err
+}
+
+const deleteUserPasskeyChallenges = `-- name: DeleteUserPasskeyChallenges :exec
+DELETE FROM webauthn_challenges WHERE user_id = $1::uuid
+`
+
+func (q *Queries) DeleteUserPasskeyChallenges(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserPasskeyChallenges, userID)
+	return err
+}
+
+const deleteUserPasskeys = `-- name: DeleteUserPasskeys :exec
+DELETE FROM webauthn_credentials WHERE user_id = $1
+`
+
+func (q *Queries) DeleteUserPasskeys(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserPasskeys, userID)
 	return err
 }
 
@@ -1000,6 +1081,17 @@ func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	var id_2 uuid.UUID
 	err := row.Scan(&id_2)
 	return id_2, err
+}
+
+const lockUserEmail = `-- name: LockUserEmail :one
+SELECT email FROM users WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockUserEmail(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockUserEmail, id)
+	var email string
+	err := row.Scan(&email)
+	return email, err
 }
 
 const markEmailVerified = `-- name: MarkEmailVerified :execrows

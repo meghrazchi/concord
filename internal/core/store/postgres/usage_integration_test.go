@@ -85,7 +85,7 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 		requireDenied(t, err, "concord_app: %s", stmt)
 		requireDenied(t, asPlatform(t, server.SuperDSN(db), stmt), "concord_platform: %s", stmt)
 	}
-	page, err := store.Stores().Audit.ListAudit(t.Context(), org, model.PageRequest{})
+	page, err := store.Stores().Audit.ListAudit(t.Context(), org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1, "the seeded audit row is intact")
 }

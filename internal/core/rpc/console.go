@@ -25,6 +25,7 @@ type ConsoleUseCases interface {
 	ListSessions(ctx context.Context, token string) (identity.Current, []model.Session, error)
 	RevokeSession(ctx context.Context, c identity.Client, token string, id model.SessionID) error
 	ChangePassword(ctx context.Context, c identity.Client, token, current, next string) (identity.NewSession, error)
+	EraseAccount(ctx context.Context, client identity.Client, token, confirmEmail, password string) error
 	RequestPasswordReset(ctx context.Context, c identity.Client, email string) error
 	CompletePasswordReset(ctx context.Context, c identity.Client, token, next string) error
 	EnrollTOTP(ctx context.Context, c identity.Client, token, password string) (identity.Enrollment, error)
@@ -272,6 +273,19 @@ func (h *ConsoleHandler) ChangePassword(ctx context.Context, req *connect.Reques
 		return nil, h.fail(ctx, proc, err)
 	}
 	return connect.NewResponse(&corev1.ChangePasswordResponse{Session: consoleIssued(&ns)}), nil
+}
+
+// EraseAccount implements corev1connect.IdentityServiceHandler.
+func (h *ConsoleHandler) EraseAccount(ctx context.Context, req *connect.Request[corev1.EraseAccountRequest]) (*connect.Response[corev1.EraseAccountResponse], error) {
+	const proc = corev1connect.IdentityServiceEraseAccountProcedure
+	if err := h.guard(ctx, proc); err != nil {
+		return nil, err
+	}
+	m := req.Msg
+	if err := h.uc.EraseAccount(ctx, consoleClient(m.GetClient()), m.GetSessionToken(), m.GetConfirmEmail(), m.GetCurrentPassword()); err != nil {
+		return nil, h.fail(ctx, proc, err)
+	}
+	return connect.NewResponse(&corev1.EraseAccountResponse{}), nil
 }
 
 // RequestPasswordReset implements corev1connect.IdentityServiceHandler.

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -132,7 +133,11 @@ func (s *view) AppendAudit(ctx context.Context, orgID model.OrgID, event model.A
 }
 
 // ListAudit implements ports.AuditStore.
-func (s *view) ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+func (s *view) ListAudit(ctx context.Context, orgID model.OrgID, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	if err := filter.Validate(); err != nil {
+		return model.Page[model.AuditEvent]{}, fmt.Errorf("memory: %w", err)
+	}
+	filter.OrgID = ""
 	if err := s.live(ctx); err != nil {
 		return model.Page[model.AuditEvent]{}, err
 	}
@@ -143,7 +148,28 @@ func (s *view) ListAudit(ctx context.Context, orgID model.OrgID, page model.Page
 	ids := s.auditBy[orgID]
 	items := make([]model.AuditEvent, 0, len(ids))
 	for _, id := range ids {
-		items = append(items, s.audit[id])
+		if event := s.audit[id]; filter.Matches(event) {
+			items = append(items, event)
+		}
+	}
+	s.mu.RUnlock()
+	return paginate(items, func(e model.AuditEvent) sortKey { return sortKey{e.OccurredAt, string(e.ID)} }, true, page)
+}
+
+// ListPlatformAudit implements ports.AuditStore.
+func (s *view) ListPlatformAudit(ctx context.Context, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	if err := filter.Validate(); err != nil {
+		return model.Page[model.AuditEvent]{}, fmt.Errorf("memory: %w", err)
+	}
+	if err := s.live(ctx); err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
+	s.mu.RLock()
+	items := make([]model.AuditEvent, 0, len(s.audit))
+	for id := range s.audit {
+		if event := s.audit[id]; s.scope(event.OrgID) == nil && filter.Matches(event) {
+			items = append(items, event)
+		}
 	}
 	s.mu.RUnlock()
 	return paginate(items, func(e model.AuditEvent) sortKey { return sortKey{e.OccurredAt, string(e.ID)} }, true, page)

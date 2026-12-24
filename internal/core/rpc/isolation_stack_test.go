@@ -37,6 +37,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/policy/policytest"
+	"github.com/meghrazchi/concord/internal/core/privacy"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
@@ -70,6 +71,10 @@ type isolationStack struct {
 	billing      corev1connect.BillingServiceClient
 	credits      corev1connect.CreditServiceClient
 	creditSvc    *credits.Service
+	// auditLog and privacyExports are the clients of the audit log and of
+	// the data exports.
+	auditLog       corev1connect.AuditServiceClient
+	privacyExports corev1connect.PrivacyServiceClient
 
 	orgs [2]isolationOrg // A and B
 }
@@ -103,6 +108,8 @@ type isolationOrg struct {
 	scheduleCopy string // subject of the schedule's payload
 	campaignID   string
 	campaignName string
+	auditAction  string // an audit event only this organization has
+	exportID     string // a data export of the organization
 	creditID     string // the staff gift in the organization's ledger
 	creditReason string // its reason, a text no other organization shares
 	creditAmount string // its amount, a number no other organization shares
@@ -175,6 +182,11 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	require.NoError(t, err)
 	billingService := newIsolationBilling(t, ident, clk, ids, creditService)
 
+	privacyService, err := privacy.NewService(privacy.Deps{
+		Tx: ident.store, Exports: stores.Privacy, Blobs: blobmemory.New(), IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
+	})
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: ident.creds,
@@ -187,6 +199,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		Messages:      rpc.NewMessageHandler(messages, log),
 		Inbox:         rpc.NewInboxHandler(inboxService, log),
 		Feedback:      rpc.NewFeedbackHandler(feedbackService, log),
+		Privacy:       rpc.NewPrivacyHandler(privacyService, log),
 	}))
 	server := httptest.NewServer(coreFront(t, ident.identityURL, mux))
 	t.Cleanup(server.Close)
@@ -206,6 +219,9 @@ func newIsolationStack(t *testing.T) *isolationStack {
 		billing:      corev1connect.NewBillingServiceClient(server.Client(), server.URL),
 		credits:      corev1connect.NewCreditServiceClient(server.Client(), server.URL),
 		creditSvc:    creditService,
+
+		auditLog:       corev1connect.NewAuditServiceClient(server.Client(), server.URL),
+		privacyExports: corev1connect.NewPrivacyServiceClient(server.Client(), server.URL),
 	}
 	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
 	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
@@ -220,7 +236,7 @@ func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handle
 	require.NoError(t, err)
 	front := http.NewServeMux()
 	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService", "SettingsService", "BillingService", "CreditService"} {
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService", "ScheduleService", "ContactService", "CampaignService", "SettingsService", "BillingService", "CreditService", "PrivacyService"} {
 		front.Handle("/concord.core.v1."+service+"/", own)
 	}
 	return front
@@ -273,6 +289,7 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 	s.seedCampaign(&org)
 	s.seedSetting(&org)
 	s.seedCredit(&org)
+	s.seedPrivacy(&org)
 	org.markers = []string{
 		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.templateID, org.templateSlug, "Template body of " + tag, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
@@ -281,8 +298,23 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 		org.contactID, org.contactEmail, org.audienceID, org.importID,
 		org.campaignID, org.campaignName, org.promoSlug, ":" + org.settingValue, ": " + org.settingValue,
 		org.creditID, org.creditReason, `"` + org.creditAmount + `"`, `"balance":` + org.creditAmount,
+		org.auditAction, org.exportID,
 	}
 	return org
+}
+
+// seedPrivacy records an audit event with a name of the organization's own and
+// asks for a data export of it.
+func (s *isolationStack) seedPrivacy(org *isolationOrg) {
+	s.t.Helper()
+	org.auditAction = "isolation.marker_" + strings.ToLower(org.label)
+	_, err := s.auditLog.RecordEvent(s.t.Context(), identAuthed(org.key, &corev1.RecordEventRequest{
+		Action: org.auditAction, ResultReason: "OK", IdempotencyKey: "audit-" + org.label,
+	}))
+	require.NoError(s.t, err)
+	created, err := s.privacyExports.CreateExport(s.t.Context(), identAuthed(org.key, &corev1.CreateExportRequest{Subject: "organization"}))
+	require.NoError(s.t, err)
+	org.exportID = created.Msg.GetExport().GetId()
 }
 
 // seedWebhook creates an endpoint and queues one delivery to it.

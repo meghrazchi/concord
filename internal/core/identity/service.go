@@ -959,6 +959,45 @@ func (s *Service) ChangePassword(ctx context.Context, client Client, token, curr
 	return ns, s.event(ctx, client, cur.User.ID, "", "identity.password_change", audit.ResultOK)
 }
 
+// EraseAccount erases the caller's own account (docs/COMPLIANCE.md section
+// 2) once they have repeated their address and password. It is refused with
+// ErrConflict while they are the only owner of an organization, which they
+// must hand over or delete first. Each organization they were in records the
+// removal under the opaque user ID.
+func (s *Service) EraseAccount(ctx context.Context, client Client, token, confirmEmail, password string) error {
+	const action = "identity.account_erase"
+	cur, err := s.Authenticate(ctx, token)
+	if err != nil {
+		return err
+	}
+	confirmed, err := normalizeEmail(confirmEmail)
+	if err != nil || emailKey(confirmed) != emailKey(cur.User.Email) {
+		return model.Invalid("confirm_email", "must be the account's address")
+	}
+	if err := s.reauth(ctx, client, cur.User, password, action); err != nil {
+		return err
+	}
+	memberships, err := s.d.Store.ListUserMemberships(ctx, cur.User.ID)
+	if err != nil {
+		return fmt.Errorf("identity: memberships: %w", err)
+	}
+	uuid, err := cur.User.ID.UUID()
+	if err != nil {
+		return fmt.Errorf("identity: user id: %w", err)
+	}
+	if err := s.d.Store.EraseUser(ctx, cur.User.ID, "erased-"+uuid.String()+"@erased.invalid"); err != nil {
+		return fmt.Errorf("identity: erase user: %w", err)
+	}
+	// The events carry no client address: the account is gone.
+	anonymous := Client{RequestID: client.RequestID}
+	var audited []error
+	audited = append(audited, s.event(ctx, anonymous, cur.User.ID, "", action, audit.ResultOK))
+	for i := range memberships {
+		audited = append(audited, s.orgAudit(ctx, anonymous, memberships[i].OrgID, cur.User.ID, action))
+	}
+	return errors.Join(audited...)
+}
+
 // setPassword hashes and stores next (revoking every session and pending
 // reset or login token) and notifies the user.
 func (s *Service) setPassword(ctx context.Context, user model.User, next string) error {

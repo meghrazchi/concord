@@ -164,7 +164,7 @@ func (a OAuthAccess) Principal() Principal {
 var oauthScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendRead, ScopeTemplateWrite,
 	ScopeDNSRead, ScopeDNSWrite, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft, ScopeUsageRead,
-	ScopeSettingsRead, ScopeSettingsWrite, ScopeCreditsRead,
+	ScopeSettingsRead, ScopeSettingsWrite, ScopeCreditsRead, ScopeAuditRead,
 }
 
 // OAuthScopes returns the scopes OAuth clients may be granted (a copy).

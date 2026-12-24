@@ -166,6 +166,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.GrantCreditResponse'
+  /concord.core.v1.AdminService/ListAuditEvents:
+    post:
+      tags:
+        - concord.core.v1.AdminService
+      summary: ListAuditEvents
+      description: |-
+        ListAuditEvents reads the audit log across organizations, or of one,
+         newest first, for the staff Audit menu (ADR-026). The events hold
+         metadata only. Errors: INVALID_ARGUMENT.
+      operationId: concord.core.v1.AdminService.ListAuditEvents
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListAuditEventsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListAuditEventsResponse'
   /concord.core.v1.AdminService/ListDomainDisputes:
     post:
       tags:
@@ -659,6 +698,87 @@ paths:
                 $ref: '#/components/schemas/concord.core.v1.SyncBillingPaymentMethodsResponse'
 components:
   schemas:
+    concord.core.v1.AuditEvent:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Audit event ID ("aud_...").
+        organizationId:
+          type: string
+          title: organization_id
+          description: Organization the action concerned.
+        actorType:
+          type: string
+          title: actor_type
+          description: Kind of actor.
+        actorId:
+          type: string
+          title: actor_id
+          description: Actor ID.
+        action:
+          type: string
+          title: action
+          description: Action name.
+        toolName:
+          type: string
+          title: tool_name
+          description: Tool name for tool calls.
+        argsSha256:
+          type: string
+          title: args_sha256
+          description: SHA-256 of the canonical tool arguments.
+        resultReason:
+          type: string
+          title: result_reason
+          description: Reason code, "OK" or "PENDING".
+        duration:
+          title: duration
+          description: Wall-clock duration.
+          $ref: '#/components/schemas/google.protobuf.Duration'
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID.
+        occurTime:
+          title: occur_time
+          description: When it happened.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: AuditEvent
+      additionalProperties: false
+      description: |-
+        AuditEvent is one entry of the append-only audit log. It never holds tool
+         arguments, message content, addresses or secrets.
+    concord.core.v1.AuditFilter:
+      type: object
+      properties:
+        actorType:
+          type: string
+          title: actor_type
+          description: 'Kind of actor: "credential", "mcp_token", "user", "system"
+            or "staff".'
+        actorId:
+          type: string
+          title: actor_id
+          description: Actor ID, matched exactly.
+        action:
+          type: string
+          title: action
+          description: |-
+            Action name, matched exactly, or as a prefix when it ends with "."
+             (for example "privacy.").
+        fromTime:
+          title: from_time
+          description: Earliest occurrence, inclusive.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        toTime:
+          title: to_time
+          description: First occurrence no longer included.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: AuditFilter
+      additionalProperties: false
+      description: AuditFilter narrows an audit query. An empty field matches everything.
     concord.core.v1.BillingDrift:
       type: object
       properties:
@@ -1043,6 +1163,44 @@ components:
       title: GrantCreditResponse
       additionalProperties: false
       description: GrantCreditResponse returns the entry.
+    concord.core.v1.ListAuditEventsRequest:
+      type: object
+      properties:
+        staffId:
+          type: string
+          title: staff_id
+          description: The staff member's identifier, for the audit trail.
+        organizationId:
+          type: string
+          title: organization_id
+          description: Limits the result to one organization; empty lists every organization.
+        filter:
+          title: filter
+          description: Filters.
+          $ref: '#/components/schemas/concord.core.v1.AuditFilter'
+        page:
+          title: page
+          description: Page size and token.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListAuditEventsRequest
+      additionalProperties: false
+      description: ListAuditEventsRequest pages through the audit log for staff.
+    concord.core.v1.ListAuditEventsResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.AuditEvent'
+          title: events
+          description: Events, newest first.
+        page:
+          title: page
+          description: Token of the next page.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListAuditEventsResponse
+      additionalProperties: false
+      description: ListAuditEventsResponse is one page of events.
     concord.core.v1.ListDomainDisputesRequest:
       type: object
       properties:
@@ -1181,6 +1339,35 @@ components:
       title: Organization
       additionalProperties: false
       description: Organization is an organization as its members see it.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
     concord.core.v1.ResolveDomainDisputeRequest:
       type: object
       properties:
@@ -1801,6 +1988,68 @@ components:
       description: Contains an arbitrary serialized message along with a @type that
         describes the type of the serialized message, with an additional debug field
         for ConnectRPC error details.
+    google.protobuf.Duration:
+      type: string
+      format: duration
+      description: |-
+        A Duration represents a signed, fixed-length span of time represented
+         as a count of seconds and fractions of seconds at nanosecond
+         resolution. It is independent of any calendar and concepts like "day"
+         or "month". It is related to Timestamp in that the difference between
+         two Timestamp values is a Duration and it can be added or subtracted
+         from a Timestamp. Range is approximately +-10,000 years.
+
+         # Examples
+
+         Example 1: Compute Duration from two Timestamps in pseudo code.
+
+             Timestamp start = ...;
+             Timestamp end = ...;
+             Duration duration = ...;
+
+             duration.seconds = end.seconds - start.seconds;
+             duration.nanos = end.nanos - start.nanos;
+
+             if (duration.seconds < 0 && duration.nanos > 0) {
+               duration.seconds += 1;
+               duration.nanos -= 1000000000;
+             } else if (duration.seconds > 0 && duration.nanos < 0) {
+               duration.seconds -= 1;
+               duration.nanos += 1000000000;
+             }
+
+         Example 2: Compute Timestamp from Timestamp + Duration in pseudo code.
+
+             Timestamp start = ...;
+             Duration duration = ...;
+             Timestamp end = ...;
+
+             end.seconds = start.seconds + duration.seconds;
+             end.nanos = start.nanos + duration.nanos;
+
+             if (end.nanos < 0) {
+               end.seconds -= 1;
+               end.nanos += 1000000000;
+             } else if (end.nanos >= 1000000000) {
+               end.seconds += 1;
+               end.nanos -= 1000000000;
+             }
+
+         Example 3: Compute Duration from datetime.timedelta in Python.
+
+             td = datetime.timedelta(days=3, minutes=10)
+             duration = Duration()
+             duration.FromTimedelta(td)
+
+         # JSON Mapping
+
+         In JSON format, the Duration type is encoded as a string rather than an
+         object, where the string ends in the suffix "s" (indicating seconds) and
+         is preceded by the number of seconds, with nanoseconds expressed as
+         fractional seconds. For example, 3 seconds with 0 nanoseconds should be
+         encoded in JSON format as "3s", while 3 seconds and 1 nanosecond should
+         be expressed in JSON format as "3.000000001s", and 3 seconds and 1
+         microsecond should be expressed in JSON format as "3.000001s".
     google.protobuf.ListValue:
       type: object
       properties:

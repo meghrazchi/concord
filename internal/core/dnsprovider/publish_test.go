@@ -35,7 +35,7 @@ func TestPublishDNS(t *testing.T) {
 	require.ErrorIs(t, busy, model.ErrConflict, "the lease serializes system and customer applies")
 	assert.NotEmpty(t, spfAt(env.zones.Records("acme.com")), "the plan is published")
 
-	events, err := env.stores.Audit.ListAudit(ctx, env.orgA, model.PageRequest{})
+	events, err := env.stores.Audit.ListAudit(ctx, env.orgA, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	var system int
 	for _, e := range events.Items {

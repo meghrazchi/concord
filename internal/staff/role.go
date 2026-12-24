@@ -45,17 +45,19 @@ const (
 	PermCreditsWrite Permission = "admin:credits.write"
 	// PermBillingSync syncs the billing provider's payment methods.
 	PermBillingSync Permission = "admin:billing.sync"
+	// PermAuditRead reads the audit log of every organization.
+	PermAuditRead Permission = "admin:audit.read"
 )
 
 // rolePermissions is the whole authorization matrix (ADR-026 menus by staff
 // role). A role absent here has no permission.
 var rolePermissions = map[Role][]Permission{
 	RoleSupport: {PermRead},
-	RoleSRE:     {PermRead},
+	RoleSRE:     {PermRead, PermAuditRead},
 	RoleAbuse:   {PermRead, PermOrgSuspend, PermDisputesRead, PermDisputesResolve},
 	RoleAdmin: {
 		PermRead, PermSettingsWrite, PermPlatformSettingsWrite, PermOrgSuspend, PermOrgLifecycle,
-		PermOrgPlan, PermDisputesRead, PermDisputesResolve, PermCreditsWrite, PermBillingSync,
+		PermOrgPlan, PermDisputesRead, PermDisputesResolve, PermCreditsWrite, PermBillingSync, PermAuditRead,
 	},
 }
 

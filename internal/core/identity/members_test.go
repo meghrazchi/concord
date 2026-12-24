@@ -83,7 +83,7 @@ func TestCreateOrganization(t *testing.T) {
 	require.Len(t, list, 1)
 	assert.Equal(t, org, list[0].OrgID)
 
-	audit, err := fixture.mem.Stores().Audit.ListAudit(ctx, org, model.PageRequest{})
+	audit, err := fixture.mem.Stores().Audit.ListAudit(ctx, org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, audit.Items, 1)
 	assert.Equal(t, "org.create", audit.Items[0].Action)
@@ -234,7 +234,7 @@ func TestRoleMatrixEnforced(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrNotFound, "a former member sees nothing")
 	require.ErrorIs(t, fixture.svc.RemoveMember(ctx, fixture.c, mbx, org, mbxU.ID), model.ErrNotFound)
 
-	audit, err := fixture.mem.Stores().Audit.ListAudit(ctx, org, model.PageRequest{Size: 100})
+	audit, err := fixture.mem.Stores().Audit.ListAudit(ctx, org, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	actions := map[string]int{}
 	for _, e := range audit.Items {

@@ -465,10 +465,13 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 		"release other tenant": func() error { return stores.Idempotency.Release(ctx, model.NewOrgID(uuid7(t)), res) },
 		"audit actor":          func() error { a := audit; a.ActorType = "robot"; return stores.Audit.AppendAudit(ctx, org, a) },
 		"audit id":             func() error { a := audit; a.ID = "aud_bad"; return stores.Audit.AppendAudit(ctx, org, a) },
-		"audit cursor":         func() error { _, err := stores.Audit.ListAudit(ctx, org, model.PageRequest{Cursor: "@"}); return err },
-		"outbox id":            func() error { e := entry; e.MessageID = "msg_bad"; return stores.Outbox.Enqueue(ctx, org, e) },
-		"outbox time":          func() error { e := entry; e.CreatedAt = time.Time{}; return stores.Outbox.Enqueue(ctx, org, e) },
-		"claim time":           func() error { _, err := stores.Outbox.Claim(ctx, time.Time{}, time.Minute, 1); return err },
+		"audit cursor": func() error {
+			_, err := stores.Audit.ListAudit(ctx, org, model.AuditFilter{}, model.PageRequest{Cursor: "@"})
+			return err
+		},
+		"outbox id":   func() error { e := entry; e.MessageID = "msg_bad"; return stores.Outbox.Enqueue(ctx, org, e) },
+		"outbox time": func() error { e := entry; e.CreatedAt = time.Time{}; return stores.Outbox.Enqueue(ctx, org, e) },
+		"claim time":  func() error { _, err := stores.Outbox.Claim(ctx, time.Time{}, time.Minute, 1); return err },
 		"suppressions cursor": func() error {
 			_, err := stores.Suppressions.ListSuppressions(ctx, org, model.SuppressionFilter{}, model.PageRequest{Cursor: "@"})
 			return err

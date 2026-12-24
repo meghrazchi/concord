@@ -1543,6 +1543,116 @@ func (x *ChangePasswordRequest) GetNewPassword() string {
 	return ""
 }
 
+// EraseAccountRequest confirms the erasure of the caller's account.
+type EraseAccountRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Session token.
+	SessionToken string `protobuf:"bytes,2,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// The account's address, repeated by the user to confirm.
+	ConfirmEmail string `protobuf:"bytes,3,opt,name=confirm_email,json=confirmEmail,proto3" json:"confirm_email,omitempty"`
+	// Current password.
+	CurrentPassword string `protobuf:"bytes,4,opt,name=current_password,json=currentPassword,proto3" json:"current_password,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *EraseAccountRequest) Reset() {
+	*x = EraseAccountRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseAccountRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseAccountRequest) ProtoMessage() {}
+
+func (x *EraseAccountRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseAccountRequest.ProtoReflect.Descriptor instead.
+func (*EraseAccountRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *EraseAccountRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *EraseAccountRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *EraseAccountRequest) GetConfirmEmail() string {
+	if x != nil {
+		return x.ConfirmEmail
+	}
+	return ""
+}
+
+func (x *EraseAccountRequest) GetCurrentPassword() string {
+	if x != nil {
+		return x.CurrentPassword
+	}
+	return ""
+}
+
+// EraseAccountResponse is empty.
+type EraseAccountResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EraseAccountResponse) Reset() {
+	*x = EraseAccountResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseAccountResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseAccountResponse) ProtoMessage() {}
+
+func (x *EraseAccountResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseAccountResponse.ProtoReflect.Descriptor instead.
+func (*EraseAccountResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{26}
+}
+
 // ChangePasswordResponse holds the replacement session.
 type ChangePasswordResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1554,7 +1664,7 @@ type ChangePasswordResponse struct {
 
 func (x *ChangePasswordResponse) Reset() {
 	*x = ChangePasswordResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[25]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1566,7 +1676,7 @@ func (x *ChangePasswordResponse) String() string {
 func (*ChangePasswordResponse) ProtoMessage() {}
 
 func (x *ChangePasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[25]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1579,7 +1689,7 @@ func (x *ChangePasswordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangePasswordResponse.ProtoReflect.Descriptor instead.
 func (*ChangePasswordResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{25}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ChangePasswordResponse) GetSession() *IssuedSession {
@@ -1602,7 +1712,7 @@ type RequestPasswordResetRequest struct {
 
 func (x *RequestPasswordResetRequest) Reset() {
 	*x = RequestPasswordResetRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[26]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1614,7 +1724,7 @@ func (x *RequestPasswordResetRequest) String() string {
 func (*RequestPasswordResetRequest) ProtoMessage() {}
 
 func (x *RequestPasswordResetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[26]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1627,7 +1737,7 @@ func (x *RequestPasswordResetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestPasswordResetRequest.ProtoReflect.Descriptor instead.
 func (*RequestPasswordResetRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{26}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *RequestPasswordResetRequest) GetClient() *ClientInfo {
@@ -1653,7 +1763,7 @@ type RequestPasswordResetResponse struct {
 
 func (x *RequestPasswordResetResponse) Reset() {
 	*x = RequestPasswordResetResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[27]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1665,7 +1775,7 @@ func (x *RequestPasswordResetResponse) String() string {
 func (*RequestPasswordResetResponse) ProtoMessage() {}
 
 func (x *RequestPasswordResetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[27]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1678,7 +1788,7 @@ func (x *RequestPasswordResetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestPasswordResetResponse.ProtoReflect.Descriptor instead.
 func (*RequestPasswordResetResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{27}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{29}
 }
 
 // CompletePasswordResetRequest sets a new password with a reset token.
@@ -1696,7 +1806,7 @@ type CompletePasswordResetRequest struct {
 
 func (x *CompletePasswordResetRequest) Reset() {
 	*x = CompletePasswordResetRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[28]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1708,7 +1818,7 @@ func (x *CompletePasswordResetRequest) String() string {
 func (*CompletePasswordResetRequest) ProtoMessage() {}
 
 func (x *CompletePasswordResetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[28]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1721,7 +1831,7 @@ func (x *CompletePasswordResetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompletePasswordResetRequest.ProtoReflect.Descriptor instead.
 func (*CompletePasswordResetRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{28}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CompletePasswordResetRequest) GetClient() *ClientInfo {
@@ -1754,7 +1864,7 @@ type CompletePasswordResetResponse struct {
 
 func (x *CompletePasswordResetResponse) Reset() {
 	*x = CompletePasswordResetResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[29]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1766,7 +1876,7 @@ func (x *CompletePasswordResetResponse) String() string {
 func (*CompletePasswordResetResponse) ProtoMessage() {}
 
 func (x *CompletePasswordResetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[29]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1779,7 +1889,7 @@ func (x *CompletePasswordResetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompletePasswordResetResponse.ProtoReflect.Descriptor instead.
 func (*CompletePasswordResetResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{29}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{31}
 }
 
 // EnrollTOTPRequest starts TOTP enrollment.
@@ -1797,7 +1907,7 @@ type EnrollTOTPRequest struct {
 
 func (x *EnrollTOTPRequest) Reset() {
 	*x = EnrollTOTPRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[30]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1809,7 +1919,7 @@ func (x *EnrollTOTPRequest) String() string {
 func (*EnrollTOTPRequest) ProtoMessage() {}
 
 func (x *EnrollTOTPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[30]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1822,7 +1932,7 @@ func (x *EnrollTOTPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollTOTPRequest.ProtoReflect.Descriptor instead.
 func (*EnrollTOTPRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{30}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *EnrollTOTPRequest) GetClient() *ClientInfo {
@@ -1859,7 +1969,7 @@ type EnrollTOTPResponse struct {
 
 func (x *EnrollTOTPResponse) Reset() {
 	*x = EnrollTOTPResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[31]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1871,7 +1981,7 @@ func (x *EnrollTOTPResponse) String() string {
 func (*EnrollTOTPResponse) ProtoMessage() {}
 
 func (x *EnrollTOTPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[31]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1884,7 +1994,7 @@ func (x *EnrollTOTPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollTOTPResponse.ProtoReflect.Descriptor instead.
 func (*EnrollTOTPResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{31}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *EnrollTOTPResponse) GetSecret() string {
@@ -1916,7 +2026,7 @@ type ConfirmTOTPRequest struct {
 
 func (x *ConfirmTOTPRequest) Reset() {
 	*x = ConfirmTOTPRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[32]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1928,7 +2038,7 @@ func (x *ConfirmTOTPRequest) String() string {
 func (*ConfirmTOTPRequest) ProtoMessage() {}
 
 func (x *ConfirmTOTPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[32]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1941,7 +2051,7 @@ func (x *ConfirmTOTPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmTOTPRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmTOTPRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{32}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ConfirmTOTPRequest) GetClient() *ClientInfo {
@@ -1978,7 +2088,7 @@ type ConfirmTOTPResponse struct {
 
 func (x *ConfirmTOTPResponse) Reset() {
 	*x = ConfirmTOTPResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[33]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1990,7 +2100,7 @@ func (x *ConfirmTOTPResponse) String() string {
 func (*ConfirmTOTPResponse) ProtoMessage() {}
 
 func (x *ConfirmTOTPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[33]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2003,7 +2113,7 @@ func (x *ConfirmTOTPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmTOTPResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmTOTPResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{33}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ConfirmTOTPResponse) GetRecoveryCodes() []string {
@@ -2039,7 +2149,7 @@ type DisableTOTPRequest struct {
 
 func (x *DisableTOTPRequest) Reset() {
 	*x = DisableTOTPRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[34]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2051,7 +2161,7 @@ func (x *DisableTOTPRequest) String() string {
 func (*DisableTOTPRequest) ProtoMessage() {}
 
 func (x *DisableTOTPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[34]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2064,7 +2174,7 @@ func (x *DisableTOTPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableTOTPRequest.ProtoReflect.Descriptor instead.
 func (*DisableTOTPRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{34}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *DisableTOTPRequest) GetClient() *ClientInfo {
@@ -2113,7 +2223,7 @@ type DisableTOTPResponse struct {
 
 func (x *DisableTOTPResponse) Reset() {
 	*x = DisableTOTPResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[35]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2125,7 +2235,7 @@ func (x *DisableTOTPResponse) String() string {
 func (*DisableTOTPResponse) ProtoMessage() {}
 
 func (x *DisableTOTPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[35]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2138,7 +2248,7 @@ func (x *DisableTOTPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableTOTPResponse.ProtoReflect.Descriptor instead.
 func (*DisableTOTPResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{35}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DisableTOTPResponse) GetSession() *IssuedSession {
@@ -2165,7 +2275,7 @@ type CreateOrganizationRequest struct {
 
 func (x *CreateOrganizationRequest) Reset() {
 	*x = CreateOrganizationRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[36]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +2287,7 @@ func (x *CreateOrganizationRequest) String() string {
 func (*CreateOrganizationRequest) ProtoMessage() {}
 
 func (x *CreateOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[36]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +2300,7 @@ func (x *CreateOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*CreateOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{36}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *CreateOrganizationRequest) GetClient() *ClientInfo {
@@ -2236,7 +2346,7 @@ type CreateOrganizationResponse struct {
 
 func (x *CreateOrganizationResponse) Reset() {
 	*x = CreateOrganizationResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[37]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2248,7 +2358,7 @@ func (x *CreateOrganizationResponse) String() string {
 func (*CreateOrganizationResponse) ProtoMessage() {}
 
 func (x *CreateOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[37]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2261,7 +2371,7 @@ func (x *CreateOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*CreateOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{37}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CreateOrganizationResponse) GetMembership() *Membership {
@@ -2296,7 +2406,7 @@ type ListMembershipsRequest struct {
 
 func (x *ListMembershipsRequest) Reset() {
 	*x = ListMembershipsRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[38]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2308,7 +2418,7 @@ func (x *ListMembershipsRequest) String() string {
 func (*ListMembershipsRequest) ProtoMessage() {}
 
 func (x *ListMembershipsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[38]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2321,7 +2431,7 @@ func (x *ListMembershipsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembershipsRequest.ProtoReflect.Descriptor instead.
 func (*ListMembershipsRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{38}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListMembershipsRequest) GetSessionToken() string {
@@ -2342,7 +2452,7 @@ type ListMembershipsResponse struct {
 
 func (x *ListMembershipsResponse) Reset() {
 	*x = ListMembershipsResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[39]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2354,7 +2464,7 @@ func (x *ListMembershipsResponse) String() string {
 func (*ListMembershipsResponse) ProtoMessage() {}
 
 func (x *ListMembershipsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[39]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2367,7 +2477,7 @@ func (x *ListMembershipsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembershipsResponse.ProtoReflect.Descriptor instead.
 func (*ListMembershipsResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{39}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ListMembershipsResponse) GetMemberships() []*Membership {
@@ -2392,7 +2502,7 @@ type ListMembersRequest struct {
 
 func (x *ListMembersRequest) Reset() {
 	*x = ListMembersRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[40]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2404,7 +2514,7 @@ func (x *ListMembersRequest) String() string {
 func (*ListMembersRequest) ProtoMessage() {}
 
 func (x *ListMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[40]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2417,7 +2527,7 @@ func (x *ListMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembersRequest.ProtoReflect.Descriptor instead.
 func (*ListMembersRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{40}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ListMembersRequest) GetSessionToken() string {
@@ -2454,7 +2564,7 @@ type ListMembersResponse struct {
 
 func (x *ListMembersResponse) Reset() {
 	*x = ListMembersResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[41]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2466,7 +2576,7 @@ func (x *ListMembersResponse) String() string {
 func (*ListMembersResponse) ProtoMessage() {}
 
 func (x *ListMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[41]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2479,7 +2589,7 @@ func (x *ListMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembersResponse.ProtoReflect.Descriptor instead.
 func (*ListMembersResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{41}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ListMembersResponse) GetMembers() []*Membership {
@@ -2515,7 +2625,7 @@ type UpdateMemberRoleRequest struct {
 
 func (x *UpdateMemberRoleRequest) Reset() {
 	*x = UpdateMemberRoleRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[42]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2527,7 +2637,7 @@ func (x *UpdateMemberRoleRequest) String() string {
 func (*UpdateMemberRoleRequest) ProtoMessage() {}
 
 func (x *UpdateMemberRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[42]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2540,7 +2650,7 @@ func (x *UpdateMemberRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMemberRoleRequest.ProtoReflect.Descriptor instead.
 func (*UpdateMemberRoleRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{42}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *UpdateMemberRoleRequest) GetClient() *ClientInfo {
@@ -2589,7 +2699,7 @@ type UpdateMemberRoleResponse struct {
 
 func (x *UpdateMemberRoleResponse) Reset() {
 	*x = UpdateMemberRoleResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[43]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2601,7 +2711,7 @@ func (x *UpdateMemberRoleResponse) String() string {
 func (*UpdateMemberRoleResponse) ProtoMessage() {}
 
 func (x *UpdateMemberRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[43]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2614,7 +2724,7 @@ func (x *UpdateMemberRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMemberRoleResponse.ProtoReflect.Descriptor instead.
 func (*UpdateMemberRoleResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{43}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *UpdateMemberRoleResponse) GetMembership() *Membership {
@@ -2641,7 +2751,7 @@ type RemoveMemberRequest struct {
 
 func (x *RemoveMemberRequest) Reset() {
 	*x = RemoveMemberRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[44]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2653,7 +2763,7 @@ func (x *RemoveMemberRequest) String() string {
 func (*RemoveMemberRequest) ProtoMessage() {}
 
 func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[44]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2666,7 +2776,7 @@ func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberRequest.ProtoReflect.Descriptor instead.
 func (*RemoveMemberRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{44}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *RemoveMemberRequest) GetClient() *ClientInfo {
@@ -2706,7 +2816,7 @@ type RemoveMemberResponse struct {
 
 func (x *RemoveMemberResponse) Reset() {
 	*x = RemoveMemberResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[45]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2718,7 +2828,7 @@ func (x *RemoveMemberResponse) String() string {
 func (*RemoveMemberResponse) ProtoMessage() {}
 
 func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[45]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2731,7 +2841,7 @@ func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberResponse.ProtoReflect.Descriptor instead.
 func (*RemoveMemberResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{45}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{47}
 }
 
 // CreateInvitationRequest invites an address.
@@ -2753,7 +2863,7 @@ type CreateInvitationRequest struct {
 
 func (x *CreateInvitationRequest) Reset() {
 	*x = CreateInvitationRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[46]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2765,7 +2875,7 @@ func (x *CreateInvitationRequest) String() string {
 func (*CreateInvitationRequest) ProtoMessage() {}
 
 func (x *CreateInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[46]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2778,7 +2888,7 @@ func (x *CreateInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateInvitationRequest.ProtoReflect.Descriptor instead.
 func (*CreateInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{46}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *CreateInvitationRequest) GetClient() *ClientInfo {
@@ -2827,7 +2937,7 @@ type CreateInvitationResponse struct {
 
 func (x *CreateInvitationResponse) Reset() {
 	*x = CreateInvitationResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[47]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2839,7 +2949,7 @@ func (x *CreateInvitationResponse) String() string {
 func (*CreateInvitationResponse) ProtoMessage() {}
 
 func (x *CreateInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[47]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2852,7 +2962,7 @@ func (x *CreateInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateInvitationResponse.ProtoReflect.Descriptor instead.
 func (*CreateInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{47}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *CreateInvitationResponse) GetInvitation() *Invitation {
@@ -2875,7 +2985,7 @@ type ListInvitationsRequest struct {
 
 func (x *ListInvitationsRequest) Reset() {
 	*x = ListInvitationsRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[48]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2887,7 +2997,7 @@ func (x *ListInvitationsRequest) String() string {
 func (*ListInvitationsRequest) ProtoMessage() {}
 
 func (x *ListInvitationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[48]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2900,7 +3010,7 @@ func (x *ListInvitationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitationsRequest.ProtoReflect.Descriptor instead.
 func (*ListInvitationsRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{48}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ListInvitationsRequest) GetSessionToken() string {
@@ -2928,7 +3038,7 @@ type ListInvitationsResponse struct {
 
 func (x *ListInvitationsResponse) Reset() {
 	*x = ListInvitationsResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[49]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2940,7 +3050,7 @@ func (x *ListInvitationsResponse) String() string {
 func (*ListInvitationsResponse) ProtoMessage() {}
 
 func (x *ListInvitationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[49]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2953,7 +3063,7 @@ func (x *ListInvitationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitationsResponse.ProtoReflect.Descriptor instead.
 func (*ListInvitationsResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{49}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ListInvitationsResponse) GetInvitations() []*Invitation {
@@ -2980,7 +3090,7 @@ type RevokeInvitationRequest struct {
 
 func (x *RevokeInvitationRequest) Reset() {
 	*x = RevokeInvitationRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[50]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2992,7 +3102,7 @@ func (x *RevokeInvitationRequest) String() string {
 func (*RevokeInvitationRequest) ProtoMessage() {}
 
 func (x *RevokeInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[50]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3005,7 +3115,7 @@ func (x *RevokeInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInvitationRequest.ProtoReflect.Descriptor instead.
 func (*RevokeInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{50}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RevokeInvitationRequest) GetClient() *ClientInfo {
@@ -3045,7 +3155,7 @@ type RevokeInvitationResponse struct {
 
 func (x *RevokeInvitationResponse) Reset() {
 	*x = RevokeInvitationResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[51]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3057,7 +3167,7 @@ func (x *RevokeInvitationResponse) String() string {
 func (*RevokeInvitationResponse) ProtoMessage() {}
 
 func (x *RevokeInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[51]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3070,7 +3180,7 @@ func (x *RevokeInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInvitationResponse.ProtoReflect.Descriptor instead.
 func (*RevokeInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{51}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{53}
 }
 
 // AcceptInvitationRequest joins an organization.
@@ -3088,7 +3198,7 @@ type AcceptInvitationRequest struct {
 
 func (x *AcceptInvitationRequest) Reset() {
 	*x = AcceptInvitationRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[52]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3100,7 +3210,7 @@ func (x *AcceptInvitationRequest) String() string {
 func (*AcceptInvitationRequest) ProtoMessage() {}
 
 func (x *AcceptInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[52]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3113,7 +3223,7 @@ func (x *AcceptInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInvitationRequest.ProtoReflect.Descriptor instead.
 func (*AcceptInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{52}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *AcceptInvitationRequest) GetClient() *ClientInfo {
@@ -3148,7 +3258,7 @@ type AcceptInvitationResponse struct {
 
 func (x *AcceptInvitationResponse) Reset() {
 	*x = AcceptInvitationResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[53]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3160,7 +3270,7 @@ func (x *AcceptInvitationResponse) String() string {
 func (*AcceptInvitationResponse) ProtoMessage() {}
 
 func (x *AcceptInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[53]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3173,7 +3283,7 @@ func (x *AcceptInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInvitationResponse.ProtoReflect.Descriptor instead.
 func (*AcceptInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{53}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *AcceptInvitationResponse) GetMembership() *Membership {
@@ -3209,7 +3319,7 @@ type Passkey struct {
 
 func (x *Passkey) Reset() {
 	*x = Passkey{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[54]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3221,7 +3331,7 @@ func (x *Passkey) String() string {
 func (*Passkey) ProtoMessage() {}
 
 func (x *Passkey) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[54]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3234,7 +3344,7 @@ func (x *Passkey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Passkey.ProtoReflect.Descriptor instead.
 func (*Passkey) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{54}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *Passkey) GetId() string {
@@ -3308,7 +3418,7 @@ type BeginPasskeyRegistrationRequest struct {
 
 func (x *BeginPasskeyRegistrationRequest) Reset() {
 	*x = BeginPasskeyRegistrationRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[55]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3320,7 +3430,7 @@ func (x *BeginPasskeyRegistrationRequest) String() string {
 func (*BeginPasskeyRegistrationRequest) ProtoMessage() {}
 
 func (x *BeginPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[55]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3333,7 +3443,7 @@ func (x *BeginPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPasskeyRegistrationRequest.ProtoReflect.Descriptor instead.
 func (*BeginPasskeyRegistrationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{55}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *BeginPasskeyRegistrationRequest) GetClient() *ClientInfo {
@@ -3371,7 +3481,7 @@ type BeginPasskeyRegistrationResponse struct {
 
 func (x *BeginPasskeyRegistrationResponse) Reset() {
 	*x = BeginPasskeyRegistrationResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[56]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3383,7 +3493,7 @@ func (x *BeginPasskeyRegistrationResponse) String() string {
 func (*BeginPasskeyRegistrationResponse) ProtoMessage() {}
 
 func (x *BeginPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[56]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3396,7 +3506,7 @@ func (x *BeginPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPasskeyRegistrationResponse.ProtoReflect.Descriptor instead.
 func (*BeginPasskeyRegistrationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{56}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *BeginPasskeyRegistrationResponse) GetChallengeToken() string {
@@ -3432,7 +3542,7 @@ type FinishPasskeyRegistrationRequest struct {
 
 func (x *FinishPasskeyRegistrationRequest) Reset() {
 	*x = FinishPasskeyRegistrationRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[57]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3444,7 +3554,7 @@ func (x *FinishPasskeyRegistrationRequest) String() string {
 func (*FinishPasskeyRegistrationRequest) ProtoMessage() {}
 
 func (x *FinishPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[57]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3457,7 +3567,7 @@ func (x *FinishPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishPasskeyRegistrationRequest.ProtoReflect.Descriptor instead.
 func (*FinishPasskeyRegistrationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{57}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *FinishPasskeyRegistrationRequest) GetClient() *ClientInfo {
@@ -3511,7 +3621,7 @@ type FinishPasskeyRegistrationResponse struct {
 
 func (x *FinishPasskeyRegistrationResponse) Reset() {
 	*x = FinishPasskeyRegistrationResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[58]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3523,7 +3633,7 @@ func (x *FinishPasskeyRegistrationResponse) String() string {
 func (*FinishPasskeyRegistrationResponse) ProtoMessage() {}
 
 func (x *FinishPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[58]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3536,7 +3646,7 @@ func (x *FinishPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use FinishPasskeyRegistrationResponse.ProtoReflect.Descriptor instead.
 func (*FinishPasskeyRegistrationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{58}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *FinishPasskeyRegistrationResponse) GetPasskey() *Passkey {
@@ -3573,7 +3683,7 @@ type BeginPasskeyLoginRequest struct {
 
 func (x *BeginPasskeyLoginRequest) Reset() {
 	*x = BeginPasskeyLoginRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[59]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3585,7 +3695,7 @@ func (x *BeginPasskeyLoginRequest) String() string {
 func (*BeginPasskeyLoginRequest) ProtoMessage() {}
 
 func (x *BeginPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[59]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3598,7 +3708,7 @@ func (x *BeginPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPasskeyLoginRequest.ProtoReflect.Descriptor instead.
 func (*BeginPasskeyLoginRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{59}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *BeginPasskeyLoginRequest) GetClient() *ClientInfo {
@@ -3629,7 +3739,7 @@ type BeginPasskeyLoginResponse struct {
 
 func (x *BeginPasskeyLoginResponse) Reset() {
 	*x = BeginPasskeyLoginResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[60]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3641,7 +3751,7 @@ func (x *BeginPasskeyLoginResponse) String() string {
 func (*BeginPasskeyLoginResponse) ProtoMessage() {}
 
 func (x *BeginPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[60]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3654,7 +3764,7 @@ func (x *BeginPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPasskeyLoginResponse.ProtoReflect.Descriptor instead.
 func (*BeginPasskeyLoginResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{60}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *BeginPasskeyLoginResponse) GetChallengeToken() string {
@@ -3688,7 +3798,7 @@ type FinishPasskeyLoginRequest struct {
 
 func (x *FinishPasskeyLoginRequest) Reset() {
 	*x = FinishPasskeyLoginRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[61]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3700,7 +3810,7 @@ func (x *FinishPasskeyLoginRequest) String() string {
 func (*FinishPasskeyLoginRequest) ProtoMessage() {}
 
 func (x *FinishPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[61]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3713,7 +3823,7 @@ func (x *FinishPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishPasskeyLoginRequest.ProtoReflect.Descriptor instead.
 func (*FinishPasskeyLoginRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{61}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *FinishPasskeyLoginRequest) GetClient() *ClientInfo {
@@ -3755,7 +3865,7 @@ type FinishPasskeyLoginResponse struct {
 
 func (x *FinishPasskeyLoginResponse) Reset() {
 	*x = FinishPasskeyLoginResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[62]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3767,7 +3877,7 @@ func (x *FinishPasskeyLoginResponse) String() string {
 func (*FinishPasskeyLoginResponse) ProtoMessage() {}
 
 func (x *FinishPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[62]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3780,7 +3890,7 @@ func (x *FinishPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishPasskeyLoginResponse.ProtoReflect.Descriptor instead.
 func (*FinishPasskeyLoginResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{62}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *FinishPasskeyLoginResponse) GetSession() *IssuedSession {
@@ -3801,7 +3911,7 @@ type ListPasskeysRequest struct {
 
 func (x *ListPasskeysRequest) Reset() {
 	*x = ListPasskeysRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[63]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3813,7 +3923,7 @@ func (x *ListPasskeysRequest) String() string {
 func (*ListPasskeysRequest) ProtoMessage() {}
 
 func (x *ListPasskeysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[63]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3826,7 +3936,7 @@ func (x *ListPasskeysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPasskeysRequest.ProtoReflect.Descriptor instead.
 func (*ListPasskeysRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{63}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ListPasskeysRequest) GetSessionToken() string {
@@ -3847,7 +3957,7 @@ type ListPasskeysResponse struct {
 
 func (x *ListPasskeysResponse) Reset() {
 	*x = ListPasskeysResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[64]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3859,7 +3969,7 @@ func (x *ListPasskeysResponse) String() string {
 func (*ListPasskeysResponse) ProtoMessage() {}
 
 func (x *ListPasskeysResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[64]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3872,7 +3982,7 @@ func (x *ListPasskeysResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPasskeysResponse.ProtoReflect.Descriptor instead.
 func (*ListPasskeysResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{64}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ListPasskeysResponse) GetPasskeys() []*Passkey {
@@ -3899,7 +4009,7 @@ type DeletePasskeyRequest struct {
 
 func (x *DeletePasskeyRequest) Reset() {
 	*x = DeletePasskeyRequest{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[65]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3911,7 +4021,7 @@ func (x *DeletePasskeyRequest) String() string {
 func (*DeletePasskeyRequest) ProtoMessage() {}
 
 func (x *DeletePasskeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[65]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3924,7 +4034,7 @@ func (x *DeletePasskeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePasskeyRequest.ProtoReflect.Descriptor instead.
 func (*DeletePasskeyRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{65}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *DeletePasskeyRequest) GetClient() *ClientInfo {
@@ -3966,7 +4076,7 @@ type DeletePasskeyResponse struct {
 
 func (x *DeletePasskeyResponse) Reset() {
 	*x = DeletePasskeyResponse{}
-	mi := &file_concord_core_v1_identity_proto_msgTypes[66]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3978,7 +4088,7 @@ func (x *DeletePasskeyResponse) String() string {
 func (*DeletePasskeyResponse) ProtoMessage() {}
 
 func (x *DeletePasskeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_identity_proto_msgTypes[66]
+	mi := &file_concord_core_v1_identity_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3991,7 +4101,7 @@ func (x *DeletePasskeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePasskeyResponse.ProtoReflect.Descriptor instead.
 func (*DeletePasskeyResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{66}
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *DeletePasskeyResponse) GetSession() *IssuedSession {
@@ -4110,7 +4220,13 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12#\n" +
 	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12)\n" +
 	"\x10current_password\x18\x03 \x01(\tR\x0fcurrentPassword\x12!\n" +
-	"\fnew_password\x18\x04 \x01(\tR\vnewPassword\"R\n" +
+	"\fnew_password\x18\x04 \x01(\tR\vnewPassword\"\xbf\x01\n" +
+	"\x13EraseAccountRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12#\n" +
+	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12#\n" +
+	"\rconfirm_email\x18\x03 \x01(\tR\fconfirmEmail\x12)\n" +
+	"\x10current_password\x18\x04 \x01(\tR\x0fcurrentPassword\"\x16\n" +
+	"\x14EraseAccountResponse\"R\n" +
 	"\x16ChangePasswordResponse\x128\n" +
 	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession\"h\n" +
 	"\x1bRequestPasswordResetRequest\x123\n" +
@@ -4264,7 +4380,7 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"passkey_id\x18\x03 \x01(\tR\tpasskeyId\x12\x1a\n" +
 	"\bpassword\x18\x04 \x01(\tR\bpassword\"Q\n" +
 	"\x15DeletePasskeyResponse\x128\n" +
-	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession2\xe9\x17\n" +
+	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession2\xc8\x18\n" +
 	"\x0fIdentityService\x12K\n" +
 	"\x06SignUp\x12\x1e.concord.core.v1.SignUpRequest\x1a\x1f.concord.core.v1.SignUpResponse\"\x00\x12o\n" +
 	"\x12ResendVerification\x12*.concord.core.v1.ResendVerificationRequest\x1a+.concord.core.v1.ResendVerificationResponse\"\x00\x12Z\n" +
@@ -4276,7 +4392,8 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\x06Logout\x12\x1e.concord.core.v1.LogoutRequest\x1a\x1f.concord.core.v1.LogoutResponse\"\x00\x12]\n" +
 	"\fListSessions\x12$.concord.core.v1.ListSessionsRequest\x1a%.concord.core.v1.ListSessionsResponse\"\x00\x12`\n" +
 	"\rRevokeSession\x12%.concord.core.v1.RevokeSessionRequest\x1a&.concord.core.v1.RevokeSessionResponse\"\x00\x12c\n" +
-	"\x0eChangePassword\x12&.concord.core.v1.ChangePasswordRequest\x1a'.concord.core.v1.ChangePasswordResponse\"\x00\x12u\n" +
+	"\x0eChangePassword\x12&.concord.core.v1.ChangePasswordRequest\x1a'.concord.core.v1.ChangePasswordResponse\"\x00\x12]\n" +
+	"\fEraseAccount\x12$.concord.core.v1.EraseAccountRequest\x1a%.concord.core.v1.EraseAccountResponse\"\x00\x12u\n" +
 	"\x14RequestPasswordReset\x12,.concord.core.v1.RequestPasswordResetRequest\x1a-.concord.core.v1.RequestPasswordResetResponse\"\x00\x12x\n" +
 	"\x15CompletePasswordReset\x12-.concord.core.v1.CompletePasswordResetRequest\x1a..concord.core.v1.CompletePasswordResetResponse\"\x00\x12W\n" +
 	"\n" +
@@ -4312,7 +4429,7 @@ func file_concord_core_v1_identity_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_identity_proto_rawDescData
 }
 
-var file_concord_core_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
+var file_concord_core_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 69)
 var file_concord_core_v1_identity_proto_goTypes = []any{
 	(*ClientInfo)(nil),                        // 0: concord.core.v1.ClientInfo
 	(*User)(nil),                              // 1: concord.core.v1.User
@@ -4339,62 +4456,64 @@ var file_concord_core_v1_identity_proto_goTypes = []any{
 	(*RevokeSessionRequest)(nil),              // 22: concord.core.v1.RevokeSessionRequest
 	(*RevokeSessionResponse)(nil),             // 23: concord.core.v1.RevokeSessionResponse
 	(*ChangePasswordRequest)(nil),             // 24: concord.core.v1.ChangePasswordRequest
-	(*ChangePasswordResponse)(nil),            // 25: concord.core.v1.ChangePasswordResponse
-	(*RequestPasswordResetRequest)(nil),       // 26: concord.core.v1.RequestPasswordResetRequest
-	(*RequestPasswordResetResponse)(nil),      // 27: concord.core.v1.RequestPasswordResetResponse
-	(*CompletePasswordResetRequest)(nil),      // 28: concord.core.v1.CompletePasswordResetRequest
-	(*CompletePasswordResetResponse)(nil),     // 29: concord.core.v1.CompletePasswordResetResponse
-	(*EnrollTOTPRequest)(nil),                 // 30: concord.core.v1.EnrollTOTPRequest
-	(*EnrollTOTPResponse)(nil),                // 31: concord.core.v1.EnrollTOTPResponse
-	(*ConfirmTOTPRequest)(nil),                // 32: concord.core.v1.ConfirmTOTPRequest
-	(*ConfirmTOTPResponse)(nil),               // 33: concord.core.v1.ConfirmTOTPResponse
-	(*DisableTOTPRequest)(nil),                // 34: concord.core.v1.DisableTOTPRequest
-	(*DisableTOTPResponse)(nil),               // 35: concord.core.v1.DisableTOTPResponse
-	(*CreateOrganizationRequest)(nil),         // 36: concord.core.v1.CreateOrganizationRequest
-	(*CreateOrganizationResponse)(nil),        // 37: concord.core.v1.CreateOrganizationResponse
-	(*ListMembershipsRequest)(nil),            // 38: concord.core.v1.ListMembershipsRequest
-	(*ListMembershipsResponse)(nil),           // 39: concord.core.v1.ListMembershipsResponse
-	(*ListMembersRequest)(nil),                // 40: concord.core.v1.ListMembersRequest
-	(*ListMembersResponse)(nil),               // 41: concord.core.v1.ListMembersResponse
-	(*UpdateMemberRoleRequest)(nil),           // 42: concord.core.v1.UpdateMemberRoleRequest
-	(*UpdateMemberRoleResponse)(nil),          // 43: concord.core.v1.UpdateMemberRoleResponse
-	(*RemoveMemberRequest)(nil),               // 44: concord.core.v1.RemoveMemberRequest
-	(*RemoveMemberResponse)(nil),              // 45: concord.core.v1.RemoveMemberResponse
-	(*CreateInvitationRequest)(nil),           // 46: concord.core.v1.CreateInvitationRequest
-	(*CreateInvitationResponse)(nil),          // 47: concord.core.v1.CreateInvitationResponse
-	(*ListInvitationsRequest)(nil),            // 48: concord.core.v1.ListInvitationsRequest
-	(*ListInvitationsResponse)(nil),           // 49: concord.core.v1.ListInvitationsResponse
-	(*RevokeInvitationRequest)(nil),           // 50: concord.core.v1.RevokeInvitationRequest
-	(*RevokeInvitationResponse)(nil),          // 51: concord.core.v1.RevokeInvitationResponse
-	(*AcceptInvitationRequest)(nil),           // 52: concord.core.v1.AcceptInvitationRequest
-	(*AcceptInvitationResponse)(nil),          // 53: concord.core.v1.AcceptInvitationResponse
-	(*Passkey)(nil),                           // 54: concord.core.v1.Passkey
-	(*BeginPasskeyRegistrationRequest)(nil),   // 55: concord.core.v1.BeginPasskeyRegistrationRequest
-	(*BeginPasskeyRegistrationResponse)(nil),  // 56: concord.core.v1.BeginPasskeyRegistrationResponse
-	(*FinishPasskeyRegistrationRequest)(nil),  // 57: concord.core.v1.FinishPasskeyRegistrationRequest
-	(*FinishPasskeyRegistrationResponse)(nil), // 58: concord.core.v1.FinishPasskeyRegistrationResponse
-	(*BeginPasskeyLoginRequest)(nil),          // 59: concord.core.v1.BeginPasskeyLoginRequest
-	(*BeginPasskeyLoginResponse)(nil),         // 60: concord.core.v1.BeginPasskeyLoginResponse
-	(*FinishPasskeyLoginRequest)(nil),         // 61: concord.core.v1.FinishPasskeyLoginRequest
-	(*FinishPasskeyLoginResponse)(nil),        // 62: concord.core.v1.FinishPasskeyLoginResponse
-	(*ListPasskeysRequest)(nil),               // 63: concord.core.v1.ListPasskeysRequest
-	(*ListPasskeysResponse)(nil),              // 64: concord.core.v1.ListPasskeysResponse
-	(*DeletePasskeyRequest)(nil),              // 65: concord.core.v1.DeletePasskeyRequest
-	(*DeletePasskeyResponse)(nil),             // 66: concord.core.v1.DeletePasskeyResponse
-	(*timestamppb.Timestamp)(nil),             // 67: google.protobuf.Timestamp
-	(*PageRequest)(nil),                       // 68: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                      // 69: concord.core.v1.PageResponse
+	(*EraseAccountRequest)(nil),               // 25: concord.core.v1.EraseAccountRequest
+	(*EraseAccountResponse)(nil),              // 26: concord.core.v1.EraseAccountResponse
+	(*ChangePasswordResponse)(nil),            // 27: concord.core.v1.ChangePasswordResponse
+	(*RequestPasswordResetRequest)(nil),       // 28: concord.core.v1.RequestPasswordResetRequest
+	(*RequestPasswordResetResponse)(nil),      // 29: concord.core.v1.RequestPasswordResetResponse
+	(*CompletePasswordResetRequest)(nil),      // 30: concord.core.v1.CompletePasswordResetRequest
+	(*CompletePasswordResetResponse)(nil),     // 31: concord.core.v1.CompletePasswordResetResponse
+	(*EnrollTOTPRequest)(nil),                 // 32: concord.core.v1.EnrollTOTPRequest
+	(*EnrollTOTPResponse)(nil),                // 33: concord.core.v1.EnrollTOTPResponse
+	(*ConfirmTOTPRequest)(nil),                // 34: concord.core.v1.ConfirmTOTPRequest
+	(*ConfirmTOTPResponse)(nil),               // 35: concord.core.v1.ConfirmTOTPResponse
+	(*DisableTOTPRequest)(nil),                // 36: concord.core.v1.DisableTOTPRequest
+	(*DisableTOTPResponse)(nil),               // 37: concord.core.v1.DisableTOTPResponse
+	(*CreateOrganizationRequest)(nil),         // 38: concord.core.v1.CreateOrganizationRequest
+	(*CreateOrganizationResponse)(nil),        // 39: concord.core.v1.CreateOrganizationResponse
+	(*ListMembershipsRequest)(nil),            // 40: concord.core.v1.ListMembershipsRequest
+	(*ListMembershipsResponse)(nil),           // 41: concord.core.v1.ListMembershipsResponse
+	(*ListMembersRequest)(nil),                // 42: concord.core.v1.ListMembersRequest
+	(*ListMembersResponse)(nil),               // 43: concord.core.v1.ListMembersResponse
+	(*UpdateMemberRoleRequest)(nil),           // 44: concord.core.v1.UpdateMemberRoleRequest
+	(*UpdateMemberRoleResponse)(nil),          // 45: concord.core.v1.UpdateMemberRoleResponse
+	(*RemoveMemberRequest)(nil),               // 46: concord.core.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),              // 47: concord.core.v1.RemoveMemberResponse
+	(*CreateInvitationRequest)(nil),           // 48: concord.core.v1.CreateInvitationRequest
+	(*CreateInvitationResponse)(nil),          // 49: concord.core.v1.CreateInvitationResponse
+	(*ListInvitationsRequest)(nil),            // 50: concord.core.v1.ListInvitationsRequest
+	(*ListInvitationsResponse)(nil),           // 51: concord.core.v1.ListInvitationsResponse
+	(*RevokeInvitationRequest)(nil),           // 52: concord.core.v1.RevokeInvitationRequest
+	(*RevokeInvitationResponse)(nil),          // 53: concord.core.v1.RevokeInvitationResponse
+	(*AcceptInvitationRequest)(nil),           // 54: concord.core.v1.AcceptInvitationRequest
+	(*AcceptInvitationResponse)(nil),          // 55: concord.core.v1.AcceptInvitationResponse
+	(*Passkey)(nil),                           // 56: concord.core.v1.Passkey
+	(*BeginPasskeyRegistrationRequest)(nil),   // 57: concord.core.v1.BeginPasskeyRegistrationRequest
+	(*BeginPasskeyRegistrationResponse)(nil),  // 58: concord.core.v1.BeginPasskeyRegistrationResponse
+	(*FinishPasskeyRegistrationRequest)(nil),  // 59: concord.core.v1.FinishPasskeyRegistrationRequest
+	(*FinishPasskeyRegistrationResponse)(nil), // 60: concord.core.v1.FinishPasskeyRegistrationResponse
+	(*BeginPasskeyLoginRequest)(nil),          // 61: concord.core.v1.BeginPasskeyLoginRequest
+	(*BeginPasskeyLoginResponse)(nil),         // 62: concord.core.v1.BeginPasskeyLoginResponse
+	(*FinishPasskeyLoginRequest)(nil),         // 63: concord.core.v1.FinishPasskeyLoginRequest
+	(*FinishPasskeyLoginResponse)(nil),        // 64: concord.core.v1.FinishPasskeyLoginResponse
+	(*ListPasskeysRequest)(nil),               // 65: concord.core.v1.ListPasskeysRequest
+	(*ListPasskeysResponse)(nil),              // 66: concord.core.v1.ListPasskeysResponse
+	(*DeletePasskeyRequest)(nil),              // 67: concord.core.v1.DeletePasskeyRequest
+	(*DeletePasskeyResponse)(nil),             // 68: concord.core.v1.DeletePasskeyResponse
+	(*timestamppb.Timestamp)(nil),             // 69: google.protobuf.Timestamp
+	(*PageRequest)(nil),                       // 70: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                      // 71: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_identity_proto_depIdxs = []int32{
-	67, // 0: concord.core.v1.User.create_time:type_name -> google.protobuf.Timestamp
-	67, // 1: concord.core.v1.Session.create_time:type_name -> google.protobuf.Timestamp
-	67, // 2: concord.core.v1.Session.last_seen_time:type_name -> google.protobuf.Timestamp
-	67, // 3: concord.core.v1.Session.idle_expire_time:type_name -> google.protobuf.Timestamp
-	67, // 4: concord.core.v1.Session.expire_time:type_name -> google.protobuf.Timestamp
+	69, // 0: concord.core.v1.User.create_time:type_name -> google.protobuf.Timestamp
+	69, // 1: concord.core.v1.Session.create_time:type_name -> google.protobuf.Timestamp
+	69, // 2: concord.core.v1.Session.last_seen_time:type_name -> google.protobuf.Timestamp
+	69, // 3: concord.core.v1.Session.idle_expire_time:type_name -> google.protobuf.Timestamp
+	69, // 4: concord.core.v1.Session.expire_time:type_name -> google.protobuf.Timestamp
 	2,  // 5: concord.core.v1.IssuedSession.session:type_name -> concord.core.v1.Session
-	67, // 6: concord.core.v1.Membership.create_time:type_name -> google.protobuf.Timestamp
-	67, // 7: concord.core.v1.Invitation.create_time:type_name -> google.protobuf.Timestamp
-	67, // 8: concord.core.v1.Invitation.expire_time:type_name -> google.protobuf.Timestamp
+	69, // 6: concord.core.v1.Membership.create_time:type_name -> google.protobuf.Timestamp
+	69, // 7: concord.core.v1.Invitation.create_time:type_name -> google.protobuf.Timestamp
+	69, // 8: concord.core.v1.Invitation.expire_time:type_name -> google.protobuf.Timestamp
 	0,  // 9: concord.core.v1.SignUpRequest.client:type_name -> concord.core.v1.ClientInfo
 	0,  // 10: concord.core.v1.ResendVerificationRequest.client:type_name -> concord.core.v1.ClientInfo
 	0,  // 11: concord.core.v1.VerifyEmailRequest.client:type_name -> concord.core.v1.ClientInfo
@@ -4409,107 +4528,110 @@ var file_concord_core_v1_identity_proto_depIdxs = []int32{
 	2,  // 20: concord.core.v1.ListSessionsResponse.sessions:type_name -> concord.core.v1.Session
 	0,  // 21: concord.core.v1.RevokeSessionRequest.client:type_name -> concord.core.v1.ClientInfo
 	0,  // 22: concord.core.v1.ChangePasswordRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 23: concord.core.v1.ChangePasswordResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 24: concord.core.v1.RequestPasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 25: concord.core.v1.CompletePasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 26: concord.core.v1.EnrollTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 27: concord.core.v1.ConfirmTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 28: concord.core.v1.ConfirmTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 29: concord.core.v1.DisableTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 30: concord.core.v1.DisableTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 31: concord.core.v1.CreateOrganizationRequest.client:type_name -> concord.core.v1.ClientInfo
-	4,  // 32: concord.core.v1.CreateOrganizationResponse.membership:type_name -> concord.core.v1.Membership
-	4,  // 33: concord.core.v1.ListMembershipsResponse.memberships:type_name -> concord.core.v1.Membership
-	68, // 34: concord.core.v1.ListMembersRequest.page:type_name -> concord.core.v1.PageRequest
-	4,  // 35: concord.core.v1.ListMembersResponse.members:type_name -> concord.core.v1.Membership
-	69, // 36: concord.core.v1.ListMembersResponse.page:type_name -> concord.core.v1.PageResponse
-	0,  // 37: concord.core.v1.UpdateMemberRoleRequest.client:type_name -> concord.core.v1.ClientInfo
-	4,  // 38: concord.core.v1.UpdateMemberRoleResponse.membership:type_name -> concord.core.v1.Membership
-	0,  // 39: concord.core.v1.RemoveMemberRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 40: concord.core.v1.CreateInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
-	5,  // 41: concord.core.v1.CreateInvitationResponse.invitation:type_name -> concord.core.v1.Invitation
-	5,  // 42: concord.core.v1.ListInvitationsResponse.invitations:type_name -> concord.core.v1.Invitation
-	0,  // 43: concord.core.v1.RevokeInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 44: concord.core.v1.AcceptInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
-	4,  // 45: concord.core.v1.AcceptInvitationResponse.membership:type_name -> concord.core.v1.Membership
-	67, // 46: concord.core.v1.Passkey.create_time:type_name -> google.protobuf.Timestamp
-	67, // 47: concord.core.v1.Passkey.last_used_time:type_name -> google.protobuf.Timestamp
-	67, // 48: concord.core.v1.Passkey.clone_suspected_time:type_name -> google.protobuf.Timestamp
-	0,  // 49: concord.core.v1.BeginPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 50: concord.core.v1.FinishPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
-	54, // 51: concord.core.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> concord.core.v1.Passkey
-	3,  // 52: concord.core.v1.FinishPasskeyRegistrationResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 53: concord.core.v1.BeginPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 54: concord.core.v1.FinishPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 55: concord.core.v1.FinishPasskeyLoginResponse.session:type_name -> concord.core.v1.IssuedSession
-	54, // 56: concord.core.v1.ListPasskeysResponse.passkeys:type_name -> concord.core.v1.Passkey
-	0,  // 57: concord.core.v1.DeletePasskeyRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 58: concord.core.v1.DeletePasskeyResponse.session:type_name -> concord.core.v1.IssuedSession
-	6,  // 59: concord.core.v1.IdentityService.SignUp:input_type -> concord.core.v1.SignUpRequest
-	8,  // 60: concord.core.v1.IdentityService.ResendVerification:input_type -> concord.core.v1.ResendVerificationRequest
-	10, // 61: concord.core.v1.IdentityService.VerifyEmail:input_type -> concord.core.v1.VerifyEmailRequest
-	12, // 62: concord.core.v1.IdentityService.Login:input_type -> concord.core.v1.LoginRequest
-	14, // 63: concord.core.v1.IdentityService.LoginMFA:input_type -> concord.core.v1.LoginMFARequest
-	16, // 64: concord.core.v1.IdentityService.GetSession:input_type -> concord.core.v1.GetSessionRequest
-	18, // 65: concord.core.v1.IdentityService.Logout:input_type -> concord.core.v1.LogoutRequest
-	20, // 66: concord.core.v1.IdentityService.ListSessions:input_type -> concord.core.v1.ListSessionsRequest
-	22, // 67: concord.core.v1.IdentityService.RevokeSession:input_type -> concord.core.v1.RevokeSessionRequest
-	24, // 68: concord.core.v1.IdentityService.ChangePassword:input_type -> concord.core.v1.ChangePasswordRequest
-	26, // 69: concord.core.v1.IdentityService.RequestPasswordReset:input_type -> concord.core.v1.RequestPasswordResetRequest
-	28, // 70: concord.core.v1.IdentityService.CompletePasswordReset:input_type -> concord.core.v1.CompletePasswordResetRequest
-	30, // 71: concord.core.v1.IdentityService.EnrollTOTP:input_type -> concord.core.v1.EnrollTOTPRequest
-	32, // 72: concord.core.v1.IdentityService.ConfirmTOTP:input_type -> concord.core.v1.ConfirmTOTPRequest
-	34, // 73: concord.core.v1.IdentityService.DisableTOTP:input_type -> concord.core.v1.DisableTOTPRequest
-	55, // 74: concord.core.v1.IdentityService.BeginPasskeyRegistration:input_type -> concord.core.v1.BeginPasskeyRegistrationRequest
-	57, // 75: concord.core.v1.IdentityService.FinishPasskeyRegistration:input_type -> concord.core.v1.FinishPasskeyRegistrationRequest
-	59, // 76: concord.core.v1.IdentityService.BeginPasskeyLogin:input_type -> concord.core.v1.BeginPasskeyLoginRequest
-	61, // 77: concord.core.v1.IdentityService.FinishPasskeyLogin:input_type -> concord.core.v1.FinishPasskeyLoginRequest
-	63, // 78: concord.core.v1.IdentityService.ListPasskeys:input_type -> concord.core.v1.ListPasskeysRequest
-	65, // 79: concord.core.v1.IdentityService.DeletePasskey:input_type -> concord.core.v1.DeletePasskeyRequest
-	36, // 80: concord.core.v1.IdentityService.CreateOrganization:input_type -> concord.core.v1.CreateOrganizationRequest
-	38, // 81: concord.core.v1.IdentityService.ListMemberships:input_type -> concord.core.v1.ListMembershipsRequest
-	40, // 82: concord.core.v1.IdentityService.ListMembers:input_type -> concord.core.v1.ListMembersRequest
-	42, // 83: concord.core.v1.IdentityService.UpdateMemberRole:input_type -> concord.core.v1.UpdateMemberRoleRequest
-	44, // 84: concord.core.v1.IdentityService.RemoveMember:input_type -> concord.core.v1.RemoveMemberRequest
-	46, // 85: concord.core.v1.IdentityService.CreateInvitation:input_type -> concord.core.v1.CreateInvitationRequest
-	48, // 86: concord.core.v1.IdentityService.ListInvitations:input_type -> concord.core.v1.ListInvitationsRequest
-	50, // 87: concord.core.v1.IdentityService.RevokeInvitation:input_type -> concord.core.v1.RevokeInvitationRequest
-	52, // 88: concord.core.v1.IdentityService.AcceptInvitation:input_type -> concord.core.v1.AcceptInvitationRequest
-	7,  // 89: concord.core.v1.IdentityService.SignUp:output_type -> concord.core.v1.SignUpResponse
-	9,  // 90: concord.core.v1.IdentityService.ResendVerification:output_type -> concord.core.v1.ResendVerificationResponse
-	11, // 91: concord.core.v1.IdentityService.VerifyEmail:output_type -> concord.core.v1.VerifyEmailResponse
-	13, // 92: concord.core.v1.IdentityService.Login:output_type -> concord.core.v1.LoginResponse
-	15, // 93: concord.core.v1.IdentityService.LoginMFA:output_type -> concord.core.v1.LoginMFAResponse
-	17, // 94: concord.core.v1.IdentityService.GetSession:output_type -> concord.core.v1.GetSessionResponse
-	19, // 95: concord.core.v1.IdentityService.Logout:output_type -> concord.core.v1.LogoutResponse
-	21, // 96: concord.core.v1.IdentityService.ListSessions:output_type -> concord.core.v1.ListSessionsResponse
-	23, // 97: concord.core.v1.IdentityService.RevokeSession:output_type -> concord.core.v1.RevokeSessionResponse
-	25, // 98: concord.core.v1.IdentityService.ChangePassword:output_type -> concord.core.v1.ChangePasswordResponse
-	27, // 99: concord.core.v1.IdentityService.RequestPasswordReset:output_type -> concord.core.v1.RequestPasswordResetResponse
-	29, // 100: concord.core.v1.IdentityService.CompletePasswordReset:output_type -> concord.core.v1.CompletePasswordResetResponse
-	31, // 101: concord.core.v1.IdentityService.EnrollTOTP:output_type -> concord.core.v1.EnrollTOTPResponse
-	33, // 102: concord.core.v1.IdentityService.ConfirmTOTP:output_type -> concord.core.v1.ConfirmTOTPResponse
-	35, // 103: concord.core.v1.IdentityService.DisableTOTP:output_type -> concord.core.v1.DisableTOTPResponse
-	56, // 104: concord.core.v1.IdentityService.BeginPasskeyRegistration:output_type -> concord.core.v1.BeginPasskeyRegistrationResponse
-	58, // 105: concord.core.v1.IdentityService.FinishPasskeyRegistration:output_type -> concord.core.v1.FinishPasskeyRegistrationResponse
-	60, // 106: concord.core.v1.IdentityService.BeginPasskeyLogin:output_type -> concord.core.v1.BeginPasskeyLoginResponse
-	62, // 107: concord.core.v1.IdentityService.FinishPasskeyLogin:output_type -> concord.core.v1.FinishPasskeyLoginResponse
-	64, // 108: concord.core.v1.IdentityService.ListPasskeys:output_type -> concord.core.v1.ListPasskeysResponse
-	66, // 109: concord.core.v1.IdentityService.DeletePasskey:output_type -> concord.core.v1.DeletePasskeyResponse
-	37, // 110: concord.core.v1.IdentityService.CreateOrganization:output_type -> concord.core.v1.CreateOrganizationResponse
-	39, // 111: concord.core.v1.IdentityService.ListMemberships:output_type -> concord.core.v1.ListMembershipsResponse
-	41, // 112: concord.core.v1.IdentityService.ListMembers:output_type -> concord.core.v1.ListMembersResponse
-	43, // 113: concord.core.v1.IdentityService.UpdateMemberRole:output_type -> concord.core.v1.UpdateMemberRoleResponse
-	45, // 114: concord.core.v1.IdentityService.RemoveMember:output_type -> concord.core.v1.RemoveMemberResponse
-	47, // 115: concord.core.v1.IdentityService.CreateInvitation:output_type -> concord.core.v1.CreateInvitationResponse
-	49, // 116: concord.core.v1.IdentityService.ListInvitations:output_type -> concord.core.v1.ListInvitationsResponse
-	51, // 117: concord.core.v1.IdentityService.RevokeInvitation:output_type -> concord.core.v1.RevokeInvitationResponse
-	53, // 118: concord.core.v1.IdentityService.AcceptInvitation:output_type -> concord.core.v1.AcceptInvitationResponse
-	89, // [89:119] is the sub-list for method output_type
-	59, // [59:89] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	0,  // 23: concord.core.v1.EraseAccountRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,  // 24: concord.core.v1.ChangePasswordResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,  // 25: concord.core.v1.RequestPasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 26: concord.core.v1.CompletePasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 27: concord.core.v1.EnrollTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 28: concord.core.v1.ConfirmTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,  // 29: concord.core.v1.ConfirmTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,  // 30: concord.core.v1.DisableTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,  // 31: concord.core.v1.DisableTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,  // 32: concord.core.v1.CreateOrganizationRequest.client:type_name -> concord.core.v1.ClientInfo
+	4,  // 33: concord.core.v1.CreateOrganizationResponse.membership:type_name -> concord.core.v1.Membership
+	4,  // 34: concord.core.v1.ListMembershipsResponse.memberships:type_name -> concord.core.v1.Membership
+	70, // 35: concord.core.v1.ListMembersRequest.page:type_name -> concord.core.v1.PageRequest
+	4,  // 36: concord.core.v1.ListMembersResponse.members:type_name -> concord.core.v1.Membership
+	71, // 37: concord.core.v1.ListMembersResponse.page:type_name -> concord.core.v1.PageResponse
+	0,  // 38: concord.core.v1.UpdateMemberRoleRequest.client:type_name -> concord.core.v1.ClientInfo
+	4,  // 39: concord.core.v1.UpdateMemberRoleResponse.membership:type_name -> concord.core.v1.Membership
+	0,  // 40: concord.core.v1.RemoveMemberRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 41: concord.core.v1.CreateInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
+	5,  // 42: concord.core.v1.CreateInvitationResponse.invitation:type_name -> concord.core.v1.Invitation
+	5,  // 43: concord.core.v1.ListInvitationsResponse.invitations:type_name -> concord.core.v1.Invitation
+	0,  // 44: concord.core.v1.RevokeInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 45: concord.core.v1.AcceptInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
+	4,  // 46: concord.core.v1.AcceptInvitationResponse.membership:type_name -> concord.core.v1.Membership
+	69, // 47: concord.core.v1.Passkey.create_time:type_name -> google.protobuf.Timestamp
+	69, // 48: concord.core.v1.Passkey.last_used_time:type_name -> google.protobuf.Timestamp
+	69, // 49: concord.core.v1.Passkey.clone_suspected_time:type_name -> google.protobuf.Timestamp
+	0,  // 50: concord.core.v1.BeginPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 51: concord.core.v1.FinishPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
+	56, // 52: concord.core.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> concord.core.v1.Passkey
+	3,  // 53: concord.core.v1.FinishPasskeyRegistrationResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,  // 54: concord.core.v1.BeginPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 55: concord.core.v1.FinishPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,  // 56: concord.core.v1.FinishPasskeyLoginResponse.session:type_name -> concord.core.v1.IssuedSession
+	56, // 57: concord.core.v1.ListPasskeysResponse.passkeys:type_name -> concord.core.v1.Passkey
+	0,  // 58: concord.core.v1.DeletePasskeyRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,  // 59: concord.core.v1.DeletePasskeyResponse.session:type_name -> concord.core.v1.IssuedSession
+	6,  // 60: concord.core.v1.IdentityService.SignUp:input_type -> concord.core.v1.SignUpRequest
+	8,  // 61: concord.core.v1.IdentityService.ResendVerification:input_type -> concord.core.v1.ResendVerificationRequest
+	10, // 62: concord.core.v1.IdentityService.VerifyEmail:input_type -> concord.core.v1.VerifyEmailRequest
+	12, // 63: concord.core.v1.IdentityService.Login:input_type -> concord.core.v1.LoginRequest
+	14, // 64: concord.core.v1.IdentityService.LoginMFA:input_type -> concord.core.v1.LoginMFARequest
+	16, // 65: concord.core.v1.IdentityService.GetSession:input_type -> concord.core.v1.GetSessionRequest
+	18, // 66: concord.core.v1.IdentityService.Logout:input_type -> concord.core.v1.LogoutRequest
+	20, // 67: concord.core.v1.IdentityService.ListSessions:input_type -> concord.core.v1.ListSessionsRequest
+	22, // 68: concord.core.v1.IdentityService.RevokeSession:input_type -> concord.core.v1.RevokeSessionRequest
+	24, // 69: concord.core.v1.IdentityService.ChangePassword:input_type -> concord.core.v1.ChangePasswordRequest
+	25, // 70: concord.core.v1.IdentityService.EraseAccount:input_type -> concord.core.v1.EraseAccountRequest
+	28, // 71: concord.core.v1.IdentityService.RequestPasswordReset:input_type -> concord.core.v1.RequestPasswordResetRequest
+	30, // 72: concord.core.v1.IdentityService.CompletePasswordReset:input_type -> concord.core.v1.CompletePasswordResetRequest
+	32, // 73: concord.core.v1.IdentityService.EnrollTOTP:input_type -> concord.core.v1.EnrollTOTPRequest
+	34, // 74: concord.core.v1.IdentityService.ConfirmTOTP:input_type -> concord.core.v1.ConfirmTOTPRequest
+	36, // 75: concord.core.v1.IdentityService.DisableTOTP:input_type -> concord.core.v1.DisableTOTPRequest
+	57, // 76: concord.core.v1.IdentityService.BeginPasskeyRegistration:input_type -> concord.core.v1.BeginPasskeyRegistrationRequest
+	59, // 77: concord.core.v1.IdentityService.FinishPasskeyRegistration:input_type -> concord.core.v1.FinishPasskeyRegistrationRequest
+	61, // 78: concord.core.v1.IdentityService.BeginPasskeyLogin:input_type -> concord.core.v1.BeginPasskeyLoginRequest
+	63, // 79: concord.core.v1.IdentityService.FinishPasskeyLogin:input_type -> concord.core.v1.FinishPasskeyLoginRequest
+	65, // 80: concord.core.v1.IdentityService.ListPasskeys:input_type -> concord.core.v1.ListPasskeysRequest
+	67, // 81: concord.core.v1.IdentityService.DeletePasskey:input_type -> concord.core.v1.DeletePasskeyRequest
+	38, // 82: concord.core.v1.IdentityService.CreateOrganization:input_type -> concord.core.v1.CreateOrganizationRequest
+	40, // 83: concord.core.v1.IdentityService.ListMemberships:input_type -> concord.core.v1.ListMembershipsRequest
+	42, // 84: concord.core.v1.IdentityService.ListMembers:input_type -> concord.core.v1.ListMembersRequest
+	44, // 85: concord.core.v1.IdentityService.UpdateMemberRole:input_type -> concord.core.v1.UpdateMemberRoleRequest
+	46, // 86: concord.core.v1.IdentityService.RemoveMember:input_type -> concord.core.v1.RemoveMemberRequest
+	48, // 87: concord.core.v1.IdentityService.CreateInvitation:input_type -> concord.core.v1.CreateInvitationRequest
+	50, // 88: concord.core.v1.IdentityService.ListInvitations:input_type -> concord.core.v1.ListInvitationsRequest
+	52, // 89: concord.core.v1.IdentityService.RevokeInvitation:input_type -> concord.core.v1.RevokeInvitationRequest
+	54, // 90: concord.core.v1.IdentityService.AcceptInvitation:input_type -> concord.core.v1.AcceptInvitationRequest
+	7,  // 91: concord.core.v1.IdentityService.SignUp:output_type -> concord.core.v1.SignUpResponse
+	9,  // 92: concord.core.v1.IdentityService.ResendVerification:output_type -> concord.core.v1.ResendVerificationResponse
+	11, // 93: concord.core.v1.IdentityService.VerifyEmail:output_type -> concord.core.v1.VerifyEmailResponse
+	13, // 94: concord.core.v1.IdentityService.Login:output_type -> concord.core.v1.LoginResponse
+	15, // 95: concord.core.v1.IdentityService.LoginMFA:output_type -> concord.core.v1.LoginMFAResponse
+	17, // 96: concord.core.v1.IdentityService.GetSession:output_type -> concord.core.v1.GetSessionResponse
+	19, // 97: concord.core.v1.IdentityService.Logout:output_type -> concord.core.v1.LogoutResponse
+	21, // 98: concord.core.v1.IdentityService.ListSessions:output_type -> concord.core.v1.ListSessionsResponse
+	23, // 99: concord.core.v1.IdentityService.RevokeSession:output_type -> concord.core.v1.RevokeSessionResponse
+	27, // 100: concord.core.v1.IdentityService.ChangePassword:output_type -> concord.core.v1.ChangePasswordResponse
+	26, // 101: concord.core.v1.IdentityService.EraseAccount:output_type -> concord.core.v1.EraseAccountResponse
+	29, // 102: concord.core.v1.IdentityService.RequestPasswordReset:output_type -> concord.core.v1.RequestPasswordResetResponse
+	31, // 103: concord.core.v1.IdentityService.CompletePasswordReset:output_type -> concord.core.v1.CompletePasswordResetResponse
+	33, // 104: concord.core.v1.IdentityService.EnrollTOTP:output_type -> concord.core.v1.EnrollTOTPResponse
+	35, // 105: concord.core.v1.IdentityService.ConfirmTOTP:output_type -> concord.core.v1.ConfirmTOTPResponse
+	37, // 106: concord.core.v1.IdentityService.DisableTOTP:output_type -> concord.core.v1.DisableTOTPResponse
+	58, // 107: concord.core.v1.IdentityService.BeginPasskeyRegistration:output_type -> concord.core.v1.BeginPasskeyRegistrationResponse
+	60, // 108: concord.core.v1.IdentityService.FinishPasskeyRegistration:output_type -> concord.core.v1.FinishPasskeyRegistrationResponse
+	62, // 109: concord.core.v1.IdentityService.BeginPasskeyLogin:output_type -> concord.core.v1.BeginPasskeyLoginResponse
+	64, // 110: concord.core.v1.IdentityService.FinishPasskeyLogin:output_type -> concord.core.v1.FinishPasskeyLoginResponse
+	66, // 111: concord.core.v1.IdentityService.ListPasskeys:output_type -> concord.core.v1.ListPasskeysResponse
+	68, // 112: concord.core.v1.IdentityService.DeletePasskey:output_type -> concord.core.v1.DeletePasskeyResponse
+	39, // 113: concord.core.v1.IdentityService.CreateOrganization:output_type -> concord.core.v1.CreateOrganizationResponse
+	41, // 114: concord.core.v1.IdentityService.ListMemberships:output_type -> concord.core.v1.ListMembershipsResponse
+	43, // 115: concord.core.v1.IdentityService.ListMembers:output_type -> concord.core.v1.ListMembersResponse
+	45, // 116: concord.core.v1.IdentityService.UpdateMemberRole:output_type -> concord.core.v1.UpdateMemberRoleResponse
+	47, // 117: concord.core.v1.IdentityService.RemoveMember:output_type -> concord.core.v1.RemoveMemberResponse
+	49, // 118: concord.core.v1.IdentityService.CreateInvitation:output_type -> concord.core.v1.CreateInvitationResponse
+	51, // 119: concord.core.v1.IdentityService.ListInvitations:output_type -> concord.core.v1.ListInvitationsResponse
+	53, // 120: concord.core.v1.IdentityService.RevokeInvitation:output_type -> concord.core.v1.RevokeInvitationResponse
+	55, // 121: concord.core.v1.IdentityService.AcceptInvitation:output_type -> concord.core.v1.AcceptInvitationResponse
+	91, // [91:122] is the sub-list for method output_type
+	60, // [60:91] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_identity_proto_init() }
@@ -4524,7 +4646,7 @@ func file_concord_core_v1_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_identity_proto_rawDesc), len(file_concord_core_v1_identity_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   67,
+			NumMessages:   69,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

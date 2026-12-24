@@ -425,7 +425,7 @@ func TestIdentCrossTenant(t *testing.T) {
 	// The actor of an audit event is always the caller's own organization.
 	_, err = stack.audit.RecordEvent(ctx, identAuthed(stack.adminB, &corev1.RecordEventRequest{Action: "test.call"}))
 	require.NoError(t, err)
-	evA, err := stack.store.Stores().Audit.ListAudit(ctx, stack.orgA, model.PageRequest{Size: 100})
+	evA, err := stack.store.Stores().Audit.ListAudit(ctx, stack.orgA, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	for i := range evA.Items {
 		assert.NotEqual(t, "test.call", evA.Items[i].Action)

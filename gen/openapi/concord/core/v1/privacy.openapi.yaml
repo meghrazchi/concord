@@ -1,0 +1,505 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.PrivacyService/CreateExport:
+    post:
+      tags:
+        - concord.core.v1.PrivacyService
+      summary: CreateExport
+      description: |-
+        CreateExport queues an export. While one of the same subject is pending
+         it is returned instead. Errors: PERMISSION_DENIED; INVALID_ARGUMENT.
+      operationId: concord.core.v1.PrivacyService.CreateExport
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateExportRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateExportResponse'
+  /concord.core.v1.PrivacyService/DownloadExport:
+    post:
+      tags:
+        - concord.core.v1.PrivacyService
+      summary: DownloadExport
+      description: |-
+        DownloadExport returns the archive of a completed export. The download is
+         audited. Errors: NOT_FOUND (also once expired); PERMISSION_DENIED;
+         ALREADY_EXISTS (CONFLICT) while the export is not completed.
+      operationId: concord.core.v1.PrivacyService.DownloadExport
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DownloadExportRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DownloadExportResponse'
+  /concord.core.v1.PrivacyService/GetExport:
+    post:
+      tags:
+        - concord.core.v1.PrivacyService
+      summary: GetExport
+      description: 'GetExport returns one export. Errors: NOT_FOUND; PERMISSION_DENIED.'
+      operationId: concord.core.v1.PrivacyService.GetExport
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetExportRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetExportResponse'
+  /concord.core.v1.PrivacyService/ListExports:
+    post:
+      tags:
+        - concord.core.v1.PrivacyService
+      summary: ListExports
+      description: ListExports lists the exports the caller may see, newest first.
+      operationId: concord.core.v1.PrivacyService.ListExports
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListExportsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListExportsResponse'
+components:
+  schemas:
+    concord.core.v1.CreateExportRequest:
+      type: object
+      properties:
+        subject:
+          type: string
+          title: subject
+          description: '"organization" or "user" (the caller).'
+      title: CreateExportRequest
+      additionalProperties: false
+      description: CreateExportRequest names whose data to export.
+    concord.core.v1.CreateExportResponse:
+      type: object
+      properties:
+        export:
+          title: export
+          description: Export.
+          $ref: '#/components/schemas/concord.core.v1.PrivacyExport'
+      title: CreateExportResponse
+      additionalProperties: false
+      description: CreateExportResponse holds the queued export.
+    concord.core.v1.DownloadExportRequest:
+      type: object
+      properties:
+        exportId:
+          type: string
+          title: export_id
+          description: Export ID.
+      title: DownloadExportRequest
+      additionalProperties: false
+      description: DownloadExportRequest names a completed export.
+    concord.core.v1.DownloadExportResponse:
+      type: object
+      properties:
+        content:
+          type: string
+          title: content
+          format: byte
+          description: Archive bytes.
+        fileName:
+          type: string
+          title: file_name
+          description: Suggested file name.
+      title: DownloadExportResponse
+      additionalProperties: false
+      description: DownloadExportResponse holds the ZIP archive.
+    concord.core.v1.GetExportRequest:
+      type: object
+      properties:
+        exportId:
+          type: string
+          title: export_id
+          description: Export ID.
+      title: GetExportRequest
+      additionalProperties: false
+      description: GetExportRequest names an export.
+    concord.core.v1.GetExportResponse:
+      type: object
+      properties:
+        export:
+          title: export
+          description: Export.
+          $ref: '#/components/schemas/concord.core.v1.PrivacyExport'
+      title: GetExportResponse
+      additionalProperties: false
+      description: GetExportResponse holds the export.
+    concord.core.v1.ListExportsRequest:
+      type: object
+      properties:
+        page:
+          title: page
+          description: Page size and token.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListExportsRequest
+      additionalProperties: false
+      description: ListExportsRequest pages through the exports.
+    concord.core.v1.ListExportsResponse:
+      type: object
+      properties:
+        exports:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.PrivacyExport'
+          title: exports
+          description: Exports, newest first.
+        page:
+          title: page
+          description: Token of the next page.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListExportsResponse
+      additionalProperties: false
+      description: ListExportsResponse is one page of exports.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.PrivacyExport:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Export ID ("pex_...").
+        subject:
+          type: string
+          title: subject
+          description: '"organization" or "user".'
+        status:
+          type: string
+          title: status
+          description: '"pending", "completed", "failed" or "expired".'
+        sizeBytes:
+          type:
+            - integer
+            - string
+          title: size_bytes
+          format: int64
+          description: Archive size in bytes once completed.
+        failureCode:
+          type: string
+          title: failure_code
+          description: '"too_large" or "internal" for a failed export.'
+        createTime:
+          title: create_time
+          description: When it was requested.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        completeTime:
+          title: complete_time
+          description: When it finished.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expireTime:
+          title: expire_time
+          description: When the archive is deleted.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: PrivacyExport
+      additionalProperties: false
+      description: PrivacyExport describes one export job.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A ProtoJSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a ProtoJSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.PrivacyService
+    description: |-
+      PrivacyService exports the data of an organization or of a console user
+       (docs/COMPLIANCE.md section 2). An export is built asynchronously into a
+       ZIP archive of JSON files that can be downloaded for 24 hours.
+
+       An organization export needs the privacy:export scope. A user export is for
+       console sessions only: a member exports their own account, and nobody
+       else can see or download it. Erasure is not here: an organization is erased
+       by deleting it (OrganizationService) and an account with
+       IdentityService.EraseAccount, both confirmed by a person.

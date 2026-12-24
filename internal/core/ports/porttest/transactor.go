@@ -92,7 +92,7 @@ func assertSendWritten(t *testing.T, stores ports.Stores, fixture txFixture, m m
 	assert.Equal(t, want, recipient(t, got, "ana@example.org").Status == model.RecipientDelivered, "recipient status")
 	_, err = stores.Suppressions.FindSuppression(ctx, fixture.org.ID, "tx@example.org", model.StreamAll)
 	assert.Equal(t, want, err == nil, "suppression")
-	audit, err := stores.Audit.ListAudit(ctx, fixture.org.ID, model.PageRequest{})
+	audit, err := stores.Audit.ListAudit(ctx, fixture.org.ID, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, want, len(audit.Items) == 1, "audit event")
 	cred, err := stores.Credentials.GetCredential(ctx, fixture.org.ID, fixture.cred.ID)

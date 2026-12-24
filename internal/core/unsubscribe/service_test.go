@@ -134,7 +134,7 @@ func TestUnsubscribeRecordsOnce(t *testing.T) {
 	require.Len(t, evs, 1)
 	assert.Equal(t, model.EventUnsubscribed, evs[0].Type)
 	assert.Equal(t, "bo@example.org", evs[0].Recipient)
-	auditPage, err := fixture.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
+	auditPage, err := fixture.store.ListAudit(ctx, orgA, model.AuditFilter{}, model.PageRequest{Size: 10})
 	require.NoError(t, err)
 	require.Len(t, auditPage.Items, 1)
 	assert.Equal(t, unsubscribe.ActionUnsubscribe, auditPage.Items[0].Action)
@@ -146,7 +146,7 @@ func TestUnsubscribeRecordsOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, already)
 	assert.Len(t, fixture.events(t), 1)
-	auditPage, err = fixture.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
+	auditPage, err = fixture.store.ListAudit(ctx, orgA, model.AuditFilter{}, model.PageRequest{Size: 10})
 	require.NoError(t, err)
 	assert.Len(t, auditPage.Items, 1)
 

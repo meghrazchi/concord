@@ -67,7 +67,7 @@ func TestPutMailboxShareAuditsChangesOnly(t *testing.T) {
 	t.Parallel()
 	env := newSharesFixture(t)
 	count := func() int {
-		events, err := env.mem.Stores().Audit.ListAudit(t.Context(), env.orgA, model.PageRequest{Size: 100})
+		events, err := env.mem.Stores().Audit.ListAudit(t.Context(), env.orgA, model.AuditFilter{}, model.PageRequest{Size: 100})
 		require.NoError(t, err)
 		n := 0
 		for _, e := range events.Items {

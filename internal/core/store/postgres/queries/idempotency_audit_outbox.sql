@@ -44,9 +44,25 @@ SELECT id, org_id, actor_type, actor_id, action, tool_name, args_sha256, result_
        request_id, occurred_at
 FROM audit_logs
 WHERE org_id = @org_id
+  AND (@actor_type::text = '' OR actor_type = @actor_type::text)
+  AND (@actor_id::text = '' OR actor_id = @actor_id::text)
+  AND (@action::text = '' OR action = @action::text
+       OR (right(@action::text, 1) = '.' AND starts_with(action, @action::text)))
+  AND occurred_at >= @occurred_from::timestamptz AND occurred_at < @occurred_to::timestamptz
   AND (occurred_at, id) < (@before_occurred_at::timestamptz, @before_id::uuid)
 ORDER BY occurred_at DESC, id DESC
 LIMIT @row_limit;
+
+-- name: ListPlatformAudit :many
+-- Cross-tenant through the SECURITY DEFINER function (the staff audit view).
+SELECT id, org_id, actor_type, actor_id, action, tool_name, args_sha256, result_reason, duration_ns,
+       request_id, occurred_at
+FROM concord_list_platform_audit(
+    sqlc.narg('org_id')::uuid, @actor_type::text, @actor_id::text, @action::text,
+    @occurred_from::timestamptz, @occurred_to::timestamptz,
+    @before_occurred_at::timestamptz, @before_id::uuid, @row_limit::bigint)
+ORDER BY occurred_at DESC, id DESC
+LIMIT @row_limit::bigint;
 
 -- name: EnqueueOutbox :exec
 INSERT INTO outbox_messages (message_id, org_id, stream, nats_subject, nats_msg_id, created_at)

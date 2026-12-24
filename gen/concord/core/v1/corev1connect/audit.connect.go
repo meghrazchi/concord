@@ -33,6 +33,8 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// AuditServiceListEventsProcedure is the fully-qualified name of the AuditService's ListEvents RPC.
+	AuditServiceListEventsProcedure = "/concord.core.v1.AuditService/ListEvents"
 	// AuditServiceRecordEventProcedure is the fully-qualified name of the AuditService's RecordEvent
 	// RPC.
 	AuditServiceRecordEventProcedure = "/concord.core.v1.AuditService/RecordEvent"
@@ -40,6 +42,11 @@ const (
 
 // AuditServiceClient is a client for the concord.core.v1.AuditService service.
 type AuditServiceClient interface {
+	// ListEvents returns the organization's audit events that match the
+	// filters, newest first, including staff access and staff overrides.
+	// Errors: PERMISSION_DENIED without audit:read; INVALID_ARGUMENT for a
+	// bad filter or page token.
+	ListEvents(context.Context, *connect.Request[v1.ListEventsRequest]) (*connect.Response[v1.ListEventsResponse], error)
 	// RecordEvent appends one audit event. Recording the same idempotency_key
 	// twice stores one event.
 	RecordEvent(context.Context, *connect.Request[v1.RecordEventRequest]) (*connect.Response[v1.RecordEventResponse], error)
@@ -56,6 +63,13 @@ func NewAuditServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 	baseURL = strings.TrimRight(baseURL, "/")
 	auditServiceMethods := v1.File_concord_core_v1_audit_proto.Services().ByName("AuditService").Methods()
 	return &auditServiceClient{
+		listEvents: connect.NewClient[v1.ListEventsRequest, v1.ListEventsResponse](
+			httpClient,
+			baseURL+AuditServiceListEventsProcedure,
+			connect.WithSchema(auditServiceMethods.ByName("ListEvents")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		recordEvent: connect.NewClient[v1.RecordEventRequest, v1.RecordEventResponse](
 			httpClient,
 			baseURL+AuditServiceRecordEventProcedure,
@@ -67,7 +81,13 @@ func NewAuditServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 
 // auditServiceClient implements AuditServiceClient.
 type auditServiceClient struct {
+	listEvents  *connect.Client[v1.ListEventsRequest, v1.ListEventsResponse]
 	recordEvent *connect.Client[v1.RecordEventRequest, v1.RecordEventResponse]
+}
+
+// ListEvents calls concord.core.v1.AuditService.ListEvents.
+func (c *auditServiceClient) ListEvents(ctx context.Context, req *connect.Request[v1.ListEventsRequest]) (*connect.Response[v1.ListEventsResponse], error) {
+	return c.listEvents.CallUnary(ctx, req)
 }
 
 // RecordEvent calls concord.core.v1.AuditService.RecordEvent.
@@ -77,6 +97,11 @@ func (c *auditServiceClient) RecordEvent(ctx context.Context, req *connect.Reque
 
 // AuditServiceHandler is an implementation of the concord.core.v1.AuditService service.
 type AuditServiceHandler interface {
+	// ListEvents returns the organization's audit events that match the
+	// filters, newest first, including staff access and staff overrides.
+	// Errors: PERMISSION_DENIED without audit:read; INVALID_ARGUMENT for a
+	// bad filter or page token.
+	ListEvents(context.Context, *connect.Request[v1.ListEventsRequest]) (*connect.Response[v1.ListEventsResponse], error)
 	// RecordEvent appends one audit event. Recording the same idempotency_key
 	// twice stores one event.
 	RecordEvent(context.Context, *connect.Request[v1.RecordEventRequest]) (*connect.Response[v1.RecordEventResponse], error)
@@ -89,6 +114,13 @@ type AuditServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewAuditServiceHandler(svc AuditServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	auditServiceMethods := v1.File_concord_core_v1_audit_proto.Services().ByName("AuditService").Methods()
+	auditServiceListEventsHandler := connect.NewUnaryHandler(
+		AuditServiceListEventsProcedure,
+		svc.ListEvents,
+		connect.WithSchema(auditServiceMethods.ByName("ListEvents")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	auditServiceRecordEventHandler := connect.NewUnaryHandler(
 		AuditServiceRecordEventProcedure,
 		svc.RecordEvent,
@@ -97,6 +129,8 @@ func NewAuditServiceHandler(svc AuditServiceHandler, opts ...connect.HandlerOpti
 	)
 	return "/concord.core.v1.AuditService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case AuditServiceListEventsProcedure:
+			auditServiceListEventsHandler.ServeHTTP(w, r)
 		case AuditServiceRecordEventProcedure:
 			auditServiceRecordEventHandler.ServeHTTP(w, r)
 		default:
@@ -107,6 +141,10 @@ func NewAuditServiceHandler(svc AuditServiceHandler, opts ...connect.HandlerOpti
 
 // UnimplementedAuditServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAuditServiceHandler struct{}
+
+func (UnimplementedAuditServiceHandler) ListEvents(context.Context, *connect.Request[v1.ListEventsRequest]) (*connect.Response[v1.ListEventsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AuditService.ListEvents is not implemented"))
+}
 
 func (UnimplementedAuditServiceHandler) RecordEvent(context.Context, *connect.Request[v1.RecordEventRequest]) (*connect.Response[v1.RecordEventResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.AuditService.RecordEvent is not implemented"))

@@ -159,7 +159,7 @@ func (f *fixture) create(p model.Principal, in CreateInput) Created {
 }
 
 func (f *fixture) auditActions(org model.OrgID) []string {
-	page, err := f.stores.Audit.ListAudit(f.t.Context(), org, model.PageRequest{Size: model.MaxPageSize})
+	page, err := f.stores.Audit.ListAudit(f.t.Context(), org, model.AuditFilter{}, model.PageRequest{Size: model.MaxPageSize})
 	require.NoError(f.t, err)
 	out := make([]string, 0, len(page.Items))
 	for i := range page.Items {

@@ -76,6 +76,7 @@ func Catalog(core Core) []Tool {
 		settingsGet(core.Settings),
 		settingsUpdate(core.Settings),
 		creditsGet(core.Credits),
+		auditList(core.Audit),
 	}
 }
 

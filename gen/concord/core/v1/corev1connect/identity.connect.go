@@ -60,6 +60,9 @@ const (
 	// IdentityServiceChangePasswordProcedure is the fully-qualified name of the IdentityService's
 	// ChangePassword RPC.
 	IdentityServiceChangePasswordProcedure = "/concord.core.v1.IdentityService/ChangePassword"
+	// IdentityServiceEraseAccountProcedure is the fully-qualified name of the IdentityService's
+	// EraseAccount RPC.
+	IdentityServiceEraseAccountProcedure = "/concord.core.v1.IdentityService/EraseAccount"
 	// IdentityServiceRequestPasswordResetProcedure is the fully-qualified name of the IdentityService's
 	// RequestPasswordReset RPC.
 	IdentityServiceRequestPasswordResetProcedure = "/concord.core.v1.IdentityService/RequestPasswordReset"
@@ -150,6 +153,12 @@ type IdentityServiceClient interface {
 	// ChangePassword sets a new password; every session ends and a new one is
 	// returned.
 	ChangePassword(context.Context, *connect.Request[v1.ChangePasswordRequest]) (*connect.Response[v1.ChangePasswordResponse], error)
+	// EraseAccount erases the caller's own account after they repeat their
+	// address and password (docs/COMPLIANCE.md section 2). Errors:
+	// INVALID_ARGUMENT when the address does not match; UNAUTHENTICATED for a
+	// wrong password or session; ALREADY_EXISTS (CONFLICT) while the caller is
+	// the only owner of an organization.
+	EraseAccount(context.Context, *connect.Request[v1.EraseAccountRequest]) (*connect.Response[v1.EraseAccountResponse], error)
 	// RequestPasswordReset e-mails a reset link when the address has an
 	// account.
 	RequestPasswordReset(context.Context, *connect.Request[v1.RequestPasswordResetRequest]) (*connect.Response[v1.RequestPasswordResetResponse], error)
@@ -268,6 +277,12 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			httpClient,
 			baseURL+IdentityServiceChangePasswordProcedure,
 			connect.WithSchema(identityServiceMethods.ByName("ChangePassword")),
+			connect.WithClientOptions(opts...),
+		),
+		eraseAccount: connect.NewClient[v1.EraseAccountRequest, v1.EraseAccountResponse](
+			httpClient,
+			baseURL+IdentityServiceEraseAccountProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("EraseAccount")),
 			connect.WithClientOptions(opts...),
 		),
 		requestPasswordReset: connect.NewClient[v1.RequestPasswordResetRequest, v1.RequestPasswordResetResponse](
@@ -405,6 +420,7 @@ type identityServiceClient struct {
 	listSessions              *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
 	revokeSession             *connect.Client[v1.RevokeSessionRequest, v1.RevokeSessionResponse]
 	changePassword            *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
+	eraseAccount              *connect.Client[v1.EraseAccountRequest, v1.EraseAccountResponse]
 	requestPasswordReset      *connect.Client[v1.RequestPasswordResetRequest, v1.RequestPasswordResetResponse]
 	completePasswordReset     *connect.Client[v1.CompletePasswordResetRequest, v1.CompletePasswordResetResponse]
 	enrollTOTP                *connect.Client[v1.EnrollTOTPRequest, v1.EnrollTOTPResponse]
@@ -475,6 +491,11 @@ func (c *identityServiceClient) RevokeSession(ctx context.Context, req *connect.
 // ChangePassword calls concord.core.v1.IdentityService.ChangePassword.
 func (c *identityServiceClient) ChangePassword(ctx context.Context, req *connect.Request[v1.ChangePasswordRequest]) (*connect.Response[v1.ChangePasswordResponse], error) {
 	return c.changePassword.CallUnary(ctx, req)
+}
+
+// EraseAccount calls concord.core.v1.IdentityService.EraseAccount.
+func (c *identityServiceClient) EraseAccount(ctx context.Context, req *connect.Request[v1.EraseAccountRequest]) (*connect.Response[v1.EraseAccountResponse], error) {
+	return c.eraseAccount.CallUnary(ctx, req)
 }
 
 // RequestPasswordReset calls concord.core.v1.IdentityService.RequestPasswordReset.
@@ -605,6 +626,12 @@ type IdentityServiceHandler interface {
 	// ChangePassword sets a new password; every session ends and a new one is
 	// returned.
 	ChangePassword(context.Context, *connect.Request[v1.ChangePasswordRequest]) (*connect.Response[v1.ChangePasswordResponse], error)
+	// EraseAccount erases the caller's own account after they repeat their
+	// address and password (docs/COMPLIANCE.md section 2). Errors:
+	// INVALID_ARGUMENT when the address does not match; UNAUTHENTICATED for a
+	// wrong password or session; ALREADY_EXISTS (CONFLICT) while the caller is
+	// the only owner of an organization.
+	EraseAccount(context.Context, *connect.Request[v1.EraseAccountRequest]) (*connect.Response[v1.EraseAccountResponse], error)
 	// RequestPasswordReset e-mails a reset link when the address has an
 	// account.
 	RequestPasswordReset(context.Context, *connect.Request[v1.RequestPasswordResetRequest]) (*connect.Response[v1.RequestPasswordResetResponse], error)
@@ -719,6 +746,12 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 		IdentityServiceChangePasswordProcedure,
 		svc.ChangePassword,
 		connect.WithSchema(identityServiceMethods.ByName("ChangePassword")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceEraseAccountHandler := connect.NewUnaryHandler(
+		IdentityServiceEraseAccountProcedure,
+		svc.EraseAccount,
+		connect.WithSchema(identityServiceMethods.ByName("EraseAccount")),
 		connect.WithHandlerOptions(opts...),
 	)
 	identityServiceRequestPasswordResetHandler := connect.NewUnaryHandler(
@@ -863,6 +896,8 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 			identityServiceRevokeSessionHandler.ServeHTTP(w, r)
 		case IdentityServiceChangePasswordProcedure:
 			identityServiceChangePasswordHandler.ServeHTTP(w, r)
+		case IdentityServiceEraseAccountProcedure:
+			identityServiceEraseAccountHandler.ServeHTTP(w, r)
 		case IdentityServiceRequestPasswordResetProcedure:
 			identityServiceRequestPasswordResetHandler.ServeHTTP(w, r)
 		case IdentityServiceCompletePasswordResetProcedure:
@@ -950,6 +985,10 @@ func (UnimplementedIdentityServiceHandler) RevokeSession(context.Context, *conne
 
 func (UnimplementedIdentityServiceHandler) ChangePassword(context.Context, *connect.Request[v1.ChangePasswordRequest]) (*connect.Response[v1.ChangePasswordResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.ChangePassword is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) EraseAccount(context.Context, *connect.Request[v1.EraseAccountRequest]) (*connect.Response[v1.EraseAccountResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.EraseAccount is not implemented"))
 }
 
 func (UnimplementedIdentityServiceHandler) RequestPasswordReset(context.Context, *connect.Request[v1.RequestPasswordResetRequest]) (*connect.Response[v1.RequestPasswordResetResponse], error) {

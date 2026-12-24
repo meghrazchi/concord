@@ -120,6 +120,10 @@ var toolRequests = map[string]toolRequest{
 	"contacts.get":   {message: &corev1.GetContactRequest{}},
 	"contacts.list":  {message: &corev1.ListContactsRequest{}, renamed: listArguments},
 	"audiences.list": {message: &corev1.ListAudiencesRequest{}, renamed: listArguments},
+	"audit.list": {message: &corev1.ListEventsRequest{}, renamed: map[string]string{
+		"actor_type": "filter.actor_type", "actor_id": "filter.actor_id", "action": "filter.action",
+		"from": "filter.from_time", "to": "filter.to_time", "limit": "page.page_size", "cursor": "page.page_token",
+	}},
 	"inbox.create_alias": {
 		message: &corev1.CreateAliasRequest{}, renamed: domainArgument,
 		toolOnly: map[string]string{"confirm": reasonConfirm},
@@ -243,6 +247,9 @@ func fieldProblems(argument string, node schemaNode, field protoreflect.FieldDes
 			problems = append(problems, scalarProblems(argument+"[]", *node.Items, field)...)
 		}
 		return problems
+	case field.Kind() == protoreflect.MessageKind && field.Message().FullName() == "google.protobuf.Timestamp":
+		// protojson writes a Timestamp as an RFC 3339 string.
+		return expectType(argument, node, "string")
 	case field.Kind() == protoreflect.MessageKind:
 		return expectType(argument, node, "object")
 	}

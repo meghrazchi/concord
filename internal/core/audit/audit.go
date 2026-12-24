@@ -195,12 +195,16 @@ type Deps struct {
 	IDs ports.IDGenerator
 	// Clock is the time source.
 	Clock ports.Clock
+	// Events reads the log for ListEvents and ListPlatformEvents; without
+	// it both are ErrUnavailable.
+	Events ports.AuditStore
 }
 
 // Service implements AuditService.RecordEvent.
 type Service struct {
 	recorder *Recorder
 	once     Idempotent
+	events   ports.AuditStore
 }
 
 // NewService returns the audit service.
@@ -210,6 +214,7 @@ func NewService(d Deps) (*Service, error) {
 	}
 	return &Service{
 		recorder: NewRecorder(d.IDs, d.Clock),
+		events:   d.Events,
 		once:     Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock},
 	}, nil
 }
@@ -249,4 +254,42 @@ func (s *Service) RecordEvent(ctx context.Context, p model.Principal, in RecordI
 		return "", err
 	}
 	return model.AuditEventID(out.ResourceID), nil
+}
+
+// ListEvents returns the principal's organization's events that match filter,
+// newest first. It needs audit:read.
+func (s *Service) ListEvents(ctx context.Context, principal model.Principal, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	switch {
+	case principal.OrgID == "":
+		return model.Page[model.AuditEvent]{}, model.ErrUnauthenticated
+	case !principal.HasScope(model.ScopeAuditRead):
+		return model.Page[model.AuditEvent]{}, model.ErrPermissionDenied
+	case s.events == nil:
+		return model.Page[model.AuditEvent]{}, model.ErrUnavailable
+	}
+	if err := filter.Validate(); err != nil {
+		return model.Page[model.AuditEvent]{}, fmt.Errorf("audit: %w", err)
+	}
+	events, err := s.events.ListAudit(ctx, principal.OrgID, filter, page)
+	if err != nil {
+		return model.Page[model.AuditEvent]{}, fmt.Errorf("audit: list: %w", err)
+	}
+	return events, nil
+}
+
+// ListPlatformEvents returns events across organizations, or of
+// filter.OrgID, for the staff audit view. The caller has established that the
+// request comes from platform staff.
+func (s *Service) ListPlatformEvents(ctx context.Context, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	if s.events == nil {
+		return model.Page[model.AuditEvent]{}, model.ErrUnavailable
+	}
+	if err := filter.Validate(); err != nil {
+		return model.Page[model.AuditEvent]{}, fmt.Errorf("audit: %w", err)
+	}
+	events, err := s.events.ListPlatformAudit(ctx, filter, page)
+	if err != nil {
+		return model.Page[model.AuditEvent]{}, fmt.Errorf("audit: list platform: %w", err)
+	}
+	return events, nil
 }

@@ -28,7 +28,7 @@ func (fix *fixture) bindCredential(org model.OrgID, keyID string, domainID model
 
 func (fix *fixture) auditActions(org model.OrgID) []string {
 	fix.t.Helper()
-	page, err := fix.stores.Audit.ListAudit(fix.t.Context(), org, model.PageRequest{Size: 100})
+	page, err := fix.stores.Audit.ListAudit(fix.t.Context(), org, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(fix.t, err)
 	actions := make([]string, 0, len(page.Items))
 	for i := range page.Items {

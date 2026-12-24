@@ -249,6 +249,7 @@ var operations = []struct {
 }{
 	{"settings.get", "GET", "/organizations/org_a/settings?key=sending.daily_quota", "", []string{"support", "abuse", "sre", "admin"}, "GetOrganizationSettings"},
 	{"credits.ledger", "GET", "/organizations/org_a/credits?page_size=10", "", []string{"support", "abuse", "sre", "admin"}, "ListOrganizationCreditLedger"},
+	{"audit.list", "GET", "/audit?action=org.&from=2026-12-01T00:00:00Z", "", []string{"sre", "admin"}, "ListAuditEvents"},
 	{"settings.override", "PUT", "/organizations/org_a/settings/sending.daily_quota/override", `{"value":500,"reason":"Raised for launch","ticket":"SUP-1"}`, []string{"admin"}, "SetSettingOverride"},
 	{"settings.clear_override", "POST", "/organizations/org_a/settings/sending.daily_quota/override/clear", `{"reason":"Launch over","ticket":"SUP-1"}`, []string{"admin"}, "ClearSettingOverride"},
 	{"platform_settings.set", "PUT", "/platform/settings/sending.daily_quota", `{"value":100,"reason":"New default","ticket":"OPS-2"}`, []string{"admin"}, "SetPlatformSetting"},

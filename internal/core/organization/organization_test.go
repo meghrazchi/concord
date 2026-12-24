@@ -92,7 +92,7 @@ func uuid7(t *testing.T) model.UUID {
 // actions returns the audit actions of org, newest first.
 func (fix *fixture) actions(t *testing.T, org model.OrgID) []string {
 	t.Helper()
-	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org, model.PageRequest{Size: 100})
+	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	out := make([]string, 0, len(page.Items))
 	for i := range page.Items {
@@ -205,7 +205,7 @@ func TestSuspendResumeIsAuditedByTheServiceAndInvalidates(t *testing.T) {
 	assert.Equal(t, []string{organization.ActionResume, organization.ActionSuspendPrefix + "abuse"}, fix.actions(t, fix.org))
 	assert.Equal(t, []model.OrgID{fix.org, fix.org}, fix.inval.seen())
 
-	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), fix.org, model.PageRequest{Size: 10})
+	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), fix.org, model.AuditFilter{}, model.PageRequest{Size: 10})
 	require.NoError(t, err)
 	assert.Equal(t, model.ActorSystem, page.Items[0].ActorType)
 	assert.Equal(t, "admin", page.Items[0].ActorID)

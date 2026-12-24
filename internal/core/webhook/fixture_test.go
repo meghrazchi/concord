@@ -134,7 +134,7 @@ func (f *fixture) deliveries(org model.OrgID, id model.WebhookEndpointID) []mode
 
 func (f *fixture) auditActions(org model.OrgID) []string {
 	f.t.Helper()
-	page, err := f.stores.Audit.ListAudit(f.t.Context(), org, model.PageRequest{Size: 100})
+	page, err := f.stores.Audit.ListAudit(f.t.Context(), org, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(f.t, err)
 	out := make([]string, 0, len(page.Items))
 	for i := range page.Items {

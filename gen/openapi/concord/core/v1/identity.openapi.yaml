@@ -408,6 +408,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.EnrollTOTPResponse'
+  /concord.core.v1.IdentityService/EraseAccount:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: EraseAccount
+      description: |-
+        EraseAccount erases the caller's own account after they repeat their
+         address and password (docs/COMPLIANCE.md section 2). Errors:
+         INVALID_ARGUMENT when the address does not match; UNAUTHENTICATED for a
+         wrong password or session; ALREADY_EXISTS (CONFLICT) while the caller is
+         the only owner of an organization.
+      operationId: concord.core.v1.IdentityService.EraseAccount
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.EraseAccountRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.EraseAccountResponse'
   /concord.core.v1.IdentityService/FinishPasskeyLogin:
     post:
       tags:
@@ -1492,6 +1533,33 @@ components:
       title: EnrollTOTPResponse
       additionalProperties: false
       description: EnrollTOTPResponse holds the secret, shown once.
+    concord.core.v1.EraseAccountRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        confirmEmail:
+          type: string
+          title: confirm_email
+          description: The account's address, repeated by the user to confirm.
+        currentPassword:
+          type: string
+          title: current_password
+          description: Current password.
+      title: EraseAccountRequest
+      additionalProperties: false
+      description: EraseAccountRequest confirms the erasure of the caller's account.
+    concord.core.v1.EraseAccountResponse:
+      type: object
+      title: EraseAccountResponse
+      additionalProperties: false
+      description: EraseAccountResponse is empty.
     concord.core.v1.FinishPasskeyLoginRequest:
       type: object
       properties:
