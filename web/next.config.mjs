@@ -10,4 +10,19 @@ export default (phase) => ({
   images: { unoptimized: true },
   reactStrictMode: true,
   productionBrowserSourceMaps: false,
+  webpack: (config, { dev, isServer }) => {
+    // The modules every page uses are far below webpack's size threshold for
+    // a shared chunk, so the App Router copies them into each route's chunk and
+    // the overview downloads them twice. One named chunk carries them once.
+    if (!dev && !isServer) {
+      config.optimization.splitChunks.cacheGroups.consoleShared = {
+        name: 'console-shared',
+        test: /[\\/]src[\\/](lib[\\/](api|use-resource|format)|components[\\/]ui)\./,
+        chunks: 'all',
+        enforce: true,
+        priority: 40,
+      }
+    }
+    return config
+  },
 })

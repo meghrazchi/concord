@@ -1,0 +1,1 @@
+- Console: the first page no longer downloads the shared modules twice, so its entry JavaScript is smaller.
