@@ -132,5 +132,5 @@ func (c *console) finishSSO(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *console) ssoRefused(w http.ResponseWriter, r *http.Request, code reason.Reason) {
-	http.Redirect(w, r, c.origin+"/login#sso_error="+string(code), http.StatusSeeOther)
+	http.Redirect(w, r, c.origin+"/login/?sso_error="+string(code), http.StatusSeeOther)
 }

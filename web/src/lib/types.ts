@@ -10,6 +10,8 @@ export interface Membership {
   email?: string
   role: Role
   created_at?: string
+  /** Why this session cannot use the organization: a reason code, else absent. */
+  access_restriction?: string
 }
 
 export interface User {

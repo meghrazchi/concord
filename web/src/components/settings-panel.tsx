@@ -106,15 +106,20 @@ export function SettingsPanel({
   categoryPrefix,
   title,
   canWrite,
+  exclude = [],
 }: {
   categoryPrefix: string
   title: string
   canWrite: boolean
+  /** Keys that have their own controls on the page. */
+  exclude?: readonly string[]
 }) {
   const resource = useResource<Setting[]>(`settings:${categoryPrefix}`, async (signal) => {
     const page = await get<Page<Setting>>('/v1/settings', { limit: 100 }, signal)
     return page.data.filter(
-      (s) => s.key.startsWith(categoryPrefix) || s.category === categoryPrefix,
+      (s) =>
+        !exclude.includes(s.key) &&
+        (s.key.startsWith(categoryPrefix) || s.category === categoryPrefix),
     )
   })
   return (

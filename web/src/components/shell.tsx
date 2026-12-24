@@ -25,6 +25,36 @@ function Skeleton({ children }: { children: ReactNode }) {
   )
 }
 
+const restrictions: Record<string, { title: string; text: string }> = {
+  MFA_REQUIRED: {
+    title: 'This organization requires a second factor',
+    text: 'Add a passkey or an authenticator app to continue.',
+  },
+  SSO_REQUIRED: {
+    title: 'This organization requires single sign-on',
+    text: 'Sign out, then choose “Sign in with single sign-on”.',
+  },
+  IP_NOT_ALLOWED: {
+    title: 'Your address is not allowed by this organization',
+    text: 'Connect from an allowed network. An owner can change the list on the Security page.',
+  },
+}
+
+function Restricted({ reason }: { reason: string }) {
+  const { title, text } = restrictions[reason] ?? {
+    title: 'You cannot use this organization now',
+    text: reason,
+  }
+  return (
+    <Notice title={title}>
+      {text}{' '}
+      <Link href="/security/" className="font-medium text-blue-800 underline">
+        Go to Security
+      </Link>
+    </Notice>
+  )
+}
+
 function CreateOrganization({ onCreated }: { onCreated: () => void }) {
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
@@ -162,6 +192,8 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   )
   const forbidden = here?.access[value.membership.role] === 'none'
   const firstAllowed = items[0]
+  // The Security page stays open: it is where the restriction is lifted.
+  const restriction = here?.id === 'security' ? undefined : value.membership.access_restriction
   return (
     <SessionContext.Provider value={value}>
       <a
@@ -244,7 +276,9 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             <Button onClick={() => void signOut()}>Sign out</Button>
           </div>
           <main id="main" className="p-6">
-            {forbidden ? (
+            {restriction ? (
+              <Restricted reason={restriction} />
+            ) : forbidden ? (
               <Notice title="This page is not part of your role">
                 Your role ({value.membership.role}) does not include it.{' '}
                 {firstAllowed ? (

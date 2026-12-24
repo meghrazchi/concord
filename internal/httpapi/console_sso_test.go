@@ -118,7 +118,7 @@ func TestConsoleSSOSignIn(t *testing.T) {
 		"wrong code":      callback("code=bad&state=csso_state", true),
 	} {
 		assert.Equal(t, http.StatusSeeOther, got.Code, name)
-		assert.Equal(t, consoleOrigin+"/login#sso_error=UNAUTHENTICATED", got.Header().Get("Location"), name)
+		assert.Equal(t, consoleOrigin+"/login/?sso_error=UNAUTHENTICATED", got.Header().Get("Location"), name)
 		assert.Empty(t, tab.cookie, name)
 	}
 
