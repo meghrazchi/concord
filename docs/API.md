@@ -42,6 +42,22 @@ The organization console (`web/`) calls `/v1` with its `__Host-concord_session` 
 
 The table is `roleScopes` in `internal/core/model/identity.go`, the one place that maps roles to scopes (the console's own member endpoints use it too).
 
+A session is also subject to the organization's [access rules](#organization-access-rules).
+
+### Organization access rules
+
+Three settings ([§6f](#6f-settings)) say who may reach an organization. An organization's `owner` and `admin` change them (`PATCH /v1/settings/{key}`, or the console's Security page); Concord staff can override each one. The Mail Core enforces them. A change applies at once on the replica that made it and within 30 s on the others.
+
+| Setting | Default | Effect |
+| :--- | :--- | :--- |
+| `security.mfa_required` | `true` | A console session without a second factor (passkey or authenticator app) reaches nothing of the organization: console endpoints, `/v1` with the session and OAuth consent answer `403` `MFA_REQUIRED`. The account itself stays usable, so the user can sign in and enroll a factor, which starts a session that passes. API, SMTP and MCP keys and OAuth tokens already issued are not affected |
+| `security.sso_required` | `false` | Members other than owners need a session opened by [single sign-on](#single-sign-on-openid-connect), else `403` `SSO_REQUIRED`. Owners keep password and passkey sign-in, so a broken identity provider never locks the organization out |
+| `security.ip_allowlist` | `any` | `any`, or up to 64 comma-separated addresses and CIDR prefixes. Console sessions and API, SMTP and MCP keys from elsewhere are refused with `403` `IP_NOT_ALLOWED` (SMTP answers an authentication failure). A request whose address is unknown is refused too |
+
+- **Not covered by the allowlist:** mailbox app passwords (IMAP, webmail) and OAuth access tokens (the address they are used from is that of the agent's service). Revoke the grant to cut one off.
+- **Which address.** The one the adapter sees: the TCP peer, or behind a trusted proxy the right-most untrusted `X-Forwarded-For` entry. Set `CONCORD_TRUSTED_PROXIES` on `concord-api` **and** `concord-mcp`; `concord-smtp` reads the PROXY header. Behind an unlisted proxy every request appears to come from the proxy.
+- **Lockout protection.** A list that does not include the address the change comes from is refused (`400`). An owner whose session presented a second factor may still read and change settings (`/v1/settings`) from any address, to repair the list. Otherwise staff set an override to `any` (`concordctl admin settings override`, with a reason and a ticket).
+
 ## 2. Conventions
 
 | Topic | Rule |
@@ -73,7 +89,7 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | HTTP | `reason` (examples) | Retry? |
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
-| 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE`, `SETTING_NOT_EDITABLE` (the catalog does not let organizations change the setting, or a staff override is in force) | No |
+| 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE`, `MFA_REQUIRED`, `SSO_REQUIRED`, `IP_NOT_ALLOWED` ([access rules](#organization-access-rules)), `SETTING_NOT_EDITABLE` (the catalog does not let organizations change the setting, or a staff override is in force) | No |
 | 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
 | 409 | `IDEMPOTENCY_CONFLICT`, `BILLING_BY_INVOICE` (the organization pays by invoice, so there is no Checkout; staff arrange it), `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `DOMAIN_ALREADY_VERIFIED` (the name is already a verified domain of an organization; it never says whose, and the answer is identical for every organization: open a dispute), `DISPUTE_STATE_CONFLICT` (staff only: the dispute is decided already or its evidence does not allow the decision), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `CAMPAIGN_STATE_CONFLICT` (an edit, schedule, pause, resume or cancel the campaign's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
@@ -497,7 +513,7 @@ The same operations are `CampaignService` in the Mail Core, `Client.CreateCampai
 
 ## 6f. Settings
 
-The decision is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md). The catalog is built (registry, layered resolution, REST, SDK, `concordctl`, tools). Registered today: `sending.daily_quota` and `sending.mcp_hourly_budget`, which the policy gates read (the plan limit and the organization's own choice, capped by the plan), the plan-scope entries `mailboxes.max_count` (enforced when a mailbox is created) and `mailboxes.storage_bytes` (the default quota of a new mailbox), `retention.max_body_days`, which is shown but no gate enforces yet, and `security.mfa_required` (true for every organization; staff-only and hidden from organizations; recorded, not enforced, because a second factor belongs to a user and no login or session check reads an organization setting yet). New organizations, domains, plan changes and mailboxes get their defaults from the catalog automatically ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md)). Not built: the domain scope and the console. Plan limits are also read through `UsageService.GetPlanLimits` ([§6](#6-usage)).
+The decision is [ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md). The catalog is built (registry, layered resolution, REST, SDK, `concordctl`, tools). Registered today: `sending.daily_quota` and `sending.mcp_hourly_budget`, which the policy gates read (the plan limit and the organization's own choice, capped by the plan), the plan-scope entries `mailboxes.max_count` (enforced when a mailbox is created) and `mailboxes.storage_bytes` (the default quota of a new mailbox), `retention.max_body_days`, which is shown but no gate enforces yet, and the [access rules](#organization-access-rules) `security.mfa_required`, `security.sso_required` and `security.ip_allowlist`. New organizations, domains, plan changes and mailboxes get their defaults from the catalog automatically ([ADR-032](./adr/ADR-032-settings-catalog-defaults-and-layered-overrides.md)). Not built: the domain scope and the console. Plan limits are also read through `UsageService.GetPlanLimits` ([§6](#6-usage)).
 
 A setting has a dotted `key` (for example `sending.daily_quota`), a `category`, a `type`, an allowed `range`, and an effective `value` with its `source`: `default`, `plan`, `organization` or `override`. `source` is an extensible enum ([§2](#2-conventions)).
 
@@ -606,7 +622,7 @@ Sandbox data is isolated from live data and purged after 7 days.
 ### Session and browser protections
 
 - Signing in sets `__Host-concord_session`: an opaque token, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`. The core stores only its SHA-256. A session ends after 12 h without use or 7 days in all, and on logout.
-- Every unsafe request (`POST`, `PATCH`, `DELETE`) must carry an `Origin` equal to the console origin or, when the browser sends none, `Sec-Fetch-Site: same-origin`. Requests with a session also need `X-CSRF-Token`, which the console reads from `GET /console/v1/session` or the sign-in response. No CORS headers are sent, and responses are `Cache-Control: no-store`.
+- Every unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) must carry an `Origin` equal to the console origin or, when the browser sends none, `Sec-Fetch-Site: same-origin`. Requests with a session also need `X-CSRF-Token`, which the console reads from `GET /console/v1/session` or the sign-in response. No CORS headers are sent, and responses are `Cache-Control: no-store`.
 - Login always issues a new session and ends one presented with the request. Changing the password, turning TOTP on or off, and completing a password reset end every session of the user; the first three return a new cookie. Confirming the address for the first time also ends every session, so sign in again afterwards.
 - Signing up again for an address whose account is not yet confirmed keeps neither password: the account gets a random password nobody knows, its sessions end and any second factor is cleared, and the address is e-mailed a link to choose a password (`/reset-password`, which also confirms the address). Only the mailbox owner can then set a password. TOTP can only be turned on once the address is confirmed.
 - Sign-up, resend-verification and password-reset requests answer `202` whether or not the address has an account, and take the same time: the token and the e-mail are made after the answer. Every failed login is the same `401 UNAUTHENTICATED`. Attempts are limited per client address and per account (failures included) with `429 RATE_LIMITED` and `Retry-After`; using an e-mailed or second-step token is also limited per client address. The client address is the one the trusted ingress reports (`CONCORD_TRUSTED_PROXIES`), never an `X-Forwarded-For` the client wrote.
@@ -621,7 +637,7 @@ Sandbox data is isolated from live data and purged after 7 days.
 | `POST /console/v1/login`, `POST /console/v1/login/mfa` | Password step; with TOTP or a passkey on it returns `mfa_token` (5 minutes, single use) with `totp_available` and `passkey_available`, for the second step with a `code` or a `recovery_code` (TOTP) or a passkey (`login/passkey/*` below) |
 | `POST /console/v1/login/passkey/begin`, `POST /console/v1/login/passkey/finish` | Passkey sign-in. Begin takes an optional `mfa_token` and returns `challenge_token` and `options`; finish takes `challenge_token`, the same `mfa_token` and the browser's `credential`, and sets the session cookie. See [Passkeys](#passkeys-webauthn) |
 | `POST /console/v1/logout` | End this session |
-| `GET /console/v1/session` | User, session, memberships and `csrf_token` |
+| `GET /console/v1/session` | User, session, memberships and `csrf_token`. A membership the session cannot use now carries `access_restriction` (`MFA_REQUIRED`, `SSO_REQUIRED` or `IP_NOT_ALLOWED`) |
 | `GET /console/v1/sessions`, `DELETE /console/v1/sessions/{id}` | List and end this user's sessions |
 | `POST /console/v1/password` | Change the password (current password required) |
 | `POST /console/v1/password-reset`, `POST /console/v1/password-reset/complete` | E-mail a reset link (30 minutes, single use); set a new password with it |
@@ -632,6 +648,8 @@ Sandbox data is isolated from live data and purged after 7 days.
 | `POST`, `GET /console/v1/orgs/{org}/invitations`, `DELETE /console/v1/orgs/{org}/invitations/{id}` | Invite an address with a role (the token is only e-mailed, valid 7 days), list and withdraw invitations |
 | `GET`, `PATCH`, `DELETE /console/v1/orgs/{org}` | Read the organization (`member:read`), change its name and `tx_body_purge_days` (`org:write`), delete it (owner only, `?confirm=<slug>` required). Delete answers `202` with `purge_at`: the organization is locked at once and its data is purged after 30 days ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)) |
 | `POST /console/v1/invitations/accept` | Join with an invitation addressed to your confirmed address |
+| `GET`, `PUT`, `DELETE /console/v1/orgs/{org}/sso` | The organization's OpenID Connect provider ([below](#single-sign-on-openid-connect)); owner only |
+| `POST /console/v1/sso/start`, `GET /console/v1/sso/callback` | Single sign-on: `start` takes `email` and returns `authorization_url`; the provider sends the browser to `callback` |
 | `GET /console/v1/oauth/grants`, `DELETE /console/v1/oauth/grants/{id}` | The MCP clients you authorized (client name, organization, scopes, resource, last use) and revoking one with all its tokens; served with `CONCORD_OAUTH_ENABLED` |
 
 With `CONCORD_OAUTH_ENABLED`, the console origin also serves the OAuth 2.1 authorization server of the MCP server (`/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`). Those endpoints follow the OAuth RFCs (form-encoded requests, RFC 6749 JSON errors, CORS for clients) instead of the REST conventions, so they are documented in [MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built) and not in the OpenAPI document.
@@ -659,6 +677,15 @@ Passkeys are public-key credentials the user keeps in a platform authenticator, 
 - **Adding and removing.** Both need the password, need a confirmed address (adding), end every session of the user and return a new cookie, like turning TOTP on or off. The list never shows key material.
 - **Cloned authenticators.** Every successful sign-in advances the credential's signature counter. A counter that does not advance (authenticators that always report 0 are exempt) means the credential was probably copied: the sign-in is refused, the passkey is flagged (`clone_suspected_at`) and no longer signs anyone in, and the user is expected to remove it and register again. Each event is in the identity audit trail.
 - **Audit.** The identity trail records `identity.passkey_add`, `identity.passkey_remove`, `identity.passkey_use` (also its failures, with the reason) and `identity.passkey_clone_suspected`. It never holds a credential, key or address.
+
+### Single sign-on (OpenID Connect)
+
+An organization signs its members in with its own identity provider. SAML is not supported.
+
+- **Setup (owner, signed in with a password or passkey).** Register `<console URL>/console/v1/sso/callback` as redirect URI at the provider (`GET .../sso` returns it), then `PUT /console/v1/orgs/{org}/sso` with `issuer`, `client_id`, `client_secret` (write-only; empty keeps the stored one for the same issuer and client), `email_domain`, `default_role` (not `owner`), `enabled` and `trust_idp_mfa`. The domain must be a verified domain of the organization (`422 DOMAIN_NOT_VERIFIED`), and stays required: without it sign-in stops.
+- **Flow.** Authorization code with PKCE (S256), `state` bound to the browser by the `__Host-concord_sso` cookie, and `nonce`. The provider must serve discovery at the issuer over HTTPS on a public address, sign ID tokens with RS256, RS384, RS512, ES256 or ES384, and send `email` (with `email_verified` not false) in the configured domain. A failed sign-in returns to `/login/?sso_error=<reason>`.
+- **Membership.** The first sign-in creates the account if needed (without a password) and adds the member with `default_role`; a member keeps their role. Removing someone from the provider stops new sign-ins; also remove the member to end their access now.
+- **The session** is the same cookie and lifetime as a password session, but reaches that organization alone and cannot manage the account (password, second factors, sessions, new organizations, invitations). It counts as multi-factor when the ID token's `amr` contains `mfa`, or `trust_idp_mfa` is set. Turning the provider off or removing it ends its sessions.
 
 ## 10. Public edge endpoints
 

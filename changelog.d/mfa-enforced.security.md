@@ -1,0 +1,1 @@
+- `security.mfa_required` is now enforced and is an organization setting that defaults to on: a member without a passkey or authenticator app must add one before the console, the `/v1` session or OAuth consent reaches the organization. API keys are not affected.

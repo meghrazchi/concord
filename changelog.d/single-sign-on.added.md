@@ -1,0 +1,1 @@
+- Console single sign-on with OpenID Connect, configured per organization for a verified domain, with PKCE and just-in-time membership.
