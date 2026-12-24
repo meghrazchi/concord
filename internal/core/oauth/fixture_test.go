@@ -42,6 +42,14 @@ func challenge(v string) string {
 type sessions struct {
 	mu  sync.Mutex
 	all map[string]identity.Current
+	// refused holds the organizations whose sign-in rules no session meets.
+	refused map[model.OrgID]error
+}
+
+func (s *sessions) Admit(_ context.Context, _ identity.Current, member model.Membership) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refused[member.OrgID]
 }
 
 func (s *sessions) Authenticate(_ context.Context, token string) (identity.Current, error) {

@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
@@ -324,7 +325,7 @@ func Setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, config.Invalid("SMTP_PROXY_TRUSTED_CIDRS", err.Error())
 		}
-		httpClient := workload.Wrap(NewCoreHTTPClient(cfg.CoreURL), cfg.WorkloadTokenFile)
+		httpClient := clientip.Forward(workload.Wrap(NewCoreHTTPClient(cfg.CoreURL), cfg.WorkloadTokenFile))
 		relay, err := cfg.RelayOptions(clk, deps.Logger, tlsCfg,
 			corev1connect.NewMailboxRelayServiceClient(httpClient, cfg.CoreURL, connect.WithInterceptors(otel)))
 		if err != nil {

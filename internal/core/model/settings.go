@@ -12,7 +12,7 @@ const (
 	// MaxSettingKeyLen bounds a dotted setting key.
 	MaxSettingKeyLen = 64
 	// MaxSettingValueLen bounds the canonical text of a stored value.
-	MaxSettingValueLen = 256
+	MaxSettingValueLen = 2048
 	// MaxSettingReasonLen bounds the reason of a staff override.
 	MaxSettingReasonLen = 500
 	// MaxSettingTicketLen bounds the ticket reference of a staff override.

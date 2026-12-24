@@ -208,7 +208,7 @@ func (s *Service) takeCeremony(ctx context.Context, purpose model.PasskeyPurpose
 // BeginPasskeyRegistration starts adding a passkey to the signed-in user,
 // after checking the password. The address must be verified.
 func (s *Service) BeginPasskeyRegistration(ctx context.Context, client Client, token, password string) (PasskeyCeremony, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return PasskeyCeremony{}, err
 	}
@@ -255,7 +255,7 @@ type PasskeyAdded struct {
 // authenticator just verified the user). The challenge must have been
 // issued to this user.
 func (s *Service) FinishPasskeyRegistration(ctx context.Context, client Client, token, challengeToken, name string, credentialJSON []byte) (PasskeyAdded, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return PasskeyAdded{}, err
 	}
@@ -633,7 +633,7 @@ func (s *Service) recordPasskeyUse(ctx context.Context, client Client, owner pas
 
 // ListPasskeys lists the caller's passkeys.
 func (s *Service) ListPasskeys(ctx context.Context, token string) ([]model.Passkey, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return nil, err
 	}
@@ -651,7 +651,7 @@ func (s *Service) ListPasskeys(ctx context.Context, token string) ([]model.Passk
 // password, ends every session of the user and returns a new one. Another
 // user's passkey is ErrNotFound.
 func (s *Service) DeletePasskey(ctx context.Context, client Client, token string, id model.PasskeyID, password string) (NewSession, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return NewSession{}, err
 	}

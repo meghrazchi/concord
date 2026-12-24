@@ -156,11 +156,23 @@ func (r *RemoteKeys) fetch(ctx context.Context) (map[string]crypto.PublicKey, er
 	}
 	target := *r.api
 	target.Path, target.RawQuery = jwksURI.Path, jwksURI.RawQuery
+	var set json.RawMessage
+	if err := r.getJSON(ctx, &target, &set); err != nil {
+		return nil, fmt.Errorf("jwks: %w", err)
+	}
+	return ParseKeySet(set)
+}
+
+// ParseKeySet returns the usable signing keys of a JWK set (RFC 7517) by
+// key ID; encryption keys, unsupported types and weak or malformed keys are
+// skipped, and a set without any usable key is an error. It also serves the
+// OpenID Connect provider driver (internal/core/oidc).
+func ParseKeySet(document []byte) (map[string]crypto.PublicKey, error) {
 	var set struct {
 		Keys []jsonWebKey `json:"keys"`
 	}
-	if err := r.getJSON(ctx, &target, &set); err != nil {
-		return nil, fmt.Errorf("jwks: %w", err)
+	if err := json.Unmarshal(document, &set); err != nil {
+		return nil, fmt.Errorf("jwks: decoding: %w", err)
 	}
 	keys := map[string]crypto.PublicKey{}
 	for i := range set.Keys {

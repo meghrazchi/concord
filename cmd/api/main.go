@@ -27,6 +27,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/httpapi"
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
@@ -235,7 +236,7 @@ func setup(cfg apiConfig) service.Setup {
 		if err != nil {
 			return nil, config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes")
 		}
-		core := tools.NewCore(workload.Wrap(&http.Client{Timeout: coreTimeout}, cfg.WorkloadTokenFile), cfg.CoreURL)
+		core := tools.NewCore(clientip.Forward(workload.Wrap(&http.Client{Timeout: coreTimeout}, cfg.WorkloadTokenFile)), cfg.CoreURL)
 		reg, err := tools.NewDefaultRegistry(core)
 		if err != nil {
 			return nil, err

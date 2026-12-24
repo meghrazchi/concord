@@ -371,18 +371,34 @@ func (s *IdentityStore) CreateSession(ctx context.Context, session model.Session
 	if seen.IsZero() {
 		seen = session.CreatedAt
 	}
+	var ssoOrg *uuid.UUID
+	if session.SSOOrgID != "" {
+		org, err := fromModel(session.SSOOrgID.UUID())
+		if err != nil {
+			return err
+		}
+		ssoOrg = &org
+	}
 	return s.run(ctx, "create session", func(q *storedb.Queries) error {
 		return q.CreateSession(ctx, storedb.CreateSessionParams{
 			ID: id, UserID: uid, TokenHash: session.TokenHash, MfaAt: nullTime(session.MFAAt), IpAddress: ip,
 			UserAgent: session.UserAgent, CreatedAt: session.CreatedAt, LastSeenAt: seen,
-			ExpiresAt: session.IdleExpiresAt, AbsoluteExpiresAt: session.AbsoluteExpiresAt,
+			ExpiresAt: session.IdleExpiresAt, AbsoluteExpiresAt: session.AbsoluteExpiresAt, SsoOrgID: ssoOrg,
 		})
 	})
 }
 
+func optionalOrgID(u *uuid.UUID) model.OrgID {
+	if u == nil {
+		return ""
+	}
+	return model.NewOrgID(model.UUID(*u))
+}
+
 func toSession(r *storedb.UserSession) model.Session {
 	return model.Session{
-		ID: model.NewSessionID(model.UUID(r.ID)), UserID: toUserID(r.UserID), TokenHash: r.TokenHash,
+		SSOOrgID: optionalOrgID(r.SsoOrgID),
+		ID:       model.NewSessionID(model.UUID(r.ID)), UserID: toUserID(r.UserID), TokenHash: r.TokenHash,
 		MFAAt: optionalTime(r.MfaAt), IP: ipString(r.IpAddress), UserAgent: r.UserAgent,
 		CreatedAt: utc(r.CreatedAt), LastSeenAt: utc(r.LastSeenAt), IdleExpiresAt: utc(r.ExpiresAt),
 		AbsoluteExpiresAt: utc(r.AbsoluteExpiresAt), RevokedAt: optionalTime(r.RevokedAt),

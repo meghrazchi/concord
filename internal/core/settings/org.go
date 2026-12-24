@@ -215,6 +215,11 @@ func (s *Service) set(ctx context.Context, principal model.Principal, setting *S
 	if !setting.Contains(allowed, value) {
 		return outOfRange(setting, allowed)
 	}
+	if setting.Guard != nil {
+		if err := setting.Guard(ctx, value); err != nil {
+			return err
+		}
+	}
 	stored := model.OrgSetting{Key: setting.Key, Value: setting.Encode(value), UpdatedBy: principal.ActorID(), UpdatedAt: s.d.Clock.Now()}
 	if err := stored.Validate(); err != nil {
 		return fmt.Errorf("settings: %w", err)

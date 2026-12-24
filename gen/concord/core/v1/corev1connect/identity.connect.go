@@ -120,6 +120,21 @@ const (
 	// IdentityServiceAcceptInvitationProcedure is the fully-qualified name of the IdentityService's
 	// AcceptInvitation RPC.
 	IdentityServiceAcceptInvitationProcedure = "/concord.core.v1.IdentityService/AcceptInvitation"
+	// IdentityServiceGetSSOConfigProcedure is the fully-qualified name of the IdentityService's
+	// GetSSOConfig RPC.
+	IdentityServiceGetSSOConfigProcedure = "/concord.core.v1.IdentityService/GetSSOConfig"
+	// IdentityServicePutSSOConfigProcedure is the fully-qualified name of the IdentityService's
+	// PutSSOConfig RPC.
+	IdentityServicePutSSOConfigProcedure = "/concord.core.v1.IdentityService/PutSSOConfig"
+	// IdentityServiceDeleteSSOConfigProcedure is the fully-qualified name of the IdentityService's
+	// DeleteSSOConfig RPC.
+	IdentityServiceDeleteSSOConfigProcedure = "/concord.core.v1.IdentityService/DeleteSSOConfig"
+	// IdentityServiceBeginSSOLoginProcedure is the fully-qualified name of the IdentityService's
+	// BeginSSOLogin RPC.
+	IdentityServiceBeginSSOLoginProcedure = "/concord.core.v1.IdentityService/BeginSSOLogin"
+	// IdentityServiceCompleteSSOLoginProcedure is the fully-qualified name of the IdentityService's
+	// CompleteSSOLogin RPC.
+	IdentityServiceCompleteSSOLoginProcedure = "/concord.core.v1.IdentityService/CompleteSSOLogin"
 )
 
 // IdentityServiceClient is a client for the concord.core.v1.IdentityService service.
@@ -197,6 +212,19 @@ type IdentityServiceClient interface {
 	// AcceptInvitation joins the organization of an invitation addressed to
 	// the caller.
 	AcceptInvitation(context.Context, *connect.Request[v1.AcceptInvitationRequest]) (*connect.Response[v1.AcceptInvitationResponse], error)
+	// GetSSOConfig returns the organization's OpenID Connect provider. Owner
+	// only, in a session not itself opened by single sign-on.
+	GetSSOConfig(context.Context, *connect.Request[v1.GetSSOConfigRequest]) (*connect.Response[v1.GetSSOConfigResponse], error)
+	// PutSSOConfig sets the provider. The e-mail domain must be a verified
+	// sending domain of the organization. Owner only.
+	PutSSOConfig(context.Context, *connect.Request[v1.PutSSOConfigRequest]) (*connect.Response[v1.PutSSOConfigResponse], error)
+	// DeleteSSOConfig removes the provider and ends its sessions. Owner only.
+	DeleteSSOConfig(context.Context, *connect.Request[v1.DeleteSSOConfigRequest]) (*connect.Response[v1.DeleteSSOConfigResponse], error)
+	// BeginSSOLogin starts a sign-in (authorization code flow with PKCE) for
+	// the organization that owns the domain of the address.
+	BeginSSOLogin(context.Context, *connect.Request[v1.BeginSSOLoginRequest]) (*connect.Response[v1.BeginSSOLoginResponse], error)
+	// CompleteSSOLogin exchanges the provider's answer for a session.
+	CompleteSSOLogin(context.Context, *connect.Request[v1.CompleteSSOLoginRequest]) (*connect.Response[v1.CompleteSSOLoginResponse], error)
 }
 
 // NewIdentityServiceClient constructs a client for the concord.core.v1.IdentityService service. By
@@ -390,6 +418,36 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(identityServiceMethods.ByName("AcceptInvitation")),
 			connect.WithClientOptions(opts...),
 		),
+		getSSOConfig: connect.NewClient[v1.GetSSOConfigRequest, v1.GetSSOConfigResponse](
+			httpClient,
+			baseURL+IdentityServiceGetSSOConfigProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("GetSSOConfig")),
+			connect.WithClientOptions(opts...),
+		),
+		putSSOConfig: connect.NewClient[v1.PutSSOConfigRequest, v1.PutSSOConfigResponse](
+			httpClient,
+			baseURL+IdentityServicePutSSOConfigProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("PutSSOConfig")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteSSOConfig: connect.NewClient[v1.DeleteSSOConfigRequest, v1.DeleteSSOConfigResponse](
+			httpClient,
+			baseURL+IdentityServiceDeleteSSOConfigProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("DeleteSSOConfig")),
+			connect.WithClientOptions(opts...),
+		),
+		beginSSOLogin: connect.NewClient[v1.BeginSSOLoginRequest, v1.BeginSSOLoginResponse](
+			httpClient,
+			baseURL+IdentityServiceBeginSSOLoginProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("BeginSSOLogin")),
+			connect.WithClientOptions(opts...),
+		),
+		completeSSOLogin: connect.NewClient[v1.CompleteSSOLoginRequest, v1.CompleteSSOLoginResponse](
+			httpClient,
+			baseURL+IdentityServiceCompleteSSOLoginProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("CompleteSSOLogin")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -425,6 +483,11 @@ type identityServiceClient struct {
 	listInvitations           *connect.Client[v1.ListInvitationsRequest, v1.ListInvitationsResponse]
 	revokeInvitation          *connect.Client[v1.RevokeInvitationRequest, v1.RevokeInvitationResponse]
 	acceptInvitation          *connect.Client[v1.AcceptInvitationRequest, v1.AcceptInvitationResponse]
+	getSSOConfig              *connect.Client[v1.GetSSOConfigRequest, v1.GetSSOConfigResponse]
+	putSSOConfig              *connect.Client[v1.PutSSOConfigRequest, v1.PutSSOConfigResponse]
+	deleteSSOConfig           *connect.Client[v1.DeleteSSOConfigRequest, v1.DeleteSSOConfigResponse]
+	beginSSOLogin             *connect.Client[v1.BeginSSOLoginRequest, v1.BeginSSOLoginResponse]
+	completeSSOLogin          *connect.Client[v1.CompleteSSOLoginRequest, v1.CompleteSSOLoginResponse]
 }
 
 // SignUp calls concord.core.v1.IdentityService.SignUp.
@@ -577,6 +640,31 @@ func (c *identityServiceClient) AcceptInvitation(ctx context.Context, req *conne
 	return c.acceptInvitation.CallUnary(ctx, req)
 }
 
+// GetSSOConfig calls concord.core.v1.IdentityService.GetSSOConfig.
+func (c *identityServiceClient) GetSSOConfig(ctx context.Context, req *connect.Request[v1.GetSSOConfigRequest]) (*connect.Response[v1.GetSSOConfigResponse], error) {
+	return c.getSSOConfig.CallUnary(ctx, req)
+}
+
+// PutSSOConfig calls concord.core.v1.IdentityService.PutSSOConfig.
+func (c *identityServiceClient) PutSSOConfig(ctx context.Context, req *connect.Request[v1.PutSSOConfigRequest]) (*connect.Response[v1.PutSSOConfigResponse], error) {
+	return c.putSSOConfig.CallUnary(ctx, req)
+}
+
+// DeleteSSOConfig calls concord.core.v1.IdentityService.DeleteSSOConfig.
+func (c *identityServiceClient) DeleteSSOConfig(ctx context.Context, req *connect.Request[v1.DeleteSSOConfigRequest]) (*connect.Response[v1.DeleteSSOConfigResponse], error) {
+	return c.deleteSSOConfig.CallUnary(ctx, req)
+}
+
+// BeginSSOLogin calls concord.core.v1.IdentityService.BeginSSOLogin.
+func (c *identityServiceClient) BeginSSOLogin(ctx context.Context, req *connect.Request[v1.BeginSSOLoginRequest]) (*connect.Response[v1.BeginSSOLoginResponse], error) {
+	return c.beginSSOLogin.CallUnary(ctx, req)
+}
+
+// CompleteSSOLogin calls concord.core.v1.IdentityService.CompleteSSOLogin.
+func (c *identityServiceClient) CompleteSSOLogin(ctx context.Context, req *connect.Request[v1.CompleteSSOLoginRequest]) (*connect.Response[v1.CompleteSSOLoginResponse], error) {
+	return c.completeSSOLogin.CallUnary(ctx, req)
+}
+
 // IdentityServiceHandler is an implementation of the concord.core.v1.IdentityService service.
 type IdentityServiceHandler interface {
 	// SignUp creates an account and e-mails a verification link.
@@ -652,6 +740,19 @@ type IdentityServiceHandler interface {
 	// AcceptInvitation joins the organization of an invitation addressed to
 	// the caller.
 	AcceptInvitation(context.Context, *connect.Request[v1.AcceptInvitationRequest]) (*connect.Response[v1.AcceptInvitationResponse], error)
+	// GetSSOConfig returns the organization's OpenID Connect provider. Owner
+	// only, in a session not itself opened by single sign-on.
+	GetSSOConfig(context.Context, *connect.Request[v1.GetSSOConfigRequest]) (*connect.Response[v1.GetSSOConfigResponse], error)
+	// PutSSOConfig sets the provider. The e-mail domain must be a verified
+	// sending domain of the organization. Owner only.
+	PutSSOConfig(context.Context, *connect.Request[v1.PutSSOConfigRequest]) (*connect.Response[v1.PutSSOConfigResponse], error)
+	// DeleteSSOConfig removes the provider and ends its sessions. Owner only.
+	DeleteSSOConfig(context.Context, *connect.Request[v1.DeleteSSOConfigRequest]) (*connect.Response[v1.DeleteSSOConfigResponse], error)
+	// BeginSSOLogin starts a sign-in (authorization code flow with PKCE) for
+	// the organization that owns the domain of the address.
+	BeginSSOLogin(context.Context, *connect.Request[v1.BeginSSOLoginRequest]) (*connect.Response[v1.BeginSSOLoginResponse], error)
+	// CompleteSSOLogin exchanges the provider's answer for a session.
+	CompleteSSOLogin(context.Context, *connect.Request[v1.CompleteSSOLoginRequest]) (*connect.Response[v1.CompleteSSOLoginResponse], error)
 }
 
 // NewIdentityServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -841,6 +942,36 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 		connect.WithSchema(identityServiceMethods.ByName("AcceptInvitation")),
 		connect.WithHandlerOptions(opts...),
 	)
+	identityServiceGetSSOConfigHandler := connect.NewUnaryHandler(
+		IdentityServiceGetSSOConfigProcedure,
+		svc.GetSSOConfig,
+		connect.WithSchema(identityServiceMethods.ByName("GetSSOConfig")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServicePutSSOConfigHandler := connect.NewUnaryHandler(
+		IdentityServicePutSSOConfigProcedure,
+		svc.PutSSOConfig,
+		connect.WithSchema(identityServiceMethods.ByName("PutSSOConfig")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceDeleteSSOConfigHandler := connect.NewUnaryHandler(
+		IdentityServiceDeleteSSOConfigProcedure,
+		svc.DeleteSSOConfig,
+		connect.WithSchema(identityServiceMethods.ByName("DeleteSSOConfig")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceBeginSSOLoginHandler := connect.NewUnaryHandler(
+		IdentityServiceBeginSSOLoginProcedure,
+		svc.BeginSSOLogin,
+		connect.WithSchema(identityServiceMethods.ByName("BeginSSOLogin")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceCompleteSSOLoginHandler := connect.NewUnaryHandler(
+		IdentityServiceCompleteSSOLoginProcedure,
+		svc.CompleteSSOLogin,
+		connect.WithSchema(identityServiceMethods.ByName("CompleteSSOLogin")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.IdentityService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case IdentityServiceSignUpProcedure:
@@ -903,6 +1034,16 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 			identityServiceRevokeInvitationHandler.ServeHTTP(w, r)
 		case IdentityServiceAcceptInvitationProcedure:
 			identityServiceAcceptInvitationHandler.ServeHTTP(w, r)
+		case IdentityServiceGetSSOConfigProcedure:
+			identityServiceGetSSOConfigHandler.ServeHTTP(w, r)
+		case IdentityServicePutSSOConfigProcedure:
+			identityServicePutSSOConfigHandler.ServeHTTP(w, r)
+		case IdentityServiceDeleteSSOConfigProcedure:
+			identityServiceDeleteSSOConfigHandler.ServeHTTP(w, r)
+		case IdentityServiceBeginSSOLoginProcedure:
+			identityServiceBeginSSOLoginHandler.ServeHTTP(w, r)
+		case IdentityServiceCompleteSSOLoginProcedure:
+			identityServiceCompleteSSOLoginHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1030,4 +1171,24 @@ func (UnimplementedIdentityServiceHandler) RevokeInvitation(context.Context, *co
 
 func (UnimplementedIdentityServiceHandler) AcceptInvitation(context.Context, *connect.Request[v1.AcceptInvitationRequest]) (*connect.Response[v1.AcceptInvitationResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.AcceptInvitation is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) GetSSOConfig(context.Context, *connect.Request[v1.GetSSOConfigRequest]) (*connect.Response[v1.GetSSOConfigResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.GetSSOConfig is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) PutSSOConfig(context.Context, *connect.Request[v1.PutSSOConfigRequest]) (*connect.Response[v1.PutSSOConfigResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.PutSSOConfig is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) DeleteSSOConfig(context.Context, *connect.Request[v1.DeleteSSOConfigRequest]) (*connect.Response[v1.DeleteSSOConfigResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.DeleteSSOConfig is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) BeginSSOLogin(context.Context, *connect.Request[v1.BeginSSOLoginRequest]) (*connect.Response[v1.BeginSSOLoginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.BeginSSOLogin is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) CompleteSSOLogin(context.Context, *connect.Request[v1.CompleteSSOLoginRequest]) (*connect.Response[v1.CompleteSSOLoginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.CompleteSSOLogin is not implemented"))
 }

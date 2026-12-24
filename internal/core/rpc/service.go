@@ -11,6 +11,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 )
 
 // ServicePrincipal is an authenticated platform service (concord-worker),
@@ -116,7 +117,7 @@ func (s serviceInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc 
 		if req.Spec().IsClient {
 			return next(ctx, req)
 		}
-		ctx, err := s.authenticate(ctx, req.Header())
+		ctx, err := s.authenticate(clientip.With(ctx, req.Header().Get(clientip.Header)), req.Header())
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +133,7 @@ func (serviceInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) 
 // WrapStreamingHandler implements connect.Interceptor.
 func (s serviceInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx, err := s.authenticate(ctx, conn.RequestHeader())
+		ctx, err := s.authenticate(clientip.With(ctx, conn.RequestHeader().Get(clientip.Header)), conn.RequestHeader())
 		if err != nil {
 			return err
 		}

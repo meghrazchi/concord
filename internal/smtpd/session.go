@@ -18,6 +18,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
@@ -202,11 +203,13 @@ func (s *session) resolve(username, password string) (string, *corev1.Principal,
 			return "", nil, errAuthInvalid
 		}
 	}
-	ctx, cancel := context.WithTimeout(s.srv.baseCtx, s.srv.opts.AuthTimeout)
+	ctx, cancel := context.WithTimeout(clientip.With(s.srv.baseCtx, s.clientIP), s.srv.opts.AuthTimeout)
 	defer cancel()
 	principal, err := s.authenticateKey(ctx, key, mailbox)
 	if err != nil {
-		if r, _, ok := reason.FromError(err); ok && r == reason.Unauthenticated {
+		// A key used from an address outside the organization's allowlist
+		// gets the answer of a wrong key, for good.
+		if r, _, ok := reason.FromError(err); ok && (r == reason.Unauthenticated || r == reason.IPNotAllowed) {
 			return "", nil, errAuthInvalid
 		}
 		s.srv.metrics.auth("error")
@@ -357,7 +360,7 @@ func (s *session) Data(body io.Reader) error {
 		defer s.tracked.endData(until)
 	}
 	start := s.srv.clock.Now()
-	ctx, cancel := context.WithDeadline(s.srv.baseCtx, until)
+	ctx, cancel := context.WithDeadline(clientip.With(s.srv.baseCtx, s.clientIP), until)
 	defer cancel()
 	ctx, span := s.srv.tracer.Start(ctx, "smtp.DATA")
 	defer span.End()

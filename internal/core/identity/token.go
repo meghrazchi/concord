@@ -24,6 +24,7 @@ const (
 	KindMFALogin        Kind = "cmfa_"
 	KindInvitation      Kind = "cinv_"
 	KindPasskeyCeremony Kind = "cpkc_"
+	KindSSOState        Kind = "csso_"
 	tokenRandomBytes         = 32
 	tokenEncodedLen          = 43 // base64.RawURLEncoding.EncodedLen(32)
 )

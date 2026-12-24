@@ -88,6 +88,20 @@ service IdentityService {
   // AcceptInvitation joins the organization of an invitation addressed to
   // the caller.
   rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse) {}
+
+  // GetSSOConfig returns the organization's OpenID Connect provider. Owner
+  // only, in a session not itself opened by single sign-on.
+  rpc GetSSOConfig(GetSSOConfigRequest) returns (GetSSOConfigResponse) {}
+  // PutSSOConfig sets the provider. The e-mail domain must be a verified
+  // sending domain of the organization. Owner only.
+  rpc PutSSOConfig(PutSSOConfigRequest) returns (PutSSOConfigResponse) {}
+  // DeleteSSOConfig removes the provider and ends its sessions. Owner only.
+  rpc DeleteSSOConfig(DeleteSSOConfigRequest) returns (DeleteSSOConfigResponse) {}
+  // BeginSSOLogin starts a sign-in (authorization code flow with PKCE) for
+  // the organization that owns the domain of the address.
+  rpc BeginSSOLogin(BeginSSOLoginRequest) returns (BeginSSOLoginResponse) {}
+  // CompleteSSOLogin exchanges the provider's answer for a session.
+  rpc CompleteSSOLogin(CompleteSSOLoginRequest) returns (CompleteSSOLoginResponse) {}
 }
 
 // ClientInfo describes the end user's client as the adapter sees it, for
@@ -157,6 +171,9 @@ message Membership {
   string role = 4;
   // Join time.
   google.protobuf.Timestamp create_time = 5;
+  // Set in the caller's own memberships when this session cannot use the
+  // organization now: MFA_REQUIRED, SSO_REQUIRED or IP_NOT_ALLOWED.
+  string access_restriction = 6;
 }
 
 // Invitation is a pending offer of a role (never its token).
@@ -684,5 +701,120 @@ message DeletePasskeyRequest {
 // DeletePasskeyResponse holds the replacement session.
 message DeletePasskeyResponse {
   // The replacement session (every session of the user ended).
+  IssuedSession session = 1;
+}
+
+// SSOConfig is an organization's OpenID Connect provider. The client secret
+// is write-only.
+message SSOConfig {
+  // Organization ID.
+  string org_id = 1;
+  // Issuer URL of the provider.
+  string issuer = 2;
+  // Client ID registered at the provider.
+  string client_id = 3;
+  // Verified domain whose addresses may sign in.
+  string email_domain = 4;
+  // Role of a member added at first sign-in.
+  string default_role = 5;
+  // Whether single sign-on is on.
+  bool enabled = 6;
+  // Whether every sign-in through the provider counts as multi-factor.
+  bool trust_idp_mfa = 7;
+  // Last change.
+  google.protobuf.Timestamp update_time = 8;
+}
+
+// GetSSOConfigRequest reads the provider of an organization.
+message GetSSOConfigRequest {
+  // Session token.
+  string session_token = 1;
+  // Organization ID.
+  string org_id = 2;
+}
+
+// GetSSOConfigResponse is the provider, if any.
+message GetSSOConfigResponse {
+  // Unset when no provider is configured.
+  SSOConfig config = 1;
+  // Redirect URI to register at the provider.
+  string redirect_uri = 2;
+}
+
+// PutSSOConfigRequest sets the provider of an organization.
+message PutSSOConfigRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+  // Issuer URL.
+  string issuer = 4;
+  // Client ID.
+  string client_id = 5;
+  // Client secret; empty keeps the stored one while issuer and client ID
+  // stay the same.
+  string client_secret = 6;
+  // Verified domain.
+  string email_domain = 7;
+  // Role of a member added at first sign-in.
+  string default_role = 8;
+  // Whether single sign-on is on.
+  bool enabled = 9;
+  // Whether every sign-in through the provider counts as multi-factor.
+  bool trust_idp_mfa = 10;
+}
+
+// PutSSOConfigResponse is the stored provider.
+message PutSSOConfigResponse {
+  // The provider.
+  SSOConfig config = 1;
+}
+
+// DeleteSSOConfigRequest removes the provider of an organization.
+message DeleteSSOConfigRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+}
+
+// DeleteSSOConfigResponse is empty.
+message DeleteSSOConfigResponse {}
+
+// BeginSSOLoginRequest starts a single sign-on.
+message BeginSSOLoginRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Address of the person signing in.
+  string email = 2;
+}
+
+// BeginSSOLoginResponse says where to send the browser.
+message BeginSSOLoginResponse {
+  // The provider's authorization page.
+  string authorization_url = 1;
+  // Single-use state the browser keeps and presents again.
+  string state = 2;
+}
+
+// CompleteSSOLoginRequest carries the provider's answer.
+message CompleteSSOLoginRequest {
+  // Client.
+  ClientInfo client = 1;
+  // State of the answer.
+  string state = 2;
+  // State the browser kept from BeginSSOLogin.
+  string browser_state = 3;
+  // Authorization code.
+  string code = 4;
+}
+
+// CompleteSSOLoginResponse is the new session.
+message CompleteSSOLoginResponse {
+  // Session and token.
   IssuedSession session = 1;
 }

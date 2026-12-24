@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 )
 
 func TestResolveClient(t *testing.T) {
@@ -36,7 +38,7 @@ func TestResolveClient(t *testing.T) {
 		for _, v := range tc.xff {
 			r.Header.Add("X-Forwarded-For", v)
 		}
-		assert.Equal(t, tc.want, resolveClient(tc.trusted, r), name)
+		assert.Equal(t, tc.want, clientip.Resolve(tc.trusted, r), name)
 	}
 }
 
@@ -47,10 +49,10 @@ func TestResolveClientBoundsHops(t *testing.T) {
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
 	r.RemoteAddr = "10.0.0.5:1"
 	r.Header.Add("X-Forwarded-For", "198.51.100.1")
-	for range maxForwardedHops + 5 {
+	for range 25 {
 		r.Header.Add("X-Forwarded-For", "10.9.9.9")
 	}
-	assert.Equal(t, "10.9.9.9", resolveClient(trusted, r), "the walk stops after maxForwardedHops")
+	assert.Equal(t, "10.9.9.9", clientip.Resolve(trusted, r), "the walk stops after 20 hops")
 }
 
 func TestParseTrustedProxies(t *testing.T) {

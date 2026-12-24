@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
+	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
 // mailboxProcedures are the only RPCs a mailbox app password may reach: the
@@ -43,6 +46,8 @@ type authInterceptor struct {
 	// adapter forwards (authn.SessionHeader); nil refuses sessions.
 	sessions SessionAuthenticator
 	console  ServiceAuthenticator
+	// rules enforces the organization's IP allowlist on keys; nil skips it.
+	rules AccessRuleSource
 }
 
 var _ connect.Interceptor = authInterceptor{}
@@ -84,7 +89,34 @@ func (a authInterceptor) authenticate(ctx context.Context, procedure string, hea
 	if principal.OrgID == "" || (principal.Kind == model.CredentialMailbox && !mailboxProcedures[procedure]) {
 		return nil, ToConnect(model.ErrUnauthenticated)
 	}
+	if err := a.admitAddress(ctx, principal); err != nil {
+		return nil, ToConnect(err)
+	}
 	return WithPrincipal(ctx, principal), nil
+}
+
+// admitAddress enforces the organization's IP allowlist on API, SMTP and MCP
+// keys, after the key verified so that nobody else learns anything.
+// Console sessions are checked by the identity use case; mailbox app
+// passwords and OAuth access tokens are not covered (docs/API.md). Without
+// a client address an allowlisted organization is refused.
+func (a authInterceptor) admitAddress(ctx context.Context, principal model.Principal) error {
+	if a.rules == nil || principal.Kind == model.CredentialMailbox || principal.GrantID != "" {
+		return nil
+	}
+	rules, err := a.rules.AccessRules(ctx, principal.OrgID)
+	if err != nil {
+		return fmt.Errorf("access rules: %w", model.ErrUnavailable)
+	}
+	if !rules.AllowsAddress(clientip.From(ctx)) {
+		return errAddressNotAllowed
+	}
+	return nil
+}
+
+var errAddressNotAllowed = &model.RejectionError{
+	Reason:  reason.IPNotAllowed,
+	Message: "this address is not in the organization's IP allowlist",
 }
 
 // authenticateSession resolves a console session forwarded by the console
@@ -115,7 +147,7 @@ func (a authInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		if req.Spec().IsClient {
 			return next(ctx, req)
 		}
-		ctx, err := a.authenticate(ctx, req.Spec().Procedure, req.Header())
+		ctx, err := a.authenticate(clientip.With(ctx, req.Header().Get(clientip.Header)), req.Spec().Procedure, req.Header())
 		if err != nil {
 			return nil, err
 		}
@@ -131,7 +163,7 @@ func (authInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) con
 // WrapStreamingHandler implements connect.Interceptor.
 func (a authInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx, err := a.authenticate(ctx, conn.Spec().Procedure, conn.RequestHeader())
+		ctx, err := a.authenticate(clientip.With(ctx, conn.RequestHeader().Get(clientip.Header)), conn.Spec().Procedure, conn.RequestHeader())
 		if err != nil {
 			return err
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -50,6 +51,9 @@ func (s *Service) authorizeMember(ctx context.Context, token string, org model.O
 	} else if err != nil {
 		return Member{}, fmt.Errorf("identity: membership: %w", err)
 	}
+	if err := s.Admit(ctx, cur, m); err != nil {
+		return Member{}, err
+	}
 	if !m.Role.Can(scope) {
 		return Member{}, model.ErrPermissionDenied
 	}
@@ -79,10 +83,13 @@ func (s *Service) SessionPrincipal(ctx context.Context, token string, org model.
 		if err != nil {
 			return model.Principal{}, fmt.Errorf("identity: memberships: %w", err)
 		}
+		if cur.Session.SSOOrgID != "" {
+			mine = slices.DeleteFunc(mine, func(m model.Membership) bool { return m.OrgID != cur.Session.SSOOrgID })
+		}
 		if len(mine) != 1 {
 			return model.Principal{}, model.Invalid("org", "name the organization in the "+authn.OrgHeader+" header")
 		}
-		return mine[0].Principal(), nil
+		return s.admitPrincipal(ctx, cur, mine[0])
 	}
 	if _, err := model.ParseOrgID(string(org)); err != nil {
 		return model.Principal{}, model.ErrNotFound
@@ -93,7 +100,7 @@ func (s *Service) SessionPrincipal(ctx context.Context, token string, org model.
 	} else if err != nil {
 		return model.Principal{}, fmt.Errorf("identity: membership: %w", err)
 	}
-	return m.Principal(), nil
+	return s.admitPrincipal(ctx, cur, m)
 }
 
 // orgAudit records a membership change in the organization's audit log as
@@ -117,7 +124,7 @@ func (s *Service) orgAudit(ctx context.Context, c Client, org model.OrgID, actor
 // CreateOrganization creates an organization with the caller as its owner.
 // The caller must have confirmed the address.
 func (s *Service) CreateOrganization(ctx context.Context, client Client, token, slug, name string) (model.Organization, model.Membership, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return model.Organization{}, model.Membership{}, err
 	}
@@ -165,6 +172,14 @@ func (s *Service) ListMemberships(ctx context.Context, token string) ([]model.Me
 	list, err := s.d.Store.ListUserMemberships(ctx, cur.User.ID)
 	if err != nil {
 		return nil, fmt.Errorf("identity: memberships: %w", err)
+	}
+	if cur.Session.SSOOrgID != "" {
+		list = slices.DeleteFunc(list, func(m model.Membership) bool { return m.OrgID != cur.Session.SSOOrgID })
+	}
+	for i := range list {
+		if list[i].Restriction, err = s.restriction(ctx, cur, list[i]); err != nil {
+			return nil, err
+		}
 	}
 	return list, nil
 }
@@ -253,6 +268,9 @@ func (s *Service) RemoveMember(ctx context.Context, client Client, token string,
 
 // selfMember resolves the caller's membership without a scope check.
 func (s *Service) selfMember(ctx context.Context, cur Current, org model.OrgID) (Member, error) {
+	if cur.Session.SSOOrgID != "" && cur.Session.SSOOrgID != org {
+		return Member{}, model.ErrNotFound
+	}
 	m, err := s.d.Store.GetMembership(ctx, org, cur.User.ID)
 	if err != nil {
 		return Member{}, fmt.Errorf("identity: membership: %w", err)
@@ -359,7 +377,7 @@ func (s *Service) RevokeInvitation(ctx context.Context, c Client, token string, 
 // caller's confirmed address. An unknown, expired or used token, or one for
 // another address, is ErrNotFound; already being a member is ErrConflict.
 func (s *Service) AcceptInvitation(ctx context.Context, client Client, token, invitation string) (model.Membership, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return model.Membership{}, err
 	}

@@ -133,6 +133,12 @@ func TestAuthRefusals(t *testing.T) {
 			}, reason.Errorf(reason.Unavailable, "down"), 454, 1,
 		},
 		{
+			"address outside the organization's allowlist", func(t *testing.T, h *harness) (string, string) {
+				t.Helper()
+				return h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+			}, reason.Errorf(reason.IPNotAllowed, ""), 535, 1,
+		},
+		{
 			"identity differs from username", func(t *testing.T, h *harness) (string, string) {
 				t.Helper()
 				u, p := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
@@ -177,6 +183,18 @@ func TestAuthMechanismAndExchangeErrors(t *testing.T) {
 	assert.Equal(t, "Password:", string(decoded))
 	code, _ = r.cmd(t, base64.StdEncoding.EncodeToString([]byte(pass)))
 	assert.Equal(t, 235, code)
+}
+
+// The core checks an organization's IP allowlist against the address of
+// the submitting client, not of this server.
+func TestAuthenticateForwardsTheClientAddress(t *testing.T) {
+	t.Parallel()
+	harness := newHarness(t, nil)
+	user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	require.NoError(t, harness.dialTLS(t).Auth(sasl.NewPlainClient("", user, pass)))
+	harness.core.mu.Lock()
+	defer harness.core.mu.Unlock()
+	assert.Equal(t, "127.0.0.1", harness.core.clientAddress)
 }
 
 func TestLockout(t *testing.T) {

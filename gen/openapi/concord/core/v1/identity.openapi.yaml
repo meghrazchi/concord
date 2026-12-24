@@ -114,6 +114,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.BeginPasskeyRegistrationResponse'
+  /concord.core.v1.IdentityService/BeginSSOLogin:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: BeginSSOLogin
+      description: |-
+        BeginSSOLogin starts a sign-in (authorization code flow with PKCE) for
+         the organization that owns the domain of the address.
+      operationId: concord.core.v1.IdentityService.BeginSSOLogin
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.BeginSSOLoginRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.BeginSSOLoginResponse'
   /concord.core.v1.IdentityService/ChangePassword:
     post:
       tags:
@@ -188,6 +226,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CompletePasswordResetResponse'
+  /concord.core.v1.IdentityService/CompleteSSOLogin:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: CompleteSSOLogin
+      description: CompleteSSOLogin exchanges the provider's answer for a session.
+      operationId: concord.core.v1.IdentityService.CompleteSSOLogin
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CompleteSSOLoginRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CompleteSSOLoginResponse'
   /concord.core.v1.IdentityService/ConfirmTOTP:
     post:
       tags:
@@ -336,6 +410,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.DeletePasskeyResponse'
+  /concord.core.v1.IdentityService/DeleteSSOConfig:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: DeleteSSOConfig
+      description: DeleteSSOConfig removes the provider and ends its sessions. Owner
+        only.
+      operationId: concord.core.v1.IdentityService.DeleteSSOConfig
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteSSOConfigRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteSSOConfigResponse'
   /concord.core.v1.IdentityService/DisableTOTP:
     post:
       tags:
@@ -484,6 +595,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.FinishPasskeyRegistrationResponse'
+  /concord.core.v1.IdentityService/GetSSOConfig:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: GetSSOConfig
+      description: |-
+        GetSSOConfig returns the organization's OpenID Connect provider. Owner
+         only, in a session not itself opened by single sign-on.
+      operationId: concord.core.v1.IdentityService.GetSSOConfig
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetSSOConfigRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetSSOConfigResponse'
   /concord.core.v1.IdentityService/GetSession:
     post:
       tags:
@@ -815,6 +964,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.LogoutResponse'
+  /concord.core.v1.IdentityService/PutSSOConfig:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: PutSSOConfig
+      description: |-
+        PutSSOConfig sets the provider. The e-mail domain must be a verified
+         sending domain of the organization. Owner only.
+      operationId: concord.core.v1.IdentityService.PutSSOConfig
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.PutSSOConfigRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.PutSSOConfigResponse'
   /concord.core.v1.IdentityService/RemoveMember:
     post:
       tags:
@@ -1206,6 +1393,34 @@ components:
       description: |-
         BeginPasskeyRegistrationResponse carries the options for
          navigator.credentials.create().
+    concord.core.v1.BeginSSOLoginRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        email:
+          type: string
+          title: email
+          description: Address of the person signing in.
+      title: BeginSSOLoginRequest
+      additionalProperties: false
+      description: BeginSSOLoginRequest starts a single sign-on.
+    concord.core.v1.BeginSSOLoginResponse:
+      type: object
+      properties:
+        authorizationUrl:
+          type: string
+          title: authorization_url
+          description: The provider's authorization page.
+        state:
+          type: string
+          title: state
+          description: Single-use state the browser keeps and presents again.
+      title: BeginSSOLoginResponse
+      additionalProperties: false
+      description: BeginSSOLoginResponse says where to send the browser.
     concord.core.v1.ChangePasswordRequest:
       type: object
       properties:
@@ -1281,6 +1496,38 @@ components:
       title: CompletePasswordResetResponse
       additionalProperties: false
       description: CompletePasswordResetResponse is empty; the user signs in again.
+    concord.core.v1.CompleteSSOLoginRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        state:
+          type: string
+          title: state
+          description: State of the answer.
+        browserState:
+          type: string
+          title: browser_state
+          description: State the browser kept from BeginSSOLogin.
+        code:
+          type: string
+          title: code
+          description: Authorization code.
+      title: CompleteSSOLoginRequest
+      additionalProperties: false
+      description: CompleteSSOLoginRequest carries the provider's answer.
+    concord.core.v1.CompleteSSOLoginResponse:
+      type: object
+      properties:
+        session:
+          title: session
+          description: Session and token.
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+      title: CompleteSSOLoginResponse
+      additionalProperties: false
+      description: CompleteSSOLoginResponse is the new session.
     concord.core.v1.ConfirmTOTPRequest:
       type: object
       properties:
@@ -1424,6 +1671,29 @@ components:
       title: DeletePasskeyResponse
       additionalProperties: false
       description: DeletePasskeyResponse holds the replacement session.
+    concord.core.v1.DeleteSSOConfigRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+      title: DeleteSSOConfigRequest
+      additionalProperties: false
+      description: DeleteSSOConfigRequest removes the provider of an organization.
+    concord.core.v1.DeleteSSOConfigResponse:
+      type: object
+      title: DeleteSSOConfigResponse
+      additionalProperties: false
+      description: DeleteSSOConfigResponse is empty.
     concord.core.v1.DisableTOTPRequest:
       type: object
       properties:
@@ -1576,6 +1846,34 @@ components:
       additionalProperties: false
       description: FinishPasskeyRegistrationResponse holds the passkey and the new
         session.
+    concord.core.v1.GetSSOConfigRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+      title: GetSSOConfigRequest
+      additionalProperties: false
+      description: GetSSOConfigRequest reads the provider of an organization.
+    concord.core.v1.GetSSOConfigResponse:
+      type: object
+      properties:
+        config:
+          title: config
+          description: Unset when no provider is configured.
+          $ref: '#/components/schemas/concord.core.v1.SSOConfig'
+        redirectUri:
+          type: string
+          title: redirect_uri
+          description: Redirect URI to register at the provider.
+      title: GetSSOConfigResponse
+      additionalProperties: false
+      description: GetSSOConfigResponse is the provider, if any.
     concord.core.v1.GetSessionRequest:
       type: object
       properties:
@@ -1900,6 +2198,12 @@ components:
           title: create_time
           description: Join time.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        accessRestriction:
+          type: string
+          title: access_restriction
+          description: |-
+            Set in the caller's own memberships when this session cannot use the
+             organization now: MFA_REQUIRED, SSO_REQUIRED or IP_NOT_ALLOWED.
       title: Membership
       additionalProperties: false
       description: Membership is one user's role in one organization.
@@ -1974,6 +2278,64 @@ components:
       title: Passkey
       additionalProperties: false
       description: Passkey is a registered WebAuthn credential (never its key material).
+    concord.core.v1.PutSSOConfigRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        issuer:
+          type: string
+          title: issuer
+          description: Issuer URL.
+        clientId:
+          type: string
+          title: client_id
+          description: Client ID.
+        clientSecret:
+          type: string
+          title: client_secret
+          description: |-
+            Client secret; empty keeps the stored one while issuer and client ID
+             stay the same.
+        emailDomain:
+          type: string
+          title: email_domain
+          description: Verified domain.
+        defaultRole:
+          type: string
+          title: default_role
+          description: Role of a member added at first sign-in.
+        enabled:
+          type: boolean
+          title: enabled
+          description: Whether single sign-on is on.
+        trustIdpMfa:
+          type: boolean
+          title: trust_idp_mfa
+          description: Whether every sign-in through the provider counts as multi-factor.
+      title: PutSSOConfigRequest
+      additionalProperties: false
+      description: PutSSOConfigRequest sets the provider of an organization.
+    concord.core.v1.PutSSOConfigResponse:
+      type: object
+      properties:
+        config:
+          title: config
+          description: The provider.
+          $ref: '#/components/schemas/concord.core.v1.SSOConfig'
+      title: PutSSOConfigResponse
+      additionalProperties: false
+      description: PutSSOConfigResponse is the stored provider.
     concord.core.v1.RemoveMemberRequest:
       type: object
       properties:
@@ -2089,6 +2451,46 @@ components:
       title: RevokeSessionResponse
       additionalProperties: false
       description: RevokeSessionResponse is empty.
+    concord.core.v1.SSOConfig:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        issuer:
+          type: string
+          title: issuer
+          description: Issuer URL of the provider.
+        clientId:
+          type: string
+          title: client_id
+          description: Client ID registered at the provider.
+        emailDomain:
+          type: string
+          title: email_domain
+          description: Verified domain whose addresses may sign in.
+        defaultRole:
+          type: string
+          title: default_role
+          description: Role of a member added at first sign-in.
+        enabled:
+          type: boolean
+          title: enabled
+          description: Whether single sign-on is on.
+        trustIdpMfa:
+          type: boolean
+          title: trust_idp_mfa
+          description: Whether every sign-in through the provider counts as multi-factor.
+        updateTime:
+          title: update_time
+          description: Last change.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: SSOConfig
+      additionalProperties: false
+      description: |-
+        SSOConfig is an organization's OpenID Connect provider. The client secret
+         is write-only.
     concord.core.v1.Session:
       type: object
       properties:

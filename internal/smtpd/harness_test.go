@@ -24,6 +24,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -50,11 +51,13 @@ type fakeCore struct {
 	principals map[string]*corev1.Principal
 	authErr    error
 	authCalls  int
-	submitFn   func(*submission) (*corev1.SubmitMessageResponse, error)
-	subs       []*submission
-	done       chan *submission // every finished stream, buffered
-	firstChunk chan struct{}    // closed on the first chunk of the first stream
-	firstOnce  sync.Once
+	// clientAddress is the address forwarded with the last Authenticate.
+	clientAddress string
+	submitFn      func(*submission) (*corev1.SubmitMessageResponse, error)
+	subs          []*submission
+	done          chan *submission // every finished stream, buffered
+	firstChunk    chan struct{}    // closed on the first chunk of the first stream
+	firstOnce     sync.Once
 }
 
 func newFakeCore() *fakeCore {
@@ -95,6 +98,7 @@ func (f *fakeCore) Authenticate(_ context.Context, req *connect.Request[corev1.A
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.authCalls++
+	f.clientAddress = req.Header().Get(clientip.Header)
 	if f.authErr != nil {
 		return nil, f.authErr
 	}
@@ -240,7 +244,7 @@ func newHarness(t *testing.T, mutate func(*Options)) *harness {
 	t.Helper()
 	core := newFakeCore()
 	url := startCore(t, core)
-	httpClient := NewCoreHTTPClient(url)
+	httpClient := clientip.Forward(NewCoreHTTPClient(url))
 	harness := &harness{core: core, clock: clock.NewManual(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)), logs: &syncBuffer{}}
 	opts := Options{
 		Hostname:       "smtp.test",

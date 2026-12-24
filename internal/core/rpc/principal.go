@@ -41,6 +41,13 @@ type SessionAuthenticator interface {
 	SessionPrincipal(ctx context.Context, token string, org model.OrgID) (model.Principal, error)
 }
 
+// AccessRuleSource reads what an organization requires of its callers
+// (implemented by *settings.Service).
+type AccessRuleSource interface {
+	// AccessRules returns the organization's access rules.
+	AccessRules(ctx context.Context, orgID model.OrgID) (model.AccessRules, error)
+}
+
 type principalKey struct{}
 
 // WithPrincipal returns a context carrying p.

@@ -113,6 +113,11 @@ func (c *console) routes() []route {
 		{"GET", prefix + "/orgs/{org}/invitations", c.guard(true, c.listInvitations)},
 		{"DELETE", prefix + "/orgs/{org}/invitations/{id}", c.guard(true, c.revokeInvitation)},
 		{"POST", prefix + "/invitations/accept", c.guard(true, c.acceptInvitation)},
+		{"GET", prefix + "/orgs/{org}/sso", c.guard(true, c.getSSOConfig)},
+		{"PUT", prefix + "/orgs/{org}/sso", c.guard(true, c.putSSOConfig)},
+		{"DELETE", prefix + "/orgs/{org}/sso", c.guard(true, c.deleteSSOConfig)},
+		{"POST", prefix + "/sso/start", c.guard(false, c.startSSO)},
+		{"GET", prefix + "/sso/callback", c.guard(false, c.finishSSO)},
 	}
 }
 
@@ -264,12 +269,14 @@ type membershipJSON struct {
 	Email     string     `json:"email,omitempty"`
 	Role      string     `json:"role"`
 	CreatedAt *time.Time `json:"created_at,omitempty"`
+	// AccessRestriction says why this session cannot use the organization.
+	AccessRestriction string `json:"access_restriction,omitempty"`
 }
 
 func membershipsJSON(ms []*corev1.Membership) []membershipJSON {
 	out := make([]membershipJSON, 0, len(ms))
 	for _, m := range ms {
-		out = append(out, membershipJSON{OrgID: m.GetOrgId(), UserID: m.GetUserId(), Email: m.GetEmail(), Role: m.GetRole(), CreatedAt: ts(m.GetCreateTime())})
+		out = append(out, membershipJSON{OrgID: m.GetOrgId(), UserID: m.GetUserId(), Email: m.GetEmail(), Role: m.GetRole(), CreatedAt: ts(m.GetCreateTime()), AccessRestriction: m.GetAccessRestriction()})
 	}
 	return out
 }
