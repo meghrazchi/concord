@@ -1,0 +1,7 @@
+{{- /* concord-staff-console: the file server of the staff console (ADR-026),
+     from the concord-lib templates. There is no Ingress: only the Zero Trust
+     connector named in networkPolicy.ingressFrom reaches it. */}}
+{{- if not .Values.networkPolicy.enabled }}{{ fail "networkPolicy.enabled must stay true: only the Zero Trust connector may reach the staff console" }}{{ end }}
+{{- if not .Values.networkPolicy.ingressFrom }}{{ fail "networkPolicy.ingressFrom: name the Zero Trust connector's pods" }}{{ end }}
+{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" "rules" "[]" }}
+{{ include "concord-lib.component" $ctx }}

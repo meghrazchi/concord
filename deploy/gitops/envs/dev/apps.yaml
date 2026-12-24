@@ -63,6 +63,8 @@ enabled:
   concord-worker: true
   concord-scheduler: true
   concord-mcp: true
+  concord-console: true
+  concord-staff-console: true
   clamav: true
   # Stalwart and what it needs (docs/INBOX.md, "Enabling Stalwart"): its
   # PostgreSQL, the inbox hook and reconciler, and (derived here from

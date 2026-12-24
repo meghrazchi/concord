@@ -1,0 +1,4 @@
+# Renders the chart as the cluster does: replicas, the Zero Trust
+# NetworkPolicy and no Ingress (helm-check runs every file in ci/).
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

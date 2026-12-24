@@ -107,6 +107,15 @@ jobs:
       - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      # The console images carry the web exports (ADR-007 addendum): both are
+      # built once here, from the tagged source, and every platform's image
+      # packs that one staged copy.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: web/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }   # no shared cache in release builds
+      - name: Build and stage the console exports
+        run: scripts/stage-console-kodata.sh --build
       - name: Build & push multi-arch images
         env:
           KO_DOCKER_REPO: ghcr.io/${{ github.repository }}
@@ -116,6 +125,7 @@ jobs:
         # same push succeeds moments later. A real permission error still
         # fails after the last attempt.
         run: |
+          scripts/stage-console-kodata.sh --check
           : > refs.txt
           for dir in ./cmd/*/; do
             svc="./cmd/$(basename "$dir")"

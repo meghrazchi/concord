@@ -1,0 +1,7 @@
+# Renders the public route of the console host (helm-check runs every file in
+# ci/).
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+ingress:
+  enabled: true
+  host: console.concord.example

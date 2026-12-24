@@ -65,6 +65,10 @@ syncPolicy:
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* The console file server is routed by host. */ -}}
+{{- if and (get $v.enabled "concord-console") (not $v.hosts.console) -}}
+{{- fail "enabled.concord-console needs hosts.console (the Ingress of the web console)" -}}
+{{- end -}}
 {{- /* The inbox adapter without Stalwart has nothing to reconcile. */ -}}
 {{- if and (get $v.enabled "concord-inbox") (not (get $v.enabled "stalwart")) -}}
 {{- fail "enabled.concord-inbox needs stalwart enabled too (the reconciler has nothing to reconcile without it)" -}}

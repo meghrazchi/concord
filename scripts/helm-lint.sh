@@ -345,7 +345,7 @@ for envdir in deploy/gitops/envs/*/; do
     yq -N "select((.kind == \"Deployment\" or .kind == \"Rollout\") and .metadata.name == \"$1\")
       | .spec.template.spec.containers[0].env[]? | select(.name == \"$2\") | .value" "$rendered"/*.yaml | head -n1
   }
-  for w in concord-core concord-api concord-mcp concord-smtp concord-worker; do
+  for w in concord-core concord-api concord-mcp concord-smtp concord-worker concord-console concord-staff-console; do
     [[ -e "$rendered/$w.yaml" ]] || continue
     same "CONCORD_ENV of $w and the environment name" "$(envval "$w" CONCORD_ENV)" "$env"
   done

@@ -24,6 +24,8 @@ ACTIONLINT    ?= go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 MARKDOWNLINT  ?= npx --yes markdownlint-cli2@0.24.2
 SQUAWK        ?= scripts/hooks/tool.sh squawk
 KO            ?= ko
+# The commands whose images carry a web export (scripts/stage-console-kodata.sh).
+CONSOLE_CMDS  := ./cmd/console ./cmd/staff-console
 GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 # Sloth's dependencies conflict with promtool's, so it runs from its own module.
 # promtool and the Grafana Foundation SDK are pinned in deploy/observability/tools/go.mod.
@@ -130,9 +132,17 @@ mutation:
 	  else echo ">> mutation: $$p does not exist" >&2; exit 1; fi; \
 	done
 
-## images-local: build all service images into the local Docker daemon
+## images-local: build the service images into the local Docker daemon (the console images need the web builds: console-images-local)
 images-local:
-	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) ./cmd/*
+	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) $(filter-out $(CONSOLE_CMDS),$(wildcard ./cmd/*))
+
+## console-kodata: build web/ and web-staff/ and stage their exports for the console images (cmd/*/kodata, not committed)
+console-kodata:
+	./scripts/stage-console-kodata.sh --build
+
+## console-images-local: build the organization and staff console images into the local Docker daemon, from fresh web builds
+console-images-local: console-kodata
+	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) $(CONSOLE_CMDS)
 
 ## dev: start the local stack with live services (KUMO=1 delivers through KumoMTA)
 dev: images-local compose-up
@@ -243,6 +253,6 @@ dns-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup hooks preflight e2e-local generate docs-site observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
+.PHONY: help setup hooks preflight e2e-local generate docs-site observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local console-kodata console-images-local dev \
 	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring web-check web-staff-check policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit
