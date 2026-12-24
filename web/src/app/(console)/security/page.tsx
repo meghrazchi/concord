@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { SettingsPanel } from '@/components/settings-panel'
 import {
   Badge,
@@ -21,6 +21,10 @@ import { usePasskeysSupported, registerPasskey } from '@/lib/passkey'
 import { useAccess, useSession } from '@/lib/session'
 import type { Passkey, SessionInfo } from '@/lib/types'
 import { useResource } from '@/lib/use-resource'
+
+const Totp = lazy(async () => ({
+  default: (await import('@/components/security/totp')).Totp,
+}))
 
 function Passkeys() {
   const supported = usePasskeysSupported()
@@ -211,6 +215,9 @@ export default function SecurityPage() {
         lead="Your passkeys and sessions. Sign-in is protected by passkeys, with a password and an optional second step."
       />
       <Passkeys />
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <Totp />
+      </Suspense>
       <Sessions />
       {organizationWide ? (
         <SettingsPanel
@@ -220,8 +227,7 @@ export default function SecurityPage() {
         />
       ) : null}
       <NotAvailable title="SSO and the IP allowlist">
-        Single sign-on and an IP allowlist are designed but not built. Authenticator-app (TOTP)
-        enrollment is available through the API.
+        Single sign-on and an IP allowlist are designed but not built.
       </NotAvailable>
     </>
   )

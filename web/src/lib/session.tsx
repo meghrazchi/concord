@@ -17,6 +17,7 @@ export const SessionContext = createContext<ConsoleSession | undefined>(undefine
 
 export function useSession(): ConsoleSession {
   const value = useContext(SessionContext)
+  // eslint-disable-next-line no-restricted-syntax -- a programming error, never shown
   if (!value) throw new Error('useSession outside the console shell')
   return value
 }

@@ -156,7 +156,7 @@ Parsing is bounded (nesting depth, part count, header and decoded sizes); a mess
 
 ### The JMAP proxy
 
-`concord-api` serves the proxy that the webmail (and any JMAP client) uses; it is built, the PWA is not. It is off unless `CONCORD_WEBMAIL_STALWART_URL` is set. The Mail Core stays the only authority: the proxy holds no mailbox state and decides nobody's rights (ADR-013).
+`concord-api` serves the proxy that the webmail (and any JMAP client) uses; it is built, and the console's webmail page reads, sends plain text and downloads attachments through it. It is off unless `CONCORD_WEBMAIL_STALWART_URL` is set. The Mail Core stays the only authority: the proxy holds no mailbox state and decides nobody's rights (ADR-013).
 
 | Endpoint | Behaviour |
 | :--- | :--- |
