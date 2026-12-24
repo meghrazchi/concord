@@ -1,17 +1,11 @@
 'use client'
 
 import { useState } from 'react'
+import { AuditLog } from '@/components/audit-log'
+import { DeleteOrganization } from '@/components/danger-zone'
+import { DataExport } from '@/components/data-export'
 import { SettingsPanel } from '@/components/settings-panel'
-import {
-  Button,
-  Card,
-  ErrorNote,
-  Field,
-  Loading,
-  NotAvailable,
-  PageHeader,
-  useAction,
-} from '@/components/ui'
+import { Button, Card, ErrorNote, Field, Loading, PageHeader, useAction } from '@/components/ui'
 import { api, patch } from '@/lib/api'
 import { useAccess, useSession } from '@/lib/session'
 import type { Organization } from '@/lib/types'
@@ -61,7 +55,7 @@ function Retention({ org, canWrite }: { org: Organization; canWrite: boolean }) 
 
 export default function CompliancePage() {
   const canWrite = useAccess('compliance') === 'write'
-  const { membership } = useSession()
+  const { membership, refresh } = useSession()
   const org = useResource<Organization>(`org:${membership.org_id}`, (signal) =>
     api('GET', `/console/v1/orgs/${membership.org_id}`, { signal }),
   )
@@ -75,14 +69,23 @@ export default function CompliancePage() {
         <Loading resource={org}>{(data) => <Retention org={data} canWrite={canWrite} />}</Loading>
       </Card>
       <SettingsPanel categoryPrefix="retention." title="Retention settings" canWrite={canWrite} />
-      <NotAvailable title="The audit log">
-        There is no audit log endpoint yet (the API documents it, but it is not served). Staff
-        access and staff overrides will appear there when it is.
-      </NotAvailable>
-      <NotAvailable title="Organization export and erasure">
-        The organization-wide privacy endpoints are not built yet. Contacts and mailboxes can be
-        exported and erased through the API.
-      </NotAvailable>
+      <Card title="Audit log">
+        <AuditLog />
+      </Card>
+      <Card title="Organization data export">
+        <p className="mb-3">
+          A ZIP of your organization&apos;s settings, contacts, templates, members and audit log.
+          Message bodies and mailbox mail are not in it; export mailboxes one by one.
+        </p>
+        <DataExport subject="organization" />
+      </Card>
+      {membership.role === 'owner' ? (
+        <Card title="Delete the organization">
+          <Loading resource={org}>
+            {(data) => <DeleteOrganization org={data} onDeleted={refresh} />}
+          </Loading>
+        </Card>
+      ) : null}
     </>
   )
 }

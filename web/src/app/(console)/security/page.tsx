@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import { EraseAccount } from '@/components/danger-zone'
+import { DataExport } from '@/components/data-export'
 import { SettingsPanel } from '@/components/settings-panel'
 import {
   Badge,
@@ -219,6 +221,19 @@ export default function SecurityPage() {
           canWrite={access === 'write'}
         />
       ) : null}
+      <Card title="Export your data">
+        <p className="mb-3">
+          A ZIP of your account, sessions and your own actions in this organization.
+        </p>
+        <DataExport subject="user" />
+      </Card>
+      <Card title="Erase your account">
+        <EraseAccount
+          onErased={() => {
+            window.location.assign('/login/')
+          }}
+        />
+      </Card>
       <NotAvailable title="SSO and the IP allowlist">
         Single sign-on and an IP allowlist are designed but not built. Authenticator-app (TOTP)
         enrollment is available through the API.

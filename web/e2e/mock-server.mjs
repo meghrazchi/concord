@@ -588,6 +588,22 @@ async function v1Api(req, res, path, url) {
     return json(res, 201, { id: 'mbx_2', local_part: body.local_part, status: 'provisioning' })
   if (/app-passwords$/.test(path) && method === 'POST')
     return json(res, 201, { app_password: { id: 'app_1' }, secret: appPassword })
+  if (path === '/audit' && method === 'GET')
+    return json(
+      res,
+      200,
+      page([
+        {
+          id: 'aud_1',
+          actor_type: 'user',
+          actor_id: 'usr_1',
+          action: 'domain.create',
+          result_reason: 'OK',
+          occurred_at: '2026-12-01T10:00:00Z',
+        },
+      ]),
+    )
+  if (path === '/privacy/exports' && method === 'GET') return json(res, 200, page([]))
   if (path === '/credentials' && method === 'GET') return json(res, 200, page(state.credentials))
   if (path === '/credentials' && method === 'POST') {
     state.credentials.push({

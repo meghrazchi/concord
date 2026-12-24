@@ -125,6 +125,19 @@ export async function api<T = undefined>(
   return (await response.json()) as T
 }
 
+/** Fetches a file with the same session and organization headers as `api`. */
+export async function download(path: string): Promise<Blob> {
+  const headers: Record<string, string> = activeOrg ? { [orgHeader]: activeOrg } : {}
+  const response = await fetch(path, {
+    headers,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+  })
+  if (!response.ok) throw await problemOf(response)
+  return response.blob()
+}
+
 export const get = <T>(path: string, query?: Query, signal?: AbortSignal) =>
   api<T>('GET', path, { query, signal })
 export const post = <T = undefined>(path: string, body?: unknown, idempotent = true) =>
