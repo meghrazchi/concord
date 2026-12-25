@@ -703,6 +703,19 @@ func (c *Core) CheckSuppression(_ context.Context, req *connect.Request[corev1.C
 	return connect.NewResponse(&corev1.CheckSuppressionResponse{Suppressed: true, Suppression: proto.CloneOf(s)}), nil
 }
 
+// GetPlanLimits answers a fixed plan report for the usage:read scope.
+func (c *Core) GetPlanLimits(_ context.Context, req *connect.Request[corev1.GetPlanLimitsRequest]) (*connect.Response[corev1.GetPlanLimitsResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "usage:read"); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.GetPlanLimitsResponse{
+		Plan: "starter", Limits: &corev1.PlanLimits{DailySends: 2000, Mailboxes: 10},
+		AcceptedToday: 131, AcceptedMonthToDate: 4200, MailboxesUsed: 3,
+	}), nil
+}
+
 // GetUsage returns c.Usage for any range; an end date before the start
 // date is INVALID_ARGUMENT like the real core.
 func (c *Core) GetUsage(_ context.Context, req *connect.Request[corev1.GetUsageRequest]) (*connect.Response[corev1.GetUsageResponse], error) {

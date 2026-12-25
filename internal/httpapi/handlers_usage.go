@@ -82,3 +82,47 @@ func (a *API) getUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, r, http.StatusOK, out)
 }
+
+type planLimitsJSON struct {
+	DailySends           int64 `json:"daily_sends"`
+	Mailboxes            int64 `json:"mailboxes"`
+	StorageBytes         int64 `json:"storage_bytes"`
+	MCPHourlyBudget      int64 `json:"mcp_hourly_budget"`
+	MaxBodyRetentionDays int64 `json:"max_body_retention_days"`
+}
+
+type planUsageJSON struct {
+	AcceptedToday       int64 `json:"accepted_today"`
+	AcceptedMonthToDate int64 `json:"accepted_month_to_date"`
+	Mailboxes           int64 `json:"mailboxes"`
+}
+
+type planJSON struct {
+	Plan   string         `json:"plan"`
+	Limits planLimitsJSON `json:"limits"`
+	Usage  planUsageJSON  `json:"usage"`
+}
+
+// getPlan serves GET /v1/plan (usage:read): the organization's plan, the
+// limits in force and the use against them.
+func (a *API) getPlan(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.GetPlanLimitsRequest{}, a.usage.GetPlanLimits)
+	if !ok {
+		return
+	}
+	limits := res.GetLimits()
+	writeJSON(w, r, http.StatusOK, planJSON{
+		Plan: res.GetPlan(),
+		Limits: planLimitsJSON{
+			DailySends: limits.GetDailySends(), Mailboxes: limits.GetMailboxes(), StorageBytes: limits.GetStorageBytes(),
+			MCPHourlyBudget: limits.GetMcpHourlyBudget(), MaxBodyRetentionDays: limits.GetMaxBodyRetentionDays(),
+		},
+		Usage: planUsageJSON{
+			AcceptedToday: res.GetAcceptedToday(), AcceptedMonthToDate: res.GetAcceptedMonthToDate(),
+			Mailboxes: res.GetMailboxesUsed(),
+		},
+	})
+}

@@ -158,39 +158,6 @@ func (q *Queries) GetCreditReversalOf(ctx context.Context, arg GetCreditReversal
 	return i, err
 }
 
-const getNextCreditExpiry = `-- name: GetNextCreditExpiry :one
-SELECT g.expires_at AS expires_at, (g.amount + COALESCE(r.amount, 0))::bigint AS remaining
-FROM credit_ledger AS g
-LEFT JOIN credit_ledger AS r ON r.org_id = g.org_id AND r.reverses = g.id
-WHERE g.org_id = $1 AND g.kind = 'gift' AND g.expires_at > $2::timestamptz
-  AND g.amount + COALESCE(r.amount, 0) > 0
-  AND NOT EXISTS (
-      SELECT 1 FROM credit_ledger AS e
-      WHERE e.org_id = g.org_id AND e.idempotency_key = 'expiry:' || g.id::text
-  )
-ORDER BY g.expires_at, g.seq
-LIMIT 1
-`
-
-type GetNextCreditExpiryParams struct {
-	OrgID uuid.UUID
-	Now   time.Time
-}
-
-type GetNextCreditExpiryRow struct {
-	ExpiresAt *time.Time
-	Remaining int64
-}
-
-// The soonest gift that has not expired or been reversed, with what is left
-// of it.
-func (q *Queries) GetNextCreditExpiry(ctx context.Context, arg GetNextCreditExpiryParams) (GetNextCreditExpiryRow, error) {
-	row := q.db.QueryRow(ctx, getNextCreditExpiry, arg.OrgID, arg.Now)
-	var i GetNextCreditExpiryRow
-	err := row.Scan(&i.ExpiresAt, &i.Remaining)
-	return i, err
-}
-
 const insertCreditEntry = `-- name: InsertCreditEntry :one
 INSERT INTO credit_ledger (id, org_id, kind, amount, currency, balance_after, actor_type, actor, reason, ticket,
                            reverses, expires_at, idempotency_key, created_at)
@@ -236,6 +203,60 @@ func (q *Queries) InsertCreditEntry(ctx context.Context, arg InsertCreditEntryPa
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
+}
+
+const listAllCreditEntries = `-- name: ListAllCreditEntries :many
+SELECT id, org_id, seq, kind, amount, currency, balance_after, actor_type, actor, reason, ticket, reverses,
+       expires_at, idempotency_key, created_at
+FROM credit_ledger
+WHERE org_id = $1 AND seq > $2::bigint
+ORDER BY seq
+LIMIT $3
+`
+
+type ListAllCreditEntriesParams struct {
+	OrgID    uuid.UUID
+	AfterSeq int64
+	RowLimit int32
+}
+
+// The ledger oldest first, keyset on the sequence number: what is left of a
+// gift depends on the usage that consumed it (model.GiftRemainders), so the
+// caller reads every page.
+func (q *Queries) ListAllCreditEntries(ctx context.Context, arg ListAllCreditEntriesParams) ([]CreditLedger, error) {
+	rows, err := q.db.Query(ctx, listAllCreditEntries, arg.OrgID, arg.AfterSeq, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CreditLedger{}
+	for rows.Next() {
+		var i CreditLedger
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.Seq,
+			&i.Kind,
+			&i.Amount,
+			&i.Currency,
+			&i.BalanceAfter,
+			&i.ActorType,
+			&i.Actor,
+			&i.Reason,
+			&i.Ticket,
+			&i.Reverses,
+			&i.ExpiresAt,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listCreditEntries = `-- name: ListCreditEntries :many

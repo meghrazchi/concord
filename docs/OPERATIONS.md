@@ -474,7 +474,7 @@ Decision: [ADR-027 addendum](./adr/ADR-027-usage-metering-and-billing-boundary.m
 2. The core inserts a `gift` row in `credit_ledger` and an `audit_logs` row with `actor_type = staff`, in one transaction. The organization sees both in its Billing and usage menu and its audit log.
 3. **A mistake is never edited.** The table rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role. To correct a grant, choose Reverse on the entry, with a reason and ticket. This inserts a `reversal` entry that references the original.
 4. `ConcordCreditStaffEntryWithoutAudit` fires on a ledger row from staff without a matching audit row, and `ConcordCreditLedgerMismatch` when a balance differs from its entries. Both are checked every `CONCORD_CREDITS_INTERVAL` (1 to 5 minutes, default 5); see [the runbook](./runbooks/credits.md).
-5. Not built: the reconciliation of the ledger balance with Stripe, which waits for `usage` entries and the Stripe customer balance (`plans.yaml` has prices since 2026-12-16, but no `usage` entries exist yet).
+5. With `CONCORD_BILLING_DRIVER=stripe`, ledger entries are mirrored to the Stripe customer balance and the credit invoices use comes back as `usage` entries, after billing webhooks and every `CONCORD_BILLING_ACCOUNT_INTERVAL`. The same pass creates missing Stripe customers. Differences show as `concord_billing_credit_drift_organizations`; see [the billing payments runbook](./runbooks/billing-payments.md). Do not edit a customer balance in the Stripe dashboard.
 
 ## 6. Capacity & cost
 

@@ -3133,6 +3133,82 @@
     }
   },
   {
+    "name": "plan.get",
+    "api_name": "plan_get",
+    "title": "Get the organization's plan and limits",
+    "description": "Returns your organization's plan, the limits in force (recipients per day, mailboxes, mailbox storage, recipients per hour for one MCP credential, body retention) and the use so far: recipients accepted today and this month, and the number of mailboxes. A mailboxes or storage limit of 0 means none is enforced. Use it before a large send to see what is left of the daily limit. Read-only.",
+    "scope": "usage:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "plan",
+        "limits",
+        "accepted_today",
+        "accepted_month_to_date",
+        "mailboxes_used"
+      ],
+      "properties": {
+        "plan": {
+          "type": "string",
+          "description": "Plan name; empty for an organization that predates plans."
+        },
+        "limits": {
+          "type": "object",
+          "description": "The limits in force.",
+          "required": [
+            "daily_sends",
+            "mailboxes",
+            "storage_bytes",
+            "mcp_hourly_budget",
+            "max_body_retention_days"
+          ],
+          "properties": {
+            "daily_sends": {
+              "type": "integer",
+              "description": "Recipients accepted per UTC day, all streams."
+            },
+            "mailboxes": {
+              "type": "integer",
+              "description": "Mailboxes; 0 when no limit is enforced."
+            },
+            "storage_bytes": {
+              "type": "integer",
+              "description": "Mailbox storage in bytes; 0 when no limit is enforced."
+            },
+            "mcp_hourly_budget": {
+              "type": "integer",
+              "description": "Recipients one MCP credential may send to per hour."
+            },
+            "max_body_retention_days": {
+              "type": "integer",
+              "description": "Upper bound of the body retention in days."
+            }
+          }
+        },
+        "accepted_today": {
+          "type": "integer",
+          "description": "Recipients accepted today (UTC)."
+        },
+        "accepted_month_to_date": {
+          "type": "integer",
+          "description": "Recipients accepted this month."
+        },
+        "mailboxes_used": {
+          "type": "integer",
+          "description": "Mailboxes the organization has."
+        }
+      }
+    }
+  },
+  {
     "name": "schedules.cancel",
     "api_name": "schedules_cancel",
     "title": "Cancel a scheduled email",

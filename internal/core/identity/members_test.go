@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"crypto/rand"
 	"strings"
 	"testing"
@@ -483,4 +484,27 @@ func TestSessionPrincipal(t *testing.T) {
 		_, err = fixture.svc.SessionPrincipal(ctx, "cses_unknown", acme)
 		require.ErrorIs(t, err, model.ErrUnauthenticated)
 	})
+}
+
+// A new organization is announced once, after it is stored; a failing step
+// (the billing provider is down) does not fail the signup.
+func TestCreateOrganizationAnnouncesTheNewOrganization(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	var announced []model.OrgID
+	svc := fixture.with(t, func(d *Deps) {
+		d.OrgCreated = func(_ context.Context, orgID model.OrgID) error {
+			announced = append(announced, orgID)
+			return model.ErrUnavailable
+		}
+	})
+	tok, _ := fixture.signup(t, "owner@example.com")
+
+	org, _, err := svc.CreateOrganization(t.Context(), fixture.c, tok, "acme", "Acme")
+	require.NoError(t, err)
+	assert.Equal(t, []model.OrgID{org.ID}, announced)
+
+	_, _, err = svc.CreateOrganization(t.Context(), fixture.c, tok, "acme", "Acme")
+	require.ErrorIs(t, err, model.ErrConflict)
+	assert.Len(t, announced, 1, "a refused signup announces nothing")
 }

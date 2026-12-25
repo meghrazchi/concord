@@ -188,7 +188,7 @@ func reverseUnderLock(ctx context.Context, queries *storedb.Queries, org, origin
 	if err != nil {
 		return model.CreditEntry{}, err
 	}
-	amount, err := model.ReverseAmount(original, expiry, reversal)
+	amount, err := model.ReverseAmount(original, expiry, reversal, entry.ActorType)
 	if err != nil {
 		return model.CreditEntry{}, err
 	}
@@ -252,7 +252,7 @@ func expireUnderLock(ctx context.Context, queries *storedb.Queries, org, giftID 
 	if done != nil {
 		return *done, false, nil
 	}
-	reversal, err := optionalCreditEntry(queries.GetCreditReversalOf(ctx, storedb.GetCreditReversalOfParams{OrgID: org, Reverses: &giftID}))
+	entries, err := allCreditEntries(ctx, queries, org)
 	if err != nil {
 		return model.CreditEntry{}, false, err
 	}
@@ -262,7 +262,7 @@ func expireUnderLock(ctx context.Context, queries *storedb.Queries, org, giftID 
 	}
 	expiry := model.CreditEntry{
 		ID: entryID, Kind: model.CreditExpiry, ActorType: model.CreditActorSystem, Actor: "system",
-		Amount:         model.ExpiryAmount(gift, reversal, totals.Balance),
+		Amount:         model.ExpiryAmount(model.GiftRemainders(entries)[gift.ID], totals.Balance),
 		IdempotencyKey: model.CreditExpiryKey(gift.ID), CreatedAt: now,
 	}
 	if err := expiry.Validate(); err != nil {
@@ -371,10 +371,7 @@ func (v *view) NextCreditExpiry(ctx context.Context, orgID model.OrgID, now time
 	}
 	var soonest model.ExpiringCredit
 	err = v.tenantCall(ctx, "next credit expiry", orgID, false, func(q *storedb.Queries) error {
-		row, err := q.GetNextCreditExpiry(ctx, storedb.GetNextCreditExpiryParams{OrgID: org, Now: now})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
+		entries, err := allCreditEntries(ctx, q, org)
 		if err != nil {
 			return err
 		}
@@ -382,10 +379,32 @@ func (v *view) NextCreditExpiry(ctx context.Context, orgID model.OrgID, now time
 		if err != nil {
 			return err
 		}
-		soonest = model.ExpiringCredit{At: optionalTime(row.ExpiresAt), Amount: min(row.Remaining, totals.Balance)}
+		soonest = model.NextExpiringCredit(entries, now, totals.Balance)
 		return nil
 	})
 	return soonest, err
+}
+
+// allCreditEntries reads the organization's whole ledger, oldest first, one
+// bounded page at a time. The ledger is append-only, so the pages are stable.
+func allCreditEntries(ctx context.Context, queries *storedb.Queries, org uuid.UUID) ([]model.CreditEntry, error) {
+	var out []model.CreditEntry
+	afterSeq := int64(0)
+	for {
+		rows, err := queries.ListAllCreditEntries(ctx, storedb.ListAllCreditEntriesParams{
+			OrgID: org, AfterSeq: afterSeq, RowLimit: model.MaxCreditPage,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			out = append(out, toCreditEntry(&rows[i]))
+		}
+		if len(rows) < model.MaxCreditPage {
+			return out, nil
+		}
+		afterSeq = rows[len(rows)-1].Seq
+	}
 }
 
 type expirableGiftJSON struct {

@@ -79,6 +79,7 @@ type Server struct {
 	products     map[string]*Product
 	prices       []*Price
 	meters       map[string]string // meter ID -> event name
+	balances     map[string][]BalanceTransaction
 }
 
 type cached struct {
@@ -99,7 +100,7 @@ func New(t *testing.T) *Server {
 	fake := &Server{
 		customers: map[string]*Customer{}, idempotent: map[string]cached{}, meterEvents: map[string]url.Values{},
 		fail: map[string]int{}, pageSize: 2, intents: map[string]map[string]any{},
-		products: map[string]*Product{}, meters: map[string]string{},
+		products: map[string]*Product{}, meters: map[string]string{}, balances: map[string][]BalanceTransaction{},
 	}
 	fake.Server = httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.Close)
@@ -281,6 +282,8 @@ func (s *Server) route(r *http.Request) (int, any) {
 		return http.StatusOK, intent
 	case strings.HasPrefix(path, "/v1/products"), strings.HasPrefix(path, "/v1/prices"), strings.HasPrefix(path, "/v1/billing/meters"):
 		return s.routeCatalog(r)
+	case balancePath.MatchString(path):
+		return s.routeBalance(r, balancePath.FindStringSubmatch(path)[1])
 	case strings.HasPrefix(path, "/v1/customers"):
 		return s.routeCustomers(r)
 	case strings.HasPrefix(path, "/v1/payment_method_configurations"):
@@ -623,4 +626,69 @@ func EventBody(id, eventType string, object map[string]any) []byte {
 		return nil // the objects of tests are plain maps; a nil body fails the signature check
 	}
 	return raw
+}
+
+// BalanceTransaction is one change of a customer's balance, with Stripe's
+// sign: a negative amount is credit.
+type BalanceTransaction struct {
+	ID       string
+	Type     string
+	Amount   int64
+	Currency string
+	Invoice  string
+	Metadata map[string]string
+}
+
+var balancePath = regexp.MustCompile(`^/v1/customers/([A-Za-z0-9_]+)/balance_transactions$`)
+
+// AddBalanceTransaction records a change Stripe made on its own, such as
+// applied_to_invoice when an invoice is finalized.
+func (s *Server) AddBalanceTransaction(customer string, tx BalanceTransaction) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx.ID = s.newID("cbtxn")
+	s.balances[customer] = append(s.balances[customer], tx)
+}
+
+// BalanceTransactions returns a customer's balance changes, oldest first.
+func (s *Server) BalanceTransactions(customer string) []BalanceTransaction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.balances[customer])
+}
+
+func (s *Server) routeBalance(r *http.Request, customer string) (int, any) {
+	switch r.Method {
+	case http.MethodPost:
+		amount, err := strconv.ParseInt(r.Form.Get("amount"), 10, 64)
+		if err != nil || amount == 0 || r.Form.Get("currency") == "" {
+			return http.StatusBadRequest, errorBody("invalid_request_error", "parameter_invalid")
+		}
+		metadata := map[string]string{}
+		if entry := r.Form.Get("metadata[concord_credit_entry]"); entry != "" {
+			metadata["concord_credit_entry"] = entry
+		}
+		tx := BalanceTransaction{ID: s.newID("cbtxn"), Type: "adjustment", Amount: amount, Currency: r.Form.Get("currency"), Metadata: metadata}
+		s.balances[customer] = append(s.balances[customer], tx)
+		return http.StatusOK, tx.json()
+	case http.MethodGet:
+		// Newest first, two a page, so the driver's pagination is exercised.
+		newest := slices.Clone(s.balances[customer])
+		slices.Reverse(newest)
+		start := 0
+		if after := r.Form.Get("starting_after"); after != "" {
+			start = slices.IndexFunc(newest, func(tx BalanceTransaction) bool { return tx.ID == after }) + 1
+		}
+		end := min(start+s.pageSize, len(newest))
+		data := make([]any, 0, end-start)
+		for _, tx := range newest[start:end] {
+			data = append(data, tx.json())
+		}
+		return http.StatusOK, map[string]any{"data": data, "has_more": end < len(newest)}
+	}
+	return http.StatusNotFound, errorBody("invalid_request_error", "resource_missing")
+}
+
+func (t BalanceTransaction) json() map[string]any {
+	return map[string]any{"id": t.ID, "type": t.Type, "amount": t.Amount, "currency": t.Currency, "invoice": t.Invoice, "metadata": t.Metadata}
 }

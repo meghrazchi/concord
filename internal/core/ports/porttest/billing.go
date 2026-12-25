@@ -2,6 +2,8 @@ package porttest
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -52,6 +54,8 @@ func RunBillingStoreSuite(t *testing.T, newDriver TxFactory) {
 		"payment state is stored, listed and removed":          billingPaymentState,
 		"payment state of another tenant is invisible":         billingPaymentStateIsolation,
 		"webhook event IDs are remembered once":                billingEvents,
+		"organizations without a customer are listed":          billingUnprovisioned,
+		"customers with a credit ledger are listed":            billingCreditCustomers,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -334,4 +338,68 @@ func billingEvents(t *testing.T, newDriver TxFactory) {
 	seen, err = stores.Billing.HasBillingEvent(ctx, "stripe", id)
 	require.NoError(t, err)
 	assert.False(t, seen, "a pruned event is forgotten")
+}
+
+// billingListed pages through the unprovisioned organizations one at a time
+// and returns the given ones it saw.
+func billingListed(t *testing.T, stores ports.Stores, provider string, wanted ...model.OrgID) []model.OrgID {
+	t.Helper()
+	var found []model.OrgID
+	after := model.OrgID("")
+	for {
+		page, err := stores.Billing.ListUnprovisionedBillingOrganizations(t.Context(), provider, after, model.MaxBillingBalancePage)
+		require.NoError(t, err)
+		for _, id := range page {
+			if slices.Contains(wanted, id) {
+				found = append(found, id)
+			}
+		}
+		if len(page) < model.MaxBillingBalancePage {
+			return found
+		}
+		after = page[len(page)-1]
+	}
+}
+
+func billingUnprovisioned(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	stores, _ := newDriver(t)
+	provider := unique("provider-")
+	synced, other := newOrg(t, stores), newOrg(t, stores)
+	require.NoError(t, stores.Billing.SetBillingCustomer(t.Context(), synced.ID, unique("cus_"), provider, at(1)))
+
+	assert.Equal(t, []model.OrgID{other.ID}, billingListed(t, stores, provider, synced.ID, other.ID))
+	assert.Len(t, billingListed(t, stores, unique("provider-"), synced.ID, other.ID), 2, "a customer at another provider does not count")
+
+	for name, call := range map[string]func() error{
+		"no provider": func() error {
+			_, err := stores.Billing.ListUnprovisionedBillingOrganizations(t.Context(), "", "", 1)
+			return fmt.Errorf("list: %w", err)
+		},
+		"no limit": func() error {
+			_, err := stores.Billing.ListCreditBillingCustomers(t.Context(), provider, "", 0)
+			return fmt.Errorf("list: %w", err)
+		},
+	} {
+		assert.ErrorIs(t, call(), model.ErrInvalid, name)
+	}
+}
+
+func billingCreditCustomers(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	stores, _ := newDriver(t)
+	provider := unique("provider-")
+	withLedger, without := newOrg(t, stores), newOrg(t, stores)
+	ref := unique("cus_")
+	require.NoError(t, stores.Billing.SetBillingCustomer(t.Context(), withLedger.ID, ref, provider, at(1)))
+	require.NoError(t, stores.Billing.SetBillingCustomer(t.Context(), without.ID, unique("cus_"), provider, at(1)))
+	_, _, err := stores.Credits.AppendCreditEntry(t.Context(), withLedger.ID, newPurchase(t, 100, 1))
+	require.NoError(t, err)
+
+	page, err := stores.Billing.ListCreditBillingCustomers(t.Context(), provider, "", model.MaxBillingBalancePage)
+	require.NoError(t, err)
+	assert.Equal(t, []model.BillingCustomer{{OrgID: withLedger.ID, Ref: ref}}, page)
+	page, err = stores.Billing.ListCreditBillingCustomers(t.Context(), provider, withLedger.ID, 1)
+	require.NoError(t, err)
+	assert.Empty(t, page)
 }

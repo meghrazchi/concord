@@ -159,6 +159,7 @@ func toolCases() map[string]toolCase {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{"email": victim.email}), mustShow: `"suppressed":false`}}
 		}},
 		"usage.get": scopedTool(map[string]any{}),
+		"plan.get":  scopedTool(map[string]any{}),
 		// credits.get takes no organization: the balance of the caller's own ledger; the
 		// victim's balance and entry IDs must not show in the answer.
 		"credits.get": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {

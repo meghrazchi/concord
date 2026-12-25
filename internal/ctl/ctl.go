@@ -41,6 +41,7 @@ Commands:
   billing         Open the billing provider's hosted checkout, customer portal and credit purchase page
   credits         The organization's credits (balance, ledger)
   domains         The organization's domains (dispute a domain name)
+  plan            The organization's plan, limits and use
   help            Show this help
 `
 
@@ -74,6 +75,8 @@ func RunIO(ctx context.Context, args []string, sio IO) int {
 		return runBilling(ctx, args[1:], sio)
 	case "credits":
 		return runCredits(ctx, args[1:], sio)
+	case "plan":
+		return runPlan(ctx, args[1:], sio)
 	case "domains":
 		return runDomains(ctx, args[1:], sio)
 	case "help", "-h", "-help", "--help":

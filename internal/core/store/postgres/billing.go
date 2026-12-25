@@ -297,3 +297,76 @@ func (v *view) PruneBillingEvents(ctx context.Context, before time.Time) (int64,
 	})
 	return removed, err
 }
+
+// billingListArguments checks the arguments of a cross-tenant billing list.
+func billingListArguments(provider string, afterOrg model.OrgID, limit int) (uuid.UUID, error) {
+	if provider == "" {
+		return uuid.Nil, model.Invalid("provider", "is required")
+	}
+	if limit < 1 || limit > model.MaxBillingBalancePage {
+		return uuid.Nil, model.Invalid("limit", "is out of range")
+	}
+	if afterOrg == "" {
+		return uuid.Nil, nil
+	}
+	after, err := orgUUID(afterOrg)
+	if err != nil {
+		return uuid.Nil, model.Invalid("after_org", "is not an organization ID")
+	}
+	return after, nil
+}
+
+// ListUnprovisionedBillingOrganizations implements ports.BillingStore.
+func (v *view) ListUnprovisionedBillingOrganizations(ctx context.Context, provider string, afterOrg model.OrgID, limit int) ([]model.OrgID, error) {
+	after, err := billingListArguments(provider, afterOrg, limit)
+	if err != nil {
+		return nil, err
+	}
+	var raw []byte
+	err = v.platformCall(ctx, "list unprovisioned billing organizations", false, func(q *storedb.Queries) error {
+		var err error
+		raw, err = q.ListUnprovisionedBillingOrganizations(ctx, storedb.ListUnprovisionedBillingOrganizationsParams{Provider: provider, AfterOrg: after, RowLimit: int64(limit)})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var ids []uuid.UUID
+	if err := json.Unmarshal(raw, &ids); err != nil {
+		return nil, fmt.Errorf("postgres: list unprovisioned billing organizations: decode: %w", err)
+	}
+	out := make([]model.OrgID, len(ids))
+	for i := range ids {
+		out[i] = toOrgID(ids[i])
+	}
+	return out, nil
+}
+
+// ListCreditBillingCustomers implements ports.BillingStore.
+func (v *view) ListCreditBillingCustomers(ctx context.Context, provider string, afterOrg model.OrgID, limit int) ([]model.BillingCustomer, error) {
+	after, err := billingListArguments(provider, afterOrg, limit)
+	if err != nil {
+		return nil, err
+	}
+	var raw []byte
+	err = v.platformCall(ctx, "list credit billing customers", false, func(q *storedb.Queries) error {
+		var err error
+		raw, err = q.ListCreditBillingCustomers(ctx, storedb.ListCreditBillingCustomersParams{Provider: provider, AfterOrg: after, RowLimit: int64(limit)})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		OrgID       uuid.UUID `json:"org_id"`
+		CustomerRef string    `json:"customer_ref"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, fmt.Errorf("postgres: list credit billing customers: decode: %w", err)
+	}
+	out := make([]model.BillingCustomer, len(rows))
+	for i := range rows {
+		out[i] = model.BillingCustomer{OrgID: toOrgID(rows[i].OrgID), Ref: rows[i].CustomerRef}
+	}
+	return out, nil
+}

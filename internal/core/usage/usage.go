@@ -13,11 +13,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/provision"
+	"github.com/meghrazchi/concord/internal/core/settings"
 )
 
 // DefaultRangeDays is the span of a query without a start date.
@@ -40,6 +43,21 @@ type Service struct {
 	clock ports.Clock
 	orgs  ports.OrganizationStore
 	plans *plan.Catalog
+	// limits resolves the limits in force and mailboxes counts the use of one.
+	limits    provision.Limits
+	mailboxes MailboxCounter
+}
+
+// MailboxCounter counts the mailboxes of an organization (ports.InboxStore).
+type MailboxCounter interface {
+	CountMailboxes(ctx context.Context, orgID model.OrgID) (int, error)
+}
+
+// WithLimits makes PlanLimits report the limits the settings catalog puts in
+// force, not only the plan's, and the number of mailboxes. It returns s.
+func (s *Service) WithLimits(limits provision.Limits, mailboxes MailboxCounter) *Service {
+	s.limits, s.mailboxes = limits, mailboxes
+	return s
 }
 
 // New returns the service.
@@ -65,6 +83,8 @@ type PlanReport struct {
 	// AcceptedToday and AcceptedMonthToDate are the recipients accepted,
 	// as metered so far.
 	AcceptedToday, AcceptedMonthToDate int64
+	// MailboxesUsed is the mailboxes the organization has.
+	MailboxesUsed int
 }
 
 // PlanLimits returns the limits of the principal's organization (scope
@@ -89,7 +109,44 @@ func (s *Service) PlanLimits(ctx context.Context, principal model.Principal) (Pl
 		return PlanReport{}, err
 	}
 	resolved, _ := s.plans.For(org)
-	return PlanReport{Plan: resolved, AcceptedToday: totals.Today.Accepted, AcceptedMonthToDate: totals.MonthToDate.Accepted}, nil
+	report := PlanReport{Plan: resolved, AcceptedToday: totals.Today.Accepted, AcceptedMonthToDate: totals.MonthToDate.Accepted}
+	if s.limits != nil {
+		if err := s.applyEffectiveLimits(ctx, org, &report.Plan); err != nil {
+			return PlanReport{}, err
+		}
+	}
+	if s.mailboxes != nil {
+		if report.MailboxesUsed, err = s.mailboxes.CountMailboxes(ctx, principal.OrgID); err != nil {
+			return PlanReport{}, fmt.Errorf("usage: count mailboxes: %w", err)
+		}
+	}
+	return report, nil
+}
+
+// applyEffectiveLimits replaces the plan's limits by those the send gates and
+// the mailbox create enforce (ADR-032): the same resolution, so what is
+// reported is what refuses.
+func (s *Service) applyEffectiveLimits(ctx context.Context, org model.Organization, limits *plan.Plan) error {
+	for key, target := range map[string]*int{
+		settings.KeyDailyQuota: &limits.DailySends, settings.KeyMCPHourlyBudget: &limits.MCPHourlyBudget,
+	} {
+		effective, err := s.limits.Effective(ctx, org, key)
+		if err != nil {
+			return fmt.Errorf("usage: %w", err)
+		}
+		if *target, err = effective.Int(0, math.MaxInt32); err != nil {
+			return fmt.Errorf("usage: %s: %w", key, err)
+		}
+	}
+	mailboxes, err := provision.ResolveMailboxLimits(ctx, s.limits, org)
+	if err != nil {
+		return fmt.Errorf("usage: %w", err)
+	}
+	limits.Mailboxes, limits.StorageBytes = 0, 0
+	if mailboxes.Enforced {
+		limits.Mailboxes, limits.StorageBytes = mailboxes.MaxCount, mailboxes.StorageBytes
+	}
+	return nil
 }
 
 // Query selects a usage report. Dates are RFC 3339 full-dates

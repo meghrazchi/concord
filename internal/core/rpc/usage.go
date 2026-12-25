@@ -89,5 +89,6 @@ func (h *UsageHandler) GetPlanLimits(ctx context.Context, _ *connect.Request[cor
 			MaxBodyRetentionDays: int64(report.Plan.MaxBodyRetentionDays),
 		},
 		AcceptedToday: report.AcceptedToday, AcceptedMonthToDate: report.AcceptedMonthToDate,
+		MailboxesUsed: int64(report.MailboxesUsed),
 	}), nil
 }

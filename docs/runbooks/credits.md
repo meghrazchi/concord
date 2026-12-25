@@ -2,7 +2,7 @@
 
 **Severity:** P1 (ledger mismatch, staff entry without audit row) / P2 (checks or expiry stalled, purchases rejected) / P3 (passes failing) · **Alerts:** `ConcordCreditLedgerMismatch`, `ConcordCreditStaffEntryWithoutAudit`, `ConcordCreditCheckStalled`, `ConcordCreditExpiryStalled`, `ConcordCreditPurchaseRejected`, `ConcordCreditPassFailing`
 
-The credit ledger (`credit_ledger`, [ADR-027 addendum](../adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits)) is append-only: the table rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role. Every entry carries `balance_after`, kept under a per-organization advisory lock. A periodic pass (`CONCORD_CREDITS_INTERVAL`, 1 to 5 minutes, default 5) checks that each balance equals the sum of its entries and that every staff entry has its audit row, and expires gift credits past their expiry.
+The credit ledger (`credit_ledger`, [ADR-027 addendum](../adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits)) is append-only: the table rejects `UPDATE`, `DELETE` and `TRUNCATE` for every role. Every entry carries `balance_after`, kept under a per-organization advisory lock. `usage` entries are the credit Stripe applied to invoices; drift between the ledger and Stripe is in the [billing payments runbook](./billing-payments.md). A periodic pass (`CONCORD_CREDITS_INTERVAL`, 1 to 5 minutes, default 5) checks that each balance equals the sum of its entries and that every staff entry has its audit row, and expires gift credits past their expiry.
 
 ## Symptoms
 

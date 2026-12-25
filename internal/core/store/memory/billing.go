@@ -309,3 +309,54 @@ func (s *view) PruneBillingEvents(ctx context.Context, before time.Time) (int64,
 	}
 	return removed, nil
 }
+
+// billingListArguments checks the arguments of a cross-tenant billing list.
+func billingListArguments(provider string, limit int) error {
+	if provider == "" {
+		return model.Invalid("provider", "is required")
+	}
+	if limit < 1 || limit > model.MaxBillingBalancePage {
+		return model.Invalid("limit", "is out of range")
+	}
+	return nil
+}
+
+// ListUnprovisionedBillingOrganizations implements ports.BillingStore.
+func (s *view) ListUnprovisionedBillingOrganizations(ctx context.Context, provider string, afterOrg model.OrgID, limit int) ([]model.OrgID, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if err := billingListArguments(provider, limit); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []model.OrgID
+	for orgID := range s.orgs {
+		if orgID > afterOrg && s.billing.customers[orgID].provider != provider && (s.tenant == "" || orgID == s.tenant) {
+			out = append(out, orgID)
+		}
+	}
+	slices.Sort(out)
+	return out[:min(len(out), limit)], nil
+}
+
+// ListCreditBillingCustomers implements ports.BillingStore.
+func (s *view) ListCreditBillingCustomers(ctx context.Context, provider string, afterOrg model.OrgID, limit int) ([]model.BillingCustomer, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if err := billingListArguments(provider, limit); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []model.BillingCustomer
+	for orgID, customer := range s.billing.customers {
+		if orgID > afterOrg && customer.provider == provider && len(s.credits.ledger(orgID)) > 0 && (s.tenant == "" || orgID == s.tenant) {
+			out = append(out, model.BillingCustomer{OrgID: orgID, Ref: customer.ref})
+		}
+	}
+	slices.SortFunc(out, func(a, b model.BillingCustomer) int { return strings.Compare(string(a.OrgID), string(b.OrgID)) })
+	return out[:min(len(out), limit)], nil
+}

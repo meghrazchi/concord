@@ -891,6 +891,19 @@
   {
     "type": "function",
     "function": {
+      "name": "plan_get",
+      "description": "Returns your organization's plan, the limits in force (recipients per day, mailboxes, mailbox storage, recipients per hour for one MCP credential, body retention) and the use so far: recipients accepted today and this month, and the number of mailboxes. A mailboxes or storage limit of 0 means none is enforced. Use it before a large send to see what is left of the daily limit. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "schedules_cancel",
       "description": "Cancels a scheduled send so no further run starts. A run that already started may finish the messages it has accepted. Canceling a schedule that is already canceled or completed returns it unchanged. It never sends mail. Fails with NOT_FOUND for a schedule that is not yours.",
       "parameters": {

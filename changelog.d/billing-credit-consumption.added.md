@@ -1,0 +1,4 @@
+- Credits now pay invoices before the payment method is charged: with the Stripe driver the credit ledger is mirrored to the Stripe customer balance, each invoice that used credit adds a `usage` entry, and differences are reported by the `ConcordBillingCreditDrift` alert.
+- With billing on, the organization's billing customer is created at signup, and missing ones are created by a periodic pass.
+- New webhook event `plan.changed` (`plan`, `previous_plan`).
+- Plan, limits in force and use against them: `GET /v1/plan`, the SDK `GetPlan`, `concordctl plan show` and the MCP tool `plan.get`.

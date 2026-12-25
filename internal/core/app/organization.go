@@ -59,7 +59,7 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 		// A plan change drops the organization's cached settings at once.
 		invalidator = append(invalidator, c.Settings)
 	}
-	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: invalidator, Plans: c.Plans})
+	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: invalidator, Plans: c.Plans, Events: c.planEvents})
 	if err != nil {
 		return fmt.Errorf("app: organizations: %w", err)
 	}

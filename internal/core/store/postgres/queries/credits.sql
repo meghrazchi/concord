@@ -47,20 +47,16 @@ WHERE org_id = @org_id AND seq < @before_seq::bigint
 ORDER BY seq DESC
 LIMIT @row_limit;
 
--- name: GetNextCreditExpiry :one
--- The soonest gift that has not expired or been reversed, with what is left
--- of it.
-SELECT g.expires_at AS expires_at, (g.amount + COALESCE(r.amount, 0))::bigint AS remaining
-FROM credit_ledger AS g
-LEFT JOIN credit_ledger AS r ON r.org_id = g.org_id AND r.reverses = g.id
-WHERE g.org_id = @org_id AND g.kind = 'gift' AND g.expires_at > @now::timestamptz
-  AND g.amount + COALESCE(r.amount, 0) > 0
-  AND NOT EXISTS (
-      SELECT 1 FROM credit_ledger AS e
-      WHERE e.org_id = g.org_id AND e.idempotency_key = 'expiry:' || g.id::text
-  )
-ORDER BY g.expires_at, g.seq
-LIMIT 1;
+-- name: ListAllCreditEntries :many
+-- The ledger oldest first, keyset on the sequence number: what is left of a
+-- gift depends on the usage that consumed it (model.GiftRemainders), so the
+-- caller reads every page.
+SELECT id, org_id, seq, kind, amount, currency, balance_after, actor_type, actor, reason, ticket, reverses,
+       expires_at, idempotency_key, created_at
+FROM credit_ledger
+WHERE org_id = @org_id AND seq > @after_seq::bigint
+ORDER BY seq
+LIMIT @row_limit;
 
 -- name: ListExpiredCreditGifts :one
 -- Cross-tenant through the SECURITY DEFINER function (the expiry job); a

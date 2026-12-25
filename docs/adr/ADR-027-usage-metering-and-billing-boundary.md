@@ -85,7 +85,7 @@ How it is built: the signature is the HMAC-SHA256 over `timestamp.raw_body` and 
 
 ## Addendum (2026-12-16): credits and gift credits
 
-**Built (2026-12-16), except `usage` entries and the Stripe customer-balance mapping.** Built: the `credit_ledger` (migration `00047`), the staff RPCs `GrantCredit` and `ReverseCreditEntry` (and `ListOrganizationCreditLedger`), `GET /v1/credits` and `/v1/credits/ledger`, the SDK, `concordctl credits` and `concordctl admin credits`, the tool `credits.get`, purchases and their refunds through the Stripe driver (`POST /v1/billing/credits/checkout`), the expiry job, the consistency check, metrics, alerts and [the runbook](../runbooks/credits.md). Not built, and still design below: `usage` entries (credits spent against invoices) and the mapping to Stripe's customer balance, because `plans.yaml` has no prices yet (risk 6). A partial refund is not reversed automatically; staff reverse it. Staff roles: there is no per-staff role table yet, so the admin service token acts as the staff `admin` role and `credits.Service` enforces it; other roles are refused in the service and tested there.
+**Built (2026-12-16); `usage` entries and the Stripe customer-balance mapping followed on 2026-12-24 ([addendum](#addendum-2026-12-24-credit-consumption-and-customer-provisioning)).** Built: the `credit_ledger` (migration `00047`), the staff RPCs `GrantCredit` and `ReverseCreditEntry` (and `ListOrganizationCreditLedger`), `GET /v1/credits` and `/v1/credits/ledger`, the SDK, `concordctl credits` and `concordctl admin credits`, the tool `credits.get`, purchases and their refunds through the Stripe driver (`POST /v1/billing/credits/checkout`), the expiry job, the consistency check, metrics, alerts and [the runbook](../runbooks/credits.md). A partial refund is not reversed automatically; staff reverse it. Staff roles: there is no per-staff role table yet, so the admin service token acts as the staff `admin` role and `credits.Service` enforces it; other roles are refused in the service and tested there.
 
 **The ledger.** Each organization has a `credit_ledger`. It is append-only: rows are only inserted.
 
@@ -161,3 +161,19 @@ The balance is derived from the ledger and never edited. The running `balance_af
 **The sync.** `concordctl admin billing sync [--dry-run]` also syncs prices: it goes through the same `SyncBillingPaymentMethods` RPC, whose response gains `price_drift`, so there is no new RPC and the ADR-032 parity row is unchanged (the Stripe secret key never leaves the core). For each plan it creates the product `concord_<plan>` when missing, the meter of the configured event name when missing, and each price whose key no active price holds; a price with the same key and amount is left alone, a changed amount is replaced as above, and an active price on a Concord product that holds no wanted key (left by a run that stopped half way, or removed from `plans.yaml`) is archived. It is idempotent. The Stripe key needs write access to Products, Prices and Billing meters.
 
 **Not done.** Customers already subscribed keep the price they hold; moving them to a new price is a decision per change and is not automated. A live test against Stripe is still open.
+
+## Addendum (2026-12-24): credit consumption and customer provisioning
+
+This addendum closes the two parts the credits addendum left as design (`usage` entries and the Stripe customer balance) and its open detail about prices.
+
+**Unit of consumption.** A credit is money: one unit is the smallest unit of the ledger currency (a cent). Stripe prices the invoice from the plan's prices in `plans.yaml` (by lookup key, above) and applies the customer balance to it before charging. The `usage` entry is the amount Stripe applied, so the core computes no price and needs none at export time.
+
+**Mapping.** The ledger is the source of truth and there is no mirror table. Every non-usage entry is written to the Stripe customer balance as one balance transaction, idempotent on the ledger entry ID (idempotency key and `concord_credit_entry` metadata). The balance transactions Stripe writes when it applies or gives back credit on an invoice become `usage` entries (one per invoice) and their reversals. A removal never takes the Stripe balance below zero, which would charge the customer. A change the core cannot account for (a dashboard edit, a credit note, another currency) is not copied into the ledger; it is reported as drift.
+
+**When it runs.** Right after the webhook of a payment, invoice or credit purchase, and in every pass of the billing account job (the grace check interval). A failed sync never fails the webhook. Drift, stalled and failing passes have metrics and alerts ([runbook](../runbooks/billing-payments.md)). The optional driver capability is `billing.CreditBalances`; the `file` driver has none, so it consumes no credit.
+
+**Order within the ledger.** `usage` consumes the gift that expires soonest first, then gifts without expiry, then purchased credit. A gift's expiry removes only what is left of it. Only the system reverses a `usage` entry.
+
+**Customer at signup.** With a driver that has customers, the Stripe customer (organization name, owner's email, `concord_org_id` metadata) is created when the organization is, and a periodic pass creates the missing ones, including for organizations older than billing. It is best effort: signup never fails or waits for Stripe.
+
+**Plan changes** publish the webhook event `plan.changed` (`plan`, `previous_plan`) to the organization's endpoints.

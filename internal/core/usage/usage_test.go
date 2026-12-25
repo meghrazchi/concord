@@ -17,6 +17,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/settings"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -331,4 +332,38 @@ func TestAggregatorRunDrainsBacklogThenWaits(t *testing.T) {
 		cancel()
 		require.NoError(t, <-done)
 	})
+}
+
+// fixedSettings answers each key with one value, standing for the settings
+// catalog with overrides in force.
+type fixedSettings map[string]int64
+
+func (f fixedSettings) Effective(_ context.Context, _ model.Organization, key string) (settings.Effective, error) {
+	return settings.Effective{Value: f[key]}, nil
+}
+
+type mailboxCount int
+
+func (c mailboxCount) CountMailboxes(context.Context, model.OrgID) (int, error) { return int(c), nil }
+
+func TestPlanLimitsReportsTheLimitsInForce(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	catalog, err := plan.Default()
+	require.NoError(t, err)
+	_, err = fixture.store.Stores().Organizations.SetOrganizationPlan(t.Context(), fixture.org, "growth")
+	require.NoError(t, err)
+	fixture.svc.WithPlans(fixture.store.Stores().Organizations, catalog).WithLimits(fixedSettings{
+		settings.KeyDailyQuota: 70, settings.KeyMCPHourlyBudget: 7,
+		settings.KeyMailboxCount: 4, settings.KeyMailboxStorageBytes: 4096,
+	}, mailboxCount(2))
+
+	report, err := fixture.svc.PlanLimits(t.Context(), reader(fixture.org, model.ScopeUsageRead))
+
+	require.NoError(t, err)
+	assert.Equal(t, 70, report.Plan.DailySends)
+	assert.Equal(t, 7, report.Plan.MCPHourlyBudget)
+	assert.Equal(t, 4, report.Plan.Mailboxes)
+	assert.EqualValues(t, 4096, report.Plan.StorageBytes)
+	assert.Equal(t, 2, report.MailboxesUsed)
 }

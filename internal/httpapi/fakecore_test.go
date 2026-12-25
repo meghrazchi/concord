@@ -399,6 +399,16 @@ func (f *fakeCore) CreatePortalSession(_ context.Context, r *connect.Request[cor
 	return connect.NewResponse(&corev1.CreatePortalSessionResponse{Url: "https://pay.example/portal"}), nil
 }
 
+func (f *fakeCore) GetPlanLimits(_ context.Context, r *connect.Request[corev1.GetPlanLimitsRequest]) (*connect.Response[corev1.GetPlanLimitsResponse], error) {
+	if err := f.record("GetPlanLimits", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.GetPlanLimitsResponse{
+		Plan: "starter", Limits: &corev1.PlanLimits{DailySends: 2000, Mailboxes: 10},
+		AcceptedToday: 131, AcceptedMonthToDate: 4200, MailboxesUsed: 3,
+	}), nil
+}
+
 func (f *fakeCore) GetUsage(_ context.Context, r *connect.Request[corev1.GetUsageRequest]) (*connect.Response[corev1.GetUsageResponse], error) {
 	if err := f.record("GetUsage", r.Header(), r.Msg); err != nil {
 		return nil, err

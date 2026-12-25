@@ -62,6 +62,9 @@ type Deps struct {
 	Invalidator Invalidator
 	// Plans validates plan names for SetPlan; nil refuses SetPlan.
 	Plans *plan.Catalog
+	// Events receives plan changes (the plan.changed webhook); nil publishes
+	// none.
+	Events ports.PlanEvents
 }
 
 // Service changes organizations.
@@ -164,8 +167,25 @@ func (s *Service) SetPlan(ctx context.Context, org model.OrgID, service, name, r
 		return model.Organization{}, fmt.Errorf("organization: set plan: %w", err)
 	}
 	return s.staffChange(ctx, org, service, ActionSetPlanPrefix+name, requestID, func(ctx context.Context, tx ports.Stores) (model.Organization, error) {
-		return tx.Organizations.SetOrganizationPlan(ctx, org, name)
+		return s.changePlan(ctx, tx, org, name)
 	})
+}
+
+// changePlan stores the plan and publishes the change when the name differs.
+func (s *Service) changePlan(ctx context.Context, tx ports.Stores, org model.OrgID, name string) (model.Organization, error) {
+	before, err := tx.Organizations.GetOrganization(ctx, org)
+	if err != nil {
+		return model.Organization{}, err //nolint:wrapcheck // wrapped by the caller.
+	}
+	changed, err := tx.Organizations.SetOrganizationPlan(ctx, org, name)
+	if err != nil || s.d.Events == nil || before.Plan == name {
+		return changed, err //nolint:wrapcheck // wrapped by the caller.
+	}
+	change := model.PlanChange{OrgID: org, From: before.Plan, To: name, At: s.d.Clock.Now()}
+	if err := s.d.Events.PlanChanged(ctx, tx, change); err != nil {
+		return model.Organization{}, fmt.Errorf("publish plan change: %w", err)
+	}
+	return changed, nil
 }
 
 // Resume lifts a suspension.

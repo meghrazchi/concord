@@ -155,6 +155,7 @@ func (s *Service) Run(ctx context.Context) error {
 		if _, err := s.deps.Store.PruneBillingEvents(ctx, s.now().Add(-s.cfg.EventRetention)); err != nil && ctx.Err() == nil {
 			s.log.WarnContext(ctx, "pruning billing webhook events failed", "error", err)
 		}
+		s.reconcile(ctx)
 		if lastDrift.IsZero() || s.now().Sub(lastDrift) >= s.cfg.DriftInterval {
 			lastDrift = s.now()
 			if _, err := s.CheckPaymentMethods(ctx); err != nil && ctx.Err() == nil {
@@ -162,5 +163,16 @@ func (s *Service) Run(ctx context.Context) error {
 			}
 		}
 		timer.Reset(s.cfg.Interval)
+	}
+}
+
+// reconcile creates missing customers and brings the credit ledgers and the
+// provider's balances together. A failed pass is logged, never fatal.
+func (s *Service) reconcile(ctx context.Context) {
+	if _, err := s.ProvisionMissing(ctx); err != nil && ctx.Err() == nil {
+		s.log.WarnContext(ctx, "billing customer provisioning pass failed", "error", err)
+	}
+	if _, err := s.ReconcileCredits(ctx); err != nil && ctx.Err() == nil {
+		s.log.WarnContext(ctx, "credit reconciliation failed", "error", err)
 	}
 }

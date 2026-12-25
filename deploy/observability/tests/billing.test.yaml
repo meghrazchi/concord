@@ -177,3 +177,104 @@ tests:
             exp_annotations:
               summary: The payment method comparison with the billing provider has not succeeded for three days.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: credit drift warns after half an hour and clears when it is gone
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_credit_drift_organizations{pod="core-0"}'
+        values: '0x3 1x12 0x6'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordBillingCreditDrift
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: ConcordBillingCreditDrift
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Credit at the billing provider differs from the ledger for at least one organization.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+      - eval_time: 100m
+        alertname: ConcordBillingCreditDrift
+        exp_alerts: []
+
+  - name: a credit reconciliation that stopped warns, one that never ran does not
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_credit_sync_last_success_timestamp_seconds{pod="core-0"}'
+        values: '600x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordBillingCreditSyncStalled
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ConcordBillingCreditSyncStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: No credit reconciliation with the billing provider has succeeded for an hour.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: a deployment without billing never warns about credit reconciliation
+    interval: 5m
+    input_series:
+      - series: 'concord_billing_credit_sync_last_success_timestamp_seconds{pod="core-0"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ConcordBillingCreditSyncStalled
+        exp_alerts: []
+
+  - name: reconciliations that keeps failing warns after an hour
+    interval: 10m
+    input_series:
+      - series: 'concord_billing_credit_sync_total{result="error",pod="core-0"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordBillingCreditSyncFailing
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ConcordBillingCreditSyncFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Organizations keep failing to reconcile their credit with the billing provider.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: a single reconciliations failure does not warn
+    interval: 10m
+    input_series:
+      - series: 'concord_billing_credit_sync_total{result="error",pod="core-0"}'
+        values: '0 1+0x19'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ConcordBillingCreditSyncFailing
+        exp_alerts: []
+
+  - name: provisioning that keeps failing warns after an hour
+    interval: 10m
+    input_series:
+      - series: 'concord_billing_customer_provisioning_total{result="error",pod="core-0"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordBillingProvisioningFailing
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ConcordBillingProvisioningFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Billing customers keep failing to be created for organizations.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+
+  - name: a single provisioning failure does not warn
+    interval: 10m
+    input_series:
+      - series: 'concord_billing_customer_provisioning_total{result="error",pod="core-0"}'
+        values: '0 1+0x19'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ConcordBillingProvisioningFailing
+        exp_alerts: []

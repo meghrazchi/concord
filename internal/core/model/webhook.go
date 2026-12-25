@@ -29,13 +29,14 @@ const (
 	WebhookDomainOwnerLost   WebhookEventType = "domain.ownership_lost"
 	WebhookSendingPaused     WebhookEventType = "sending.paused"
 	WebhookSendingResumed    WebhookEventType = "sending.resumed"
+	WebhookPlanChanged       WebhookEventType = "plan.changed"
 )
 
 var webhookEventTypes = []WebhookEventType{
 	WebhookEmailQueued, WebhookEmailSent, WebhookEmailDelivered, WebhookEmailDeferred, WebhookEmailBounced,
 	WebhookEmailComplained, WebhookEmailUnsubscribed, WebhookEmailOpened, WebhookEmailClicked, WebhookEmailInbound,
 	WebhookDomainVerified, WebhookDomainDegraded, WebhookDomainReleased, WebhookDomainTakenOver, WebhookDomainOwnerLost,
-	WebhookSendingPaused, WebhookSendingResumed,
+	WebhookSendingPaused, WebhookSendingResumed, WebhookPlanChanged,
 }
 
 // WebhookEventTypes returns every documented event type (a copy).

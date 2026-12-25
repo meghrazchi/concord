@@ -52,6 +52,7 @@ func Catalog(core Core) []Tool {
 		domainsDisputeOpen(core.Domains),
 		suppressionsCheck(core.Suppressions),
 		usageGet(core.Usage),
+		planGet(core.Usage),
 		deliverabilityHealth(core.Reputation),
 		deliverabilityDMARC(core.Domains, core.Feedback),
 		deliverabilityTLSReports(core.Domains, core.Feedback),

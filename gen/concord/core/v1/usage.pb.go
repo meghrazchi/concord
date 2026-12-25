@@ -142,6 +142,11 @@ func (x *PlanLimits) GetMaxBodyRetentionDays() int64 {
 }
 
 // GetPlanLimitsResponse is the plan, its limits and the use so far.
+//
+// The limits are the ones in force: the plan's, unless staff overrode one for
+// the organization or the organization chose a lower one (settings catalog).
+// A mailboxes or storage_bytes limit of 0 means none is enforced (an
+// organization without a plan).
 type GetPlanLimitsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Plan name; empty for an organization that predates plans (its own daily
@@ -153,8 +158,10 @@ type GetPlanLimitsResponse struct {
 	AcceptedToday int64 `protobuf:"varint,3,opt,name=accepted_today,json=acceptedToday,proto3" json:"accepted_today,omitempty"`
 	// Recipients accepted from the first of the month through today.
 	AcceptedMonthToDate int64 `protobuf:"varint,4,opt,name=accepted_month_to_date,json=acceptedMonthToDate,proto3" json:"accepted_month_to_date,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Mailboxes the organization has now.
+	MailboxesUsed int64 `protobuf:"varint,5,opt,name=mailboxes_used,json=mailboxesUsed,proto3" json:"mailboxes_used,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetPlanLimitsResponse) Reset() {
@@ -211,6 +218,13 @@ func (x *GetPlanLimitsResponse) GetAcceptedToday() int64 {
 func (x *GetPlanLimitsResponse) GetAcceptedMonthToDate() int64 {
 	if x != nil {
 		return x.AcceptedMonthToDate
+	}
+	return 0
+}
+
+func (x *GetPlanLimitsResponse) GetMailboxesUsed() int64 {
+	if x != nil {
+		return x.MailboxesUsed
 	}
 	return 0
 }
@@ -559,12 +573,13 @@ const file_concord_core_v1_usage_proto_rawDesc = "" +
 	"\tmailboxes\x18\x02 \x01(\x03R\tmailboxes\x12#\n" +
 	"\rstorage_bytes\x18\x03 \x01(\x03R\fstorageBytes\x12*\n" +
 	"\x11mcp_hourly_budget\x18\x04 \x01(\x03R\x0fmcpHourlyBudget\x125\n" +
-	"\x17max_body_retention_days\x18\x05 \x01(\x03R\x14maxBodyRetentionDays\"\xbc\x01\n" +
+	"\x17max_body_retention_days\x18\x05 \x01(\x03R\x14maxBodyRetentionDays\"\xe3\x01\n" +
 	"\x15GetPlanLimitsResponse\x12\x12\n" +
 	"\x04plan\x18\x01 \x01(\tR\x04plan\x123\n" +
 	"\x06limits\x18\x02 \x01(\v2\x1b.concord.core.v1.PlanLimitsR\x06limits\x12%\n" +
 	"\x0eaccepted_today\x18\x03 \x01(\x03R\racceptedToday\x123\n" +
-	"\x16accepted_month_to_date\x18\x04 \x01(\x03R\x13acceptedMonthToDate\"|\n" +
+	"\x16accepted_month_to_date\x18\x04 \x01(\x03R\x13acceptedMonthToDate\x12%\n" +
+	"\x0emailboxes_used\x18\x05 \x01(\x03R\rmailboxesUsed\"|\n" +
 	"\x0fGetUsageRequest\x12\x1d\n" +
 	"\n" +
 	"start_date\x18\x01 \x01(\tR\tstartDate\x12\x19\n" +

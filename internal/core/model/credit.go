@@ -329,13 +329,16 @@ func (e CreditEntry) validateStaffFields() error {
 	return nil
 }
 
-// ReverseAmount returns the amount of the reversal of original and refuses
-// what cannot be reversed. expiry is the original gift's expiry entry, nil
-// when it has none, and reversal the existing reversal of the original,
-// nil when there is none. Errors: CREDIT_ENTRY_NOT_REVERSIBLE.
-func ReverseAmount(original CreditEntry, expiry, reversal *CreditEntry) (int64, error) {
+// ReverseAmount returns the amount of the reversal of original, written by
+// an actor of type by, and refuses what cannot be reversed. A gift or a
+// purchase can be reversed; a usage entry only by the system, when the
+// billing provider gives the credit back (a voided invoice). expiry is the
+// original gift's expiry entry, nil when it has none, and reversal the
+// existing reversal of the original, nil when there is none. Errors:
+// CREDIT_ENTRY_NOT_REVERSIBLE.
+func ReverseAmount(original CreditEntry, expiry, reversal *CreditEntry, by CreditActorType) (int64, error) {
 	switch {
-	case !original.Kind.Reversible():
+	case !original.Kind.Reversible() && (original.Kind != CreditUsage || by != CreditActorSystem):
 		return 0, Reject(reason.CreditEntryNotReversible, "only a gift or a purchase can be reversed")
 	case reversal != nil:
 		return 0, Reject(reason.CreditEntryNotReversible, "the entry was reversed already")
@@ -346,15 +349,8 @@ func ReverseAmount(original CreditEntry, expiry, reversal *CreditEntry) (int64, 
 }
 
 // ExpiryAmount returns the amount of the expiry entry of a gift: what is
-// left of it, which is the gift less its reversal, capped by the balance
-// (credit already used is not taken back). It is never positive.
-func ExpiryAmount(gift CreditEntry, reversal *CreditEntry, balance int64) int64 {
-	left := gift.Amount
-	if reversal != nil {
-		left += reversal.Amount
-	}
-	return -max(0, min(left, balance))
-}
+// left of it (GiftRemainders), capped by the balance. It is never positive.
+func ExpiryAmount(remaining, balance int64) int64 { return -max(0, min(remaining, balance)) }
 
 // CreditCheck is the result of the scheduled consistency check of the
 // ledgers.

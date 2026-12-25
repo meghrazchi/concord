@@ -331,6 +331,16 @@ type DomainDisputeStore interface {
 	ListDomainDisputes(ctx context.Context, q model.DomainDisputeQuery) ([]model.DomainDispute, error)
 }
 
+// PlanEvents receives the plan changes of organizations (by staff, by the
+// billing provider or for non-payment). It is called inside the transaction
+// that changes the plan, with that transaction's stores, so a webhook is
+// enqueued exactly when the change commits; returning an error rolls the
+// change back. Implementations must not call InTenantTx.
+type PlanEvents interface {
+	// PlanChanged reports one change.
+	PlanChanged(ctx context.Context, tx Stores, change model.PlanChange) error
+}
+
 // DomainEvents receives the status transitions of sending domains (pending
 // -> active, active -> degraded_dns, degraded_dns -> active), whether a
 // customer's verification or the DNS reconciler caused them. It is called
@@ -1180,6 +1190,18 @@ type BillingStore interface {
 	// PruneBillingEvents forgets the event IDs recorded before the given
 	// time and returns how many it removed.
 	PruneBillingEvents(ctx context.Context, before time.Time) (int64, error)
+	// ListUnprovisionedBillingOrganizations returns, across every
+	// organization (inside a tenant transaction: only that tenant), those
+	// without a customer at provider, ordered by ID, after afterOrg. It
+	// includes organizations awaiting deletion, which the caller skips. Errors: ErrInvalid for an empty provider or a
+	// limit outside 1 to MaxBillingBalancePage.
+	ListUnprovisionedBillingOrganizations(ctx context.Context, provider string, afterOrg model.OrgID, limit int) ([]model.OrgID, error)
+	// ListCreditBillingCustomers returns, across every organization (inside
+	// a tenant transaction: only that tenant), the customers at provider of
+	// the organizations that have credit ledger entries, ordered by
+	// organization, after afterOrg. Errors as
+	// ListUnprovisionedBillingOrganizations.
+	ListCreditBillingCustomers(ctx context.Context, provider string, afterOrg model.OrgID, limit int) ([]model.BillingCustomer, error)
 }
 
 // Transactor runs units of work atomically (the data-access skill's

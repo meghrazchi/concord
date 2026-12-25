@@ -63,3 +63,22 @@ func TestGetUsageRejectsBadParameters(t *testing.T) {
 	w := do(t, api, reqSpec{method: "GET", path: "/v1/usage"})
 	assert.Equal(t, 403, w.Code)
 }
+
+func TestGetPlan(t *testing.T) {
+	t.Parallel()
+	api, _ := newAPI(t, nil)
+
+	recorder := do(t, api, reqSpec{method: "GET", path: "/v1/plan"})
+
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	body := decode(t, recorder)
+	assert.Equal(t, "starter", body["plan"])
+	limits, ok := body["limits"].(map[string]any)
+	require.True(t, ok)
+	assert.InDelta(t, 2000, limits["daily_sends"], 0)
+	assert.InDelta(t, 0, limits["storage_bytes"], 0, "an unenforced limit is present")
+	used, ok := body["usage"].(map[string]any)
+	require.True(t, ok)
+	assert.InDelta(t, 131, used["accepted_today"], 0)
+	assert.InDelta(t, 3, used["mailboxes"], 0)
+}

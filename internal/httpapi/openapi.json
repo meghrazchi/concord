@@ -1060,6 +1060,16 @@
         }
       }
     },
+    "/v1/plan": {
+      "get": {
+        "operationId": "getPlan", "summary": "Read the plan, its limits and the use against them (usage:read)",
+        "description": "Returns the organization's plan, the limits in force (the plan's, unless staff overrode one or the organization chose a lower one) and the use so far. Usage is metered and about one aggregation interval behind. A `mailboxes` or `storage_bytes` limit of 0 means none is enforced (an organization without a plan, whose `plan` is empty). MCP tool: `plan.get`. Plan changes are announced by the `plan.changed` webhook.",
+        "responses": {
+          "200": { "description": "The plan", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Plan" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/billing/checkout": {
       "post": {
         "operationId": "createCheckout", "summary": "Open the billing provider's hosted checkout for a plan (billing:write)",
@@ -1725,7 +1735,7 @@
       },
       "WebhookEventType": {
         "type": "string",
-        "x-extensible-enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "domain.released", "domain.taken_over", "domain.ownership_lost", "sending.paused", "sending.resumed"]
+        "x-extensible-enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "domain.released", "domain.taken_over", "domain.ownership_lost", "sending.paused", "sending.resumed", "plan.changed"]
       },
       "InboundSettings": {
         "type": "object", "required": ["domain_id", "enabled"],
@@ -2285,6 +2295,30 @@
           "stream": { "type": "string", "enum": ["all", "transactional", "marketing"] },
           "data": { "type": "array", "items": { "$ref": "#/components/schemas/UsageDay" }, "maxItems": 732 },
           "totals": { "$ref": "#/components/schemas/UsageCounters" }
+        }
+      },
+      "Plan": {
+        "type": "object", "required": ["plan", "limits", "usage"],
+        "properties": {
+          "plan": { "type": "string", "description": "Plan name, for example growth; empty for an organization that predates plans. New plans may be added." },
+          "limits": {
+            "type": "object", "required": ["daily_sends", "mailboxes", "storage_bytes", "mcp_hourly_budget", "max_body_retention_days"],
+            "properties": {
+              "daily_sends": { "type": "integer", "format": "int64", "description": "Recipients accepted per UTC day, all streams." },
+              "mailboxes": { "type": "integer", "format": "int64", "description": "Mailboxes; 0 when no limit is enforced." },
+              "storage_bytes": { "type": "integer", "format": "int64", "description": "Mailbox storage in bytes; 0 when no limit is enforced." },
+              "mcp_hourly_budget": { "type": "integer", "format": "int64", "description": "Recipients one MCP credential may send to per hour." },
+              "max_body_retention_days": { "type": "integer", "format": "int64", "description": "Upper bound of the transactional body retention in days." }
+            }
+          },
+          "usage": {
+            "type": "object", "required": ["accepted_today", "accepted_month_to_date", "mailboxes"],
+            "properties": {
+              "accepted_today": { "type": "integer", "format": "int64", "description": "Recipients accepted today (UTC), against limits.daily_sends." },
+              "accepted_month_to_date": { "type": "integer", "format": "int64", "description": "Recipients accepted this month." },
+              "mailboxes": { "type": "integer", "format": "int64", "description": "Mailboxes the organization has, against limits.mailboxes." }
+            }
+          }
         }
       },
       "Outcomes": {

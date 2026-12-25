@@ -60,6 +60,7 @@ func (s *Service) HandleWebhook(ctx context.Context, header http.Header, body []
 		s.count(ctx, event.Type, "error")
 		return WebhookResult{}, fmt.Errorf("billingaccount: record event: %w", err)
 	}
+	s.syncCreditsAfter(ctx, event)
 	return s.count(ctx, event.Type, outcome), nil
 }
 
