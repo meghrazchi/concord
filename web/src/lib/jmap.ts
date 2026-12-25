@@ -40,7 +40,15 @@ export interface MessageSummary {
   keywords: Record<string, boolean>
 }
 
+export interface Attachment {
+  blobId: string
+  name: string | null
+  type: string
+  size: number
+}
+
 export interface MessageBody extends MessageSummary {
+  attachments?: Attachment[]
   to: EmailAddress[] | null
   cc: EmailAddress[] | null
   textBody: { partId: string; type: string }[]
@@ -196,6 +204,7 @@ export async function readMessage(
           'textBody',
           'htmlBody',
           'bodyValues',
+          'attachments',
         ],
         fetchTextBodyValues: true,
         fetchHTMLBodyValues: true,
@@ -207,6 +216,21 @@ export async function readMessage(
   const message = result<{ list: MessageBody[] }>(responses, 'g').list[0]
   if (!message) throw new ApiError(404, 'NOT_FOUND', 'The message no longer exists.')
   return message
+}
+
+/**
+ * A blob of the mailbox. The proxy serves every download as an opaque
+ * attachment, and the console only saves it, never renders it.
+ */
+export async function downloadAttachment(
+  credentials: MailCredentials,
+  accountId: string,
+  blobId: string,
+  name: string,
+): Promise<Blob> {
+  const path = [accountId, blobId, name].map(encodeURIComponent).join('/')
+  const response = await send(credentials, `/jmap/download/${path}`)
+  return response.blob()
 }
 
 export async function markRead(

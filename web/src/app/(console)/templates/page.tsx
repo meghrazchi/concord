@@ -1,11 +1,31 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
+import { ConfirmButton } from '@/components/form-controls'
 import { MessageFrame } from '@/components/message-frame'
-import { Badge, Button, Card, ListView, Loading, PageHeader } from '@/components/ui'
-import { post } from '@/lib/api'
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorNote,
+  ListView,
+  Loading,
+  PageHeader,
+  useAction,
+} from '@/components/ui'
+import { del, get, post } from '@/lib/api'
+import type { TemplateDetail } from '@/lib/content-types'
+import { useAccess } from '@/lib/session'
 import type { Template, TemplatePreview } from '@/lib/types'
 import { useResource, usePagedList } from '@/lib/use-resource'
+
+// The editor and the version history load only when somebody opens them.
+const TemplateEditor = lazy(async () => ({
+  default: (await import('@/components/templates/template-editor')).TemplateEditor,
+}))
+const TemplateVersions = lazy(async () => ({
+  default: (await import('@/components/templates/template-versions')).TemplateVersions,
+}))
 
 function Preview({ template }: { template: Template }) {
   const preview = useResource<TemplatePreview>(`preview:${template.id}`, () =>
@@ -36,16 +56,45 @@ function Preview({ template }: { template: Template }) {
   )
 }
 
+type Open =
+  | { view: 'preview'; template: Template }
+  | { view: 'versions'; template: Template }
+  | { view: 'new' }
+  | { view: 'edit'; detail: TemplateDetail }
+
 export default function TemplatesPage() {
+  const canWrite = useAccess('templates') === 'write'
   const list = usePagedList<Template>('/v1/templates')
-  const [selected, setSelected] = useState<Template>()
+  const [open, setOpen] = useState<Open>()
+  // A new number starts a fresh editor; saving keeps the one on screen.
+  const [editorKey, setEditorKey] = useState(0)
+  const action = useAction()
+  const edit = (id: string, version?: number) =>
+    action.run(async () => {
+      const detail = await get<TemplateDetail>(`/v1/templates/${id}`, { version })
+      setEditorKey((key) => key + 1)
+      setOpen({ view: 'edit', detail })
+    })
   return (
     <>
       <PageHeader
         title="Templates"
-        lead="Stored MJML and HTML templates with numbered versions. The visual editor is not built yet; create and publish versions with the API, SDK or concordctl."
-      />
+        lead="MJML and HTML templates with numbered versions. Only the published version is sent."
+      >
+        {canWrite ? (
+          <Button
+            tone="primary"
+            onClick={() => {
+              setEditorKey((key) => key + 1)
+              setOpen({ view: 'new' })
+            }}
+          >
+            New template
+          </Button>
+        ) : null}
+      </PageHeader>
       <Card title="Templates">
+        <ErrorNote error={action.error} />
         <ListView
           list={list}
           caption="Templates"
@@ -67,19 +116,75 @@ export default function TemplatesPage() {
             {
               header: 'Actions',
               cell: (t) => (
-                <Button
-                  onClick={() => {
-                    setSelected(t)
-                  }}
-                >
-                  Preview<span className="sr-only"> {t.name}</span>
-                </Button>
+                <span className="flex flex-wrap gap-2">
+                  <Button
+                    onClick={() => {
+                      setOpen({ view: 'preview', template: t })
+                    }}
+                  >
+                    Preview<span className="sr-only"> {t.name}</span>
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      setOpen({ view: 'versions', template: t })
+                    }}
+                  >
+                    Versions<span className="sr-only"> of {t.name}</span>
+                  </Button>
+                  {canWrite ? (
+                    <>
+                      <Button disabled={action.busy} onClick={() => void edit(t.id)}>
+                        Edit<span className="sr-only"> {t.name}</span>
+                      </Button>
+                      <ConfirmButton
+                        label="Delete"
+                        subject={t.name}
+                        disabled={action.busy}
+                        onConfirm={() =>
+                          void action.run(async () => {
+                            await del(`/v1/templates/${t.id}`)
+                            setOpen(undefined)
+                            list.reload()
+                          })
+                        }
+                      />
+                    </>
+                  ) : null}
+                </span>
               ),
             },
           ]}
         />
       </Card>
-      {selected ? <Preview key={selected.id} template={selected} /> : null}
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        {open?.view === 'preview' ? (
+          <Preview key={open.template.id} template={open.template} />
+        ) : null}
+        {open?.view === 'versions' ? (
+          <TemplateVersions
+            key={open.template.id}
+            template={open.template}
+            canWrite={canWrite}
+            onOpen={(version) => void edit(open.template.id, version)}
+            onPublished={(template) => {
+              setOpen({ view: 'versions', template })
+              list.reload()
+            }}
+          />
+        ) : null}
+        {open?.view === 'new' || open?.view === 'edit' ? (
+          <TemplateEditor
+            key={editorKey}
+            detail={open.view === 'edit' ? open.detail : undefined}
+            onSaved={() => {
+              list.reload()
+            }}
+            onClose={() => {
+              setOpen(undefined)
+            }}
+          />
+        ) : null}
+      </Suspense>
     </>
   )
 }

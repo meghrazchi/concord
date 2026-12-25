@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { SettingsPanel } from '@/components/settings-panel'
 import {
   Button,
@@ -8,18 +8,21 @@ import {
   ErrorNote,
   Field,
   Loading,
-  NotAvailable,
   Notice,
   PageHeader,
   SelectField,
   useAction,
 } from '@/components/ui'
-import { type Page, get, post } from '@/lib/api'
+import { type Page, get, post, userError } from '@/lib/api'
 import { daysAgoUtc, formatNumber } from '@/lib/format'
 import { stripeUrl } from '@/lib/stripe'
 import { useAccess } from '@/lib/session'
 import type { Setting, Usage } from '@/lib/types'
 import { useResource } from '@/lib/use-resource'
+
+const Credits = lazy(async () => ({
+  default: (await import('@/components/billing/credits')).Credits,
+}))
 
 export default function BillingPage() {
   const canWrite = useAccess('billing') === 'write'
@@ -38,7 +41,7 @@ export default function BillingPage() {
       const session = await post<{ url: string }>(path, body)
       const target = stripeUrl(session.url)
       if (!target)
-        throw new Error('The billing provider returned an address that is not a Stripe page.')
+        throw userError('The billing provider returned an address that is not a Stripe page.')
       window.location.assign(target)
     })
   return (
@@ -134,9 +137,9 @@ export default function BillingPage() {
           <SettingsPanel categoryPrefix="billing." title="Billing settings" canWrite={false} />
         </>
       ) : null}
-      <NotAvailable title="The credit balance">
-        Credits and their ledger are designed but not built, so there is no balance to show.
-      </NotAvailable>
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <Credits canPurchase={canWrite} />
+      </Suspense>
     </>
   )
 }

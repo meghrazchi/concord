@@ -84,6 +84,7 @@ const consolePolicy = [
 // meta tag cannot carry.
 const viewerHtml = readFileSync(join(outDir, viewerPage), 'utf8')
 const viewerMeta = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(viewerHtml)?.[1]
+// eslint-disable-next-line no-restricted-syntax -- a build script, not the console
 if (!viewerMeta) throw new Error('message-viewer.html has no Content-Security-Policy meta tag')
 const viewerPolicy = `${viewerMeta}; frame-ancestors 'self'`
 

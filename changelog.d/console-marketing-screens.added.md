@@ -1,0 +1,2 @@
+- Console: create, edit, preview and publish templates with a block editor that writes MJML; create audiences and segments and manage members; create, schedule, pause, resume and cancel campaigns; add, import, export and erase contacts; see the credit balance and ledger and buy credits; turn the authenticator app (TOTP) on and off with recovery codes.
+- Webmail: search your mailboxes and download attachments.

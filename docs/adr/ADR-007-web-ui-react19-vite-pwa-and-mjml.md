@@ -38,7 +38,7 @@ The visual drag-and-drop editor of the web console is not built; this addendum c
 
 ## Addendum (2026-12-16): the organization console's menus
 
-**Built (2026-12-16, `web/`) as far as the API goes; the rest is design.** The menus, the role table and the settings pages below are implemented (`web/src/lib/menu.ts`, tested against this table). Pages for areas without an API (senders, the audit log, credits, SSO, the IP allowlist, DMARC reports) show "not available yet". The staff console is a separate app (`web-staff/`, see the addendum below). This is the decision for the console's menus. They follow the categories of common email admin consoles (Google Workspace, Microsoft 365, Mailgun):
+**Built (2026-12-16, `web/`) as far as the API goes; the rest is design.** The menus, the role table and the settings pages below are implemented (`web/src/lib/menu.ts`, tested against this table). Pages for areas without an API (senders, the audit log, SSO, the IP allowlist, DMARC reports) show "not available yet". The staff console is a separate app (`web-staff/`, see the addendum below). This is the decision for the console's menus. They follow the categories of common email admin consoles (Google Workspace, Microsoft 365, Mailgun):
 
 | Menu | What it holds |
 | :--- | :--- |

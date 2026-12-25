@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { api, setCsrfToken } from './api'
+import { api, setCsrfToken, userError } from './api'
 
 // WebAuthn through the console API (docs/API.md "Passkeys"). The core builds
 // the options and verifies the answer; the browser only runs the ceremony.
@@ -32,7 +32,7 @@ export async function signInWithPasskey(mfaToken?: string): Promise<void> {
     begin.options.publicKey as PublicKeyCredentialRequestOptionsJSON,
   )
   const credential = await navigator.credentials.get({ publicKey })
-  if (!(credential instanceof PublicKeyCredential)) throw new Error('No passkey was chosen.')
+  if (!(credential instanceof PublicKeyCredential)) throw userError('No passkey was chosen.')
   const finish = await api<{ csrf_token: string }>('POST', '/console/v1/login/passkey/finish', {
     body: {
       challenge_token: begin.challenge_token,
@@ -57,7 +57,7 @@ export async function registerPasskey(password: string, name: string): Promise<R
     begin.options.publicKey as PublicKeyCredentialCreationOptionsJSON,
   )
   const credential = await navigator.credentials.create({ publicKey })
-  if (!(credential instanceof PublicKeyCredential)) throw new Error('No passkey was created.')
+  if (!(credential instanceof PublicKeyCredential)) throw userError('No passkey was created.')
   const finish = await api<RegisteredPasskey>('POST', '/console/v1/passkeys/register/finish', {
     body: {
       challenge_token: begin.challenge_token,

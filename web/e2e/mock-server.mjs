@@ -8,6 +8,7 @@ import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
+import { featureRoutes, totpRoutes } from './mock-features.mjs'
 
 const root = new URL('..', import.meta.url).pathname
 const outDir = join(root, 'out')
@@ -185,10 +186,14 @@ function json(res, status, body, type = 'application/json') {
   res.end(text)
 }
 
-async function readBody(req) {
+async function readText(req) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
-  const text = Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+async function readBody(req) {
+  const text = await readText(req)
   return text ? JSON.parse(text) : {}
 }
 
@@ -355,6 +360,8 @@ async function consoleApi(req, res, path) {
     state.joined[session.email] = { org_id: 'org_1', user_id: session.user.id, role: mail.role }
     return json(res, 200, state.joined[session.email])
   }
+  if (await totpRoutes(req, res, path, session, { state, json, problem, readBody, password }))
+    return
   if (method === 'GET' && path === '/session') {
     const { user } = session
     return json(res, 200, {
@@ -362,7 +369,7 @@ async function consoleApi(req, res, path) {
         id: user.id,
         email: session.email,
         email_verified: true,
-        totp_enabled: false,
+        totp_enabled: state.totpEnabled === true,
         passkey_enabled: state.passkeys.length > 0,
       },
       session: sessionJson(session),
@@ -496,6 +503,8 @@ async function v1Api(req, res, path, url) {
   }
   if (req.headers['x-concord-org'] !== 'org_1')
     return problem(res, 404, 'NOT_FOUND', 'No such organization.')
+  const mock = { state, json, problem, page, readBody, readText, previewHtml }
+  if (await featureRoutes(req, res, path, url, mock)) return
   const method = req.method
   const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await readBody(req) : {}
   let m
@@ -640,57 +649,6 @@ async function v1Api(req, res, path, url) {
     res.writeHead(204)
     return res.end()
   }
-  if (path === '/templates' && method === 'GET')
-    return json(
-      res,
-      200,
-      page([
-        {
-          id: 'tpl_1',
-          slug: 'receipt',
-          name: 'Receipt',
-          stream: 'transactional',
-          active_version: 2,
-        },
-      ]),
-    )
-  if (/^\/templates\/[^/]+\/preview$/.test(path))
-    return json(res, 200, {
-      subject: 'Order 1042',
-      html: previewHtml,
-      text: 'Order 1042',
-      required_variables: [],
-      missing_variables: ['name'],
-    })
-  if (path === '/contacts')
-    return json(
-      res,
-      200,
-      page([
-        {
-          id: 'cnt_1',
-          email: 'sam@example.org',
-          status: url.searchParams.get('status') || 'subscribed',
-          timezone: 'Europe/Berlin',
-          created_at: '2026-12-03T10:00:00Z',
-        },
-      ]),
-    )
-  if (path === '/campaigns')
-    return json(
-      res,
-      200,
-      page([
-        {
-          id: 'cmp_1',
-          name: 'December news',
-          status: 'scheduled',
-          template_slug: 'news',
-          scheduled_at: '2026-12-20T08:00:00Z',
-          counts: { total: 100, sent: 0, suppressed: 0, skipped: 0 },
-        },
-      ]),
-    )
   if (path === '/suppressions' && method === 'GET') return json(res, 200, page(state.suppressions))
   if (path === '/suppressions' && method === 'POST') {
     state.suppressions.push({
@@ -772,6 +730,7 @@ const messages = [
     preview: 'Your mailbox is ready.',
     keywords: {},
     mailboxIds: { mbx_inbox: true },
+    attachments: [{ blobId: 'blb_1', name: 'guide.txt', type: 'text/plain', size: 12 }],
     text: 'Your mailbox is ready.\nHave a nice day.',
     html: '<p style="color:#333">Your mailbox is <b>ready</b>.</p><img src="https://tracker.example.test/p.gif"><script>alert(1)</script>',
   },
@@ -804,6 +763,14 @@ async function jmapApi(req, res, path) {
       primaryAccounts: { 'urn:ietf:params:jmap:mail': 'acc_1' },
       apiUrl: 'https://elsewhere.example/jmap/api',
     })
+  if (path === '/download/acc_1/blb_1/guide.txt') {
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': 'attachment',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    return res.end('hello guide\n')
+  }
   if (path === '/api' && req.method === 'POST') {
     const { methodCalls } = await readBody(req)
     const out = []
