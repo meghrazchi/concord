@@ -930,7 +930,7 @@ func (s *Service) ListSessions(ctx context.Context, token string) (Current, []mo
 
 // RevokeSession ends one of the caller's sessions; another user's session
 // is ErrNotFound.
-func (s *Service) RevokeSession(ctx context.Context, c Client, token string, id model.SessionID) error {
+func (s *Service) RevokeSession(ctx context.Context, client Client, token string, id model.SessionID) error {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return err
@@ -941,7 +941,7 @@ func (s *Service) RevokeSession(ctx context.Context, c Client, token string, id 
 	if err := s.d.Store.RevokeSession(ctx, cur.User.ID, id, s.d.Clock.Now()); err != nil {
 		return fmt.Errorf("identity: revoke session: %w", err)
 	}
-	return s.event(ctx, c, cur.User.ID, "", "identity.session_revoke", audit.ResultOK)
+	return s.event(ctx, client, cur.User.ID, "", "identity.session_revoke", audit.ResultOK)
 }
 
 // reauth checks the caller's current password under the per-user limit.

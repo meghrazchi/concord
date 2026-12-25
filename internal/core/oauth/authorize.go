@@ -232,18 +232,18 @@ func (s *Service) Authorize(ctx context.Context, caller identity.Client, session
 	if err != nil {
 		return "", oauthError(ErrAccessDenied, "choose an organization", true)
 	}
-	m, err := s.d.Members.GetMembership(ctx, org, cur.User.ID)
+	member, err := s.d.Members.GetMembership(ctx, org, cur.User.ID)
 	if errors.Is(err, model.ErrNotFound) {
 		return "", oauthError(ErrAccessDenied, "you are not a member of that organization", true)
 	} else if err != nil {
 		return "", fmt.Errorf("oauth: membership: %w", err)
 	}
-	if err := s.d.Sessions.Admit(ctx, cur, m); errors.Is(err, model.ErrUnavailable) {
+	if err := s.d.Sessions.Admit(ctx, cur, member); errors.Is(err, model.ErrUnavailable) {
 		return "", fmt.Errorf("oauth: sign-in rules: %w", err)
 	} else if err != nil {
 		return "", oauthError(ErrAccessDenied, "your session does not meet that organization's sign-in rules", true)
 	}
-	scopes, err := s.chosenScopes(m.Role, validated.scopes, decision.Scopes)
+	scopes, err := s.chosenScopes(member.Role, validated.scopes, decision.Scopes)
 	if err != nil {
 		return "", err
 	}

@@ -45,19 +45,19 @@ func (s *Service) authorizeMember(ctx context.Context, token string, org model.O
 	if _, err := model.ParseOrgID(string(org)); err != nil {
 		return Member{}, model.ErrNotFound
 	}
-	m, err := s.d.Store.GetMembership(ctx, org, cur.User.ID)
+	membership, err := s.d.Store.GetMembership(ctx, org, cur.User.ID)
 	if errors.Is(err, model.ErrNotFound) {
 		return Member{}, model.ErrNotFound
 	} else if err != nil {
 		return Member{}, fmt.Errorf("identity: membership: %w", err)
 	}
-	if err := s.Admit(ctx, cur, m); err != nil {
+	if err := s.Admit(ctx, cur, membership); err != nil {
 		return Member{}, err
 	}
-	if !m.Role.Can(scope) {
+	if !membership.Role.Can(scope) {
 		return Member{}, model.ErrPermissionDenied
 	}
-	return Member{Current: cur, Membership: m}, nil
+	return Member{Current: cur, Membership: membership}, nil
 }
 
 // Authorize is authorizeMember for adapters: it resolves the caller's principal
