@@ -315,6 +315,7 @@ Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, using the whole `whse
 | `email.deferred`, `email.bounced` | Temporary failure (will retry); permanent failure (address suppressed if hard) |
 | `email.complained`, `email.unsubscribed` | Feedback-loop complaint; one-click or link unsubscribe |
 | `email.opened`, `email.clicked` | Tracking events of a domain that turned tracking on. `data.detail` is `class=human`, `class=likely_bot` or `class=prefetch` (and, for a click, `link=<n>`, the position of the link): a `likely_bot` or `prefetch` open is a machine open, such as Apple Mail Privacy Protection or a link scanner, so do not read it as a person reading the message. The same events are in `GET /v1/messages/{id}/events`. No address of the client, no User-Agent and no URL is in them |
+| `plan.changed` | The organization's plan changed (checkout, payment failure or recovery, or a staff action). `data` has `plan` and `previous_plan` |
 | `email.inbound_parsed` | An inbound route matched ([INBOX.md](./INBOX.md)) |
 | `domain.verified`, `domain.dns_degraded` | A domain became active (first verification or recovery from drift); a required DNS record stopped matching. `data` has `domain_id`, `domain`, `status` and `previous_status` |
 | `domain.released`, `domain.taken_over`, `domain.ownership_lost` | A domain that never became active was released (deleted) after seven days; another organization proved ownership of the name and took it over, or staff moved it by deciding a dispute; an active domain was paused because its ownership record was missing for 72 hours. `data` has `domain_id` and `domain` and, for the first two, `reason` (`released`, `taken_over` or `transferred`); `domain.ownership_lost` also has `status` and `previous_status` as `domain.verified` does. No event names another organization |
@@ -347,7 +348,17 @@ Message events are delivered as soon as the core records them. The tracking, inb
 - Sandbox traffic (`concord_test_` keys, [§7](#7-sandbox)) is not usage: it never appears here and never counts toward quotas or invoices.
 - Days without traffic are omitted. The figures are the durable usage record ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)); they trail live traffic by about one minute.
 
-**Plan and limits.** Every organization has a plan whose limits the quota gate enforces ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md) addendum). A send that would exceed the daily send limit (recipients per UTC day across streams) is refused with `QUOTA_EXCEEDED` (HTTP 429, `Retry-After`; the problem details carry `plan` and `limit`). The ConnectRPC method `UsageService.GetPlanLimits` (scope `usage:read`) returns the plan name, its limits (`daily_sends`, `mailboxes`, `storage_bytes`, `mcp_hourly_budget`, `max_body_retention_days`) and `accepted_today` and `accepted_month_to_date`. Mailbox and storage limits are reported there; they are not enforced yet. A REST route, an SDK method and an MCP tool for it follow the SDK release.
+**Plan and limits.** Every organization has a plan whose limits the quota gate enforces ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md) addendum). A send that would exceed the daily send limit (recipients per UTC day across streams) is refused with `QUOTA_EXCEEDED` (HTTP 429, `Retry-After`; the problem details carry `plan` and `limit`). The ConnectRPC method `UsageService.GetPlanLimits` (scope `usage:read`) returns the plan name, its limits (`daily_sends`, `mailboxes`, `storage_bytes`, `mcp_hourly_budget`, `max_body_retention_days`) and `accepted_today` and `accepted_month_to_date`. The limits are the ones in force, including the organization's own settings and staff overrides. A `mailboxes` or `storage_bytes` limit of `0` is not enforced.
+
+`GET /v1/plan` (scope `usage:read`) returns the same report over REST:
+
+```json
+{ "plan": "starter",
+  "limits": { "daily_sends": 2000, "mailboxes": 10, "storage_bytes": 10737418240, "mcp_hourly_budget": 200, "max_body_retention_days": 30 },
+  "usage": { "accepted_today": 131, "accepted_month_to_date": 4200, "mailboxes": 3 } }
+```
+
+Storage use is not metered, so there is no storage figure in `usage`. The SDK method is `GetPlan`, the command `concordctl plan show [--json]` and the MCP tool `plan.get`.
 
 The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
 
@@ -532,6 +543,8 @@ Organizations pay on pages Stripe hosts; Concord never sees card data ([ADR-027]
 
 Problem reasons: `BILLING_NOT_ENABLED` (422), `PLAN_NOT_PURCHASABLE` (422), `BILLING_BY_INVOICE` (409). The SDK has `CreateCheckout` and `CreatePortal`, the CLI `concordctl billing checkout|portal`. There is no MCP tool: a payment page is for a person.
 
+With billing on, the organization's Stripe customer is created at signup (or by the next periodic pass), with the organization's name and the owner's email. Every plan change publishes the `plan.changed` webhook event ([§5](#5-webhooks)).
+
 A payment that fails starts a grace period of `billing.payment_grace_days` (default 7), after which the organization moves to the `restricted` plan until a payment succeeds ([OPERATIONS.md](./OPERATIONS.md#syncing-stripe-payment-methods)). Nothing is deleted.
 
 Stripe calls `POST /webhooks/stripe` on the unsubscribe host (the edge role, no API key; the signature is the authentication). The raw body is limited to 256 KiB. `400` means the signature did not verify, `404` the billing driver takes no webhooks, `503` (with `Retry-After`) that Stripe should retry; any other answer is `200` and an already-seen event ID is acknowledged without being applied again.
@@ -569,7 +582,7 @@ Metrics: `concord_staff_requests_total{operation,result}` and `concord_staff_req
 
 ## 6h. Credits
 
-**Built (2026-12-16), except `usage` entries and the Stripe customer balance, which are not built yet (`plans.yaml` has prices since 2026-12-16).** The decision is the credits addendum of [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits). The organization can read its credits and can never write them.
+**Built.** The decisions are the credits addendum of [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-16-credits-and-gift-credits) and the [consumption addendum](./adr/ADR-027-usage-metering-and-billing-boundary.md#addendum-2026-12-24-credit-consumption-and-customer-provisioning). One credit unit is one cent of the ledger currency. With Stripe, credit pays invoices before the payment method is charged, and each invoice that used credit adds a `usage` entry (negative). The gift that expires soonest is used first, then other gifts, then purchased credit. The organization can read its credits and can never write them.
 
 | Endpoint | Scope | Notes |
 | :--- | :--- | :--- |

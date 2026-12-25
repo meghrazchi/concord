@@ -98,6 +98,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `deliverability.tls_summary` | `analytics:read` | read | `domain`, `days?` (1–400, default 30) | SMTP TLS report totals, failures by policy type and result type, per-day sessions; reporter names as **untrusted_content** |
 | `suppressions.check` | `suppression:read` | read | `email` | suppressed?, reason, since |
 | `usage.get` | `usage:read` | read | `from?`, `to?` (`YYYY-MM-DD`, ≤ 366 days), `stream?` | metered counters per UTC day and stream, totals |
+| `plan.get` | `usage:read` | read | none | the plan, the limits in force (`0` for mailboxes or storage means not enforced) and `accepted_today`, `accepted_month_to_date`, `mailboxes` |
 | `inbox.list_mailboxes` | `inbox:read` | read | `domain` (name or `dom_` ID), `limit?` (1–100), `cursor?` | the domain's mailboxes (address, quota, active, owner, provisioning `status` and `status_reason`), `next_cursor` |
 | `inbox.list_aliases` | `inbox:read` | read | `domain`, `limit?`, `cursor?` | aliases with their targets; `catch_all` marks the `*` alias |
 | `inbox.list_inbound_routes` | `inbox:read` | read | `domain`, `limit?`, `cursor?` | routes (pattern, webhook URL, `strip_replies`); never the signing secret |
