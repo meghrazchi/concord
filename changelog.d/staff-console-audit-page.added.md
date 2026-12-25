@@ -1,0 +1,1 @@
+- The staff console's Audit menu lists the audit log of every organization, starting with staff actions, filtered by organization, actor, action and time.
