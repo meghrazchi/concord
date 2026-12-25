@@ -324,3 +324,84 @@ func (r UsageRecord) Validate() error {
 	}
 	return nil
 }
+
+// Kinds of a change of a customer's credit balance at the provider.
+const (
+	// BalanceAdjustment is a change Concord made (it mirrors a ledger
+	// entry) or one made by hand at the provider.
+	BalanceAdjustment = "adjustment"
+	// BalanceApplied is credit the provider used to pay an invoice before
+	// charging the payment method.
+	BalanceApplied = "applied"
+	// BalanceUnapplied is credit the provider gave back (a voided invoice).
+	BalanceUnapplied = "unapplied"
+	// BalanceOther is any other change the provider made.
+	BalanceOther = "other"
+)
+
+// BalanceChange is one change of a customer's credit balance.
+type BalanceChange struct {
+	// ID is the provider's ID of the change.
+	ID string
+	// Kind is one of the Balance* constants.
+	Kind string
+	// Amount is signed, in the smallest unit of Currency: positive adds
+	// credit, negative uses or removes it.
+	Amount int64
+	// Currency is the lower-case ISO 4217 code.
+	Currency string
+	// InvoiceID is the invoice of a BalanceApplied or BalanceUnapplied
+	// change.
+	InvoiceID string
+	// EntryID is the Concord ledger entry an adjustment mirrors; empty for
+	// a change Concord did not make.
+	EntryID string
+}
+
+// BalanceState is a customer's credit at the provider.
+type BalanceState struct {
+	// Credit is what the provider will take off the next invoices, in the
+	// smallest unit of the currency. Negative means the customer owes.
+	Credit int64
+	// Changes are every change, oldest first.
+	Changes []BalanceChange
+}
+
+// CreditAdjustment mirrors one ledger entry to the provider.
+type CreditAdjustment struct {
+	// CustomerRef is the provider's reference from SyncCustomer.
+	CustomerRef string
+	// EntryID is the ledger entry; a provider applies one entry once.
+	EntryID string
+	// Amount is signed: positive adds credit, negative removes it.
+	Amount int64
+	// Currency is the lower-case ISO 4217 code.
+	Currency string
+}
+
+// Validate checks an adjustment before a driver sends it.
+func (a CreditAdjustment) Validate() error {
+	switch {
+	case a.CustomerRef == "":
+		return errors.New("billing: a credit adjustment needs a customer reference")
+	case a.EntryID == "":
+		return errors.New("billing: a credit adjustment needs a ledger entry")
+	case a.Amount == 0:
+		return errors.New("billing: a credit adjustment must not be zero")
+	case a.Currency == "":
+		return errors.New("billing: a credit adjustment needs a currency")
+	}
+	return nil
+}
+
+// CreditBalances is implemented by a provider that keeps a customer balance
+// it takes off invoices before charging (ADR-027 addendum, credits). The
+// Concord ledger stays the source of truth: the core mirrors its entries
+// with AdjustCredit and reads back what invoices used with CreditState.
+type CreditBalances interface {
+	// CreditState returns the customer's credit and every change of it.
+	CreditState(ctx context.Context, customerRef string) (BalanceState, error)
+	// AdjustCredit changes the customer's credit by the adjustment. It is
+	// idempotent on EntryID.
+	AdjustCredit(ctx context.Context, adjustment CreditAdjustment) error
+}

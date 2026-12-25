@@ -98,6 +98,7 @@ var toolRequests = map[string]toolRequest{
 	},
 	"suppressions.check": {message: &corev1.CheckSuppressionRequest{}},
 	"credits.get":        {message: &corev1.GetCreditsRequest{}},
+	"plan.get":           {message: &corev1.GetPlanLimitsRequest{}},
 	"usage.get": {
 		message: &corev1.GetUsageRequest{},
 		renamed: map[string]string{"from": "start_date", "to": "end_date"},

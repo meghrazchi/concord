@@ -182,7 +182,7 @@ func (s *view) ReverseCreditEntry(ctx context.Context, orgID model.OrgID, entry 
 	if found, has := s.credits.findByKey(orgID, model.CreditExpiryKey(original.ID)); has {
 		expiry = &found
 	}
-	amount, err := model.ReverseAmount(original, expiry, s.credits.reversalOf(orgID, original.ID))
+	amount, err := model.ReverseAmount(original, expiry, s.credits.reversalOf(orgID, original.ID), entry.ActorType)
 	if err != nil {
 		return model.CreditEntry{}, false, err //nolint:wrapcheck // a rejection is returned as is
 	}
@@ -214,7 +214,7 @@ func (s *view) ExpireCreditGift(ctx context.Context, orgID model.OrgID, giftID, 
 	}
 	expiry := model.CreditEntry{
 		ID: entryID, Kind: model.CreditExpiry, ActorType: model.CreditActorSystem, Actor: "system",
-		Amount:         model.ExpiryAmount(gift, s.credits.reversalOf(orgID, giftID), s.credits.balance(orgID).Amount),
+		Amount:         model.ExpiryAmount(model.GiftRemainders(s.credits.ledger(orgID))[giftID], s.credits.balance(orgID).Amount),
 		IdempotencyKey: model.CreditExpiryKey(giftID), CreatedAt: now,
 	}
 	if err := expiry.Validate(); err != nil {
@@ -296,28 +296,7 @@ func (s *view) NextCreditExpiry(ctx context.Context, orgID model.OrgID, now time
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var soonest model.ExpiringCredit
-	rows := s.credits.ledger(orgID)
-	for i := range rows {
-		entry := &rows[i]
-		if entry.Kind != model.CreditGift || entry.ExpiresAt.IsZero() || !entry.ExpiresAt.After(now) {
-			continue
-		}
-		if _, expired := s.credits.findByKey(orgID, model.CreditExpiryKey(entry.ID)); expired {
-			continue
-		}
-		left := entry.Amount
-		if reversal := s.credits.reversalOf(orgID, entry.ID); reversal != nil {
-			left += reversal.Amount
-		}
-		if left > 0 && (soonest.At.IsZero() || entry.ExpiresAt.Before(soonest.At)) {
-			soonest = model.ExpiringCredit{At: entry.ExpiresAt, Amount: left}
-		}
-	}
-	if !soonest.At.IsZero() {
-		soonest.Amount = min(soonest.Amount, s.credits.balance(orgID).Amount)
-	}
-	return soonest, nil
+	return model.NextExpiringCredit(s.credits.ledger(orgID), now, s.credits.balance(orgID).Amount), nil
 }
 
 // ListExpiredCreditGifts implements ports.CreditStore.

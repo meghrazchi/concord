@@ -59,3 +59,16 @@ func TestInvokeUsageGetRefusals(t *testing.T) {
 	assert.Equal(t, reason.UnauthorizedScope, res.Reason)
 	assert.Contains(t, res.Fix, "usage:read")
 }
+
+func TestInvokePlanGet(t *testing.T) {
+	t.Parallel()
+	testEnv := newEnv(t, nil)
+
+	res := testEnv.invoke(t, "plan.get", `{}`)
+
+	require.False(t, res.IsError, res.Fix)
+	out := asMap(t, res.Content)
+	assert.Contains(t, out, "plan")
+	assert.Contains(t, out, "limits")
+	assert.Contains(t, out, "accepted_today")
+}

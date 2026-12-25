@@ -89,3 +89,55 @@ func usageGet(client corev1connect.UsageServiceClient) Tool {
 		},
 	}
 }
+
+type accountPlanLimitsOut struct {
+	DailySends           int64 `json:"daily_sends"`
+	Mailboxes            int64 `json:"mailboxes"`
+	StorageBytes         int64 `json:"storage_bytes"`
+	MCPHourlyBudget      int64 `json:"mcp_hourly_budget"`
+	MaxBodyRetentionDays int64 `json:"max_body_retention_days"`
+}
+
+type accountPlanOutput struct {
+	Plan                string               `json:"plan"`
+	Limits              accountPlanLimitsOut `json:"limits"`
+	AcceptedToday       int64                `json:"accepted_today"`
+	AcceptedMonthToDate int64                `json:"accepted_month_to_date"`
+	MailboxesUsed       int64                `json:"mailboxes_used"`
+}
+
+func planGet(client corev1connect.UsageServiceClient) Tool {
+	return Tool{
+		Name:  "plan.get",
+		Title: "Get the organization's plan and limits",
+		Description: "Returns your organization's plan, the limits in force (recipients per day, mailboxes, mailbox " +
+			"storage, recipients per hour for one MCP credential, body retention) and the use so far: recipients " +
+			"accepted today and this month, and the number of mailboxes. A mailboxes or storage limit of 0 means " +
+			"none is enforced. Use it before a large send to see what is left of the daily limit. Read-only.",
+		Scope:        ScopeUsageRead,
+		Risk:         RiskRead,
+		InputSchema:  mustSchema("plan.get.input"),
+		OutputSchema: mustSchema("plan.get.output"),
+		Handler: func(ctx context.Context, call Call, input json.RawMessage) (any, error) {
+			var in struct{}
+			if err := decodeInput(input, &in); err != nil {
+				return nil, err
+			}
+			resp, err := client.GetPlanLimits(ctx, coreRequest(call, &corev1.GetPlanLimitsRequest{}))
+			if err != nil {
+				return nil, err //nolint:wrapcheck // mapped to a reason by AsToolError
+			}
+			m := resp.Msg
+			limits := m.GetLimits()
+			return accountPlanOutput{
+				Plan: m.GetPlan(),
+				Limits: accountPlanLimitsOut{
+					DailySends: limits.GetDailySends(), Mailboxes: limits.GetMailboxes(), StorageBytes: limits.GetStorageBytes(),
+					MCPHourlyBudget: limits.GetMcpHourlyBudget(), MaxBodyRetentionDays: limits.GetMaxBodyRetentionDays(),
+				},
+				AcceptedToday: m.GetAcceptedToday(), AcceptedMonthToDate: m.GetAcceptedMonthToDate(),
+				MailboxesUsed: m.GetMailboxesUsed(),
+			}, nil
+		},
+	}
+}

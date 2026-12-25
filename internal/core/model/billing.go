@@ -149,3 +149,23 @@ func (s BillingPaymentState) Validate() error {
 func (s BillingPaymentState) GraceEnds(graceDays int) time.Time {
 	return s.FailedAt.AddDate(0, 0, graceDays)
 }
+
+// PlanChange is one change of an organization's plan, published as the
+// plan.changed webhook.
+type PlanChange struct {
+	// OrgID is the organization.
+	OrgID OrgID
+	// From and To are the plan names before and after. From is empty for an
+	// organization that had no plan.
+	From, To string
+	// At is when the change was made.
+	At time.Time
+}
+
+// BillingCustomer is an organization's customer at the billing provider.
+type BillingCustomer struct {
+	// OrgID is the organization.
+	OrgID OrgID
+	// Ref is the provider's opaque reference.
+	Ref string
+}

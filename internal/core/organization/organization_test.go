@@ -3,6 +3,7 @@ package organization_test
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -325,4 +326,43 @@ func TestEveryInvalidatingChangeInvalidates(t *testing.T) {
 		require.NoError(t, step(), name)
 		assert.Len(t, fix.inval.seen(), before+1, name)
 	}
+}
+
+// planRecorder is a ports.PlanEvents that keeps what it was told, or fails.
+type planRecorder struct {
+	changes []model.PlanChange
+	err     error
+}
+
+func (r *planRecorder) PlanChanged(_ context.Context, _ ports.Stores, change model.PlanChange) error {
+	r.changes = append(r.changes, change)
+	return r.err
+}
+
+func TestSetPlanPublishesOnlyRealChanges(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	events := &planRecorder{}
+	plans, err := plan.Default()
+	require.NoError(t, err)
+	svc, err := organization.New(organization.Deps{
+		Tx: fix.store, Audit: fix.audit, Clock: fix.clock, Invalidator: fix.inval, Plans: plans, Events: events,
+	})
+	require.NoError(t, err)
+
+	for _, name := range []string{"starter", "starter", "growth"} {
+		_, err = svc.SetPlan(t.Context(), fix.org, "admin", name, "")
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []model.PlanChange{
+		{OrgID: fix.org, From: "", To: "starter", At: epoch},
+		{OrgID: fix.org, From: "starter", To: "growth", At: epoch},
+	}, events.changes)
+
+	events.err = errors.New("outbox down")
+	_, err = svc.SetPlan(t.Context(), fix.org, "admin", "scale", "")
+	require.ErrorContains(t, err, "outbox down")
+	got, err := svc.Get(t.Context(), fix.org)
+	require.NoError(t, err)
+	assert.Equal(t, "growth", got.Plan, "the change rolls back with its event")
 }

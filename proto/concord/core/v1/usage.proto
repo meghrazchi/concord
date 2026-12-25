@@ -39,6 +39,11 @@ message PlanLimits {
 }
 
 // GetPlanLimitsResponse is the plan, its limits and the use so far.
+//
+// The limits are the ones in force: the plan's, unless staff overrode one for
+// the organization or the organization chose a lower one (settings catalog).
+// A mailboxes or storage_bytes limit of 0 means none is enforced (an
+// organization without a plan).
 message GetPlanLimitsResponse {
   // Plan name; empty for an organization that predates plans (its own daily
   // quota applies).
@@ -49,6 +54,8 @@ message GetPlanLimitsResponse {
   int64 accepted_today = 3;
   // Recipients accepted from the first of the month through today.
   int64 accepted_month_to_date = 4;
+  // Mailboxes the organization has now.
+  int64 mailboxes_used = 5;
 }
 
 // GetUsageRequest selects a range of UTC days.

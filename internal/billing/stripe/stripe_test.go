@@ -274,3 +274,34 @@ func newAnswering(t *testing.T, body string) answering {
 	require.NoError(t, err)
 	return answering{driver: driver}
 }
+
+func TestCreditBalanceContract(t *testing.T) {
+	t.Parallel()
+	billingtest.RunCreditBalances(t, newDriver(t, stripetest.New(t)))
+}
+
+func TestCreditStateReadsStripeSigns(t *testing.T) {
+	t.Parallel()
+	fake := stripetest.New(t)
+	driver := newDriver(t, fake)
+	fake.AddBalanceTransaction("cus_1", stripetest.BalanceTransaction{Type: "adjustment", Amount: -900, Currency: "usd"})
+	fake.AddBalanceTransaction("cus_1", stripetest.BalanceTransaction{Type: "applied_to_invoice", Amount: 700, Currency: "usd", Invoice: "in_1"})
+	fake.AddBalanceTransaction("cus_1", stripetest.BalanceTransaction{Type: "unapplied_from_invoice", Amount: -700, Currency: "usd", Invoice: "in_1"})
+	fake.AddBalanceTransaction("cus_1", stripetest.BalanceTransaction{Type: "invoice_too_small", Amount: 40, Currency: "usd"})
+
+	state, err := driver.CreditState(t.Context(), "cus_1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(860), state.Credit)
+	require.Len(t, state.Changes, 4)
+	assert.Equal(t, billing.BalanceApplied, state.Changes[1].Kind)
+	assert.Equal(t, int64(-700), state.Changes[1].Amount)
+	assert.Equal(t, "in_1", state.Changes[1].InvoiceID)
+	assert.Equal(t, billing.BalanceUnapplied, state.Changes[2].Kind)
+	assert.Equal(t, billing.BalanceOther, state.Changes[3].Kind)
+
+	_, err = driver.CreditState(t.Context(), "")
+	require.Error(t, err)
+	fake.FailNext("/v1/customers/cus_1/balance_transactions", 500, 1)
+	_, err = driver.CreditState(t.Context(), "cus_1")
+	require.ErrorIs(t, err, billing.ErrTemporary)
+}

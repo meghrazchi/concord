@@ -58,3 +58,15 @@ SELECT concord_has_billing_event(@provider::text, @event_id::text)::boolean AS s
 
 -- name: PruneBillingEvents :one
 SELECT concord_prune_billing_events(@before::timestamptz)::bigint AS removed;
+
+-- Provisioning and credit reconciliation (migration 00052).
+
+-- name: ListUnprovisionedBillingOrganizations :one
+-- Cross-tenant through the SECURITY DEFINER function; a JSON array of at most
+-- row_limit organization IDs.
+SELECT concord_list_unprovisioned_billing_organizations(@provider::text, @after_org::uuid, @row_limit::bigint)::jsonb AS organizations;
+
+-- name: ListCreditBillingCustomers :one
+-- Cross-tenant through the SECURITY DEFINER function; a JSON array of at most
+-- row_limit {org_id, customer_ref}.
+SELECT concord_list_credit_billing_customers(@provider::text, @after_org::uuid, @row_limit::bigint)::jsonb AS customers;

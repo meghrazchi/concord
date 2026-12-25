@@ -97,3 +97,8 @@ func TestCreditPurchaseWebhookAndCheckout(t *testing.T) {
 	_, err = provider.CreateCreditCheckoutURL(t.Context(), request)
 	require.ErrorIs(t, err, billing.ErrTemporary)
 }
+
+func TestCreditBalanceContract(t *testing.T) {
+	t.Parallel()
+	billingtest.RunCreditBalances(t, memory.New())
+}

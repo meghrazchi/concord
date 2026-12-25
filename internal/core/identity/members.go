@@ -153,6 +153,7 @@ func (s *Service) CreateOrganization(ctx context.Context, client Client, token, 
 		return model.Organization{}, model.Membership{}, fmt.Errorf("identity: create organization: %w", err)
 	}
 	m.Email = cur.User.Email
+	s.announceOrg(ctx, org.ID)
 	return org, m, s.orgAudit(ctx, client, org.ID, cur.User.ID, "org.create")
 }
 
@@ -375,4 +376,13 @@ func (s *Service) AcceptInvitation(ctx context.Context, client Client, token, in
 		return model.Membership{}, fmt.Errorf("identity: accept invitation: %w", err)
 	}
 	return m, s.orgAudit(ctx, client, m.OrgID, cur.User.ID, "member.join")
+}
+
+// announceOrg runs the OrgCreated step in the background, so a slow billing
+// provider never delays or fails a signup.
+func (s *Service) announceOrg(ctx context.Context, orgID model.OrgID) {
+	if s.d.OrgCreated == nil {
+		return
+	}
+	s.later(ctx, "org_created", func(ctx context.Context) error { return s.d.OrgCreated(ctx, orgID) })
 }

@@ -97,3 +97,48 @@ spec:
           annotations:
             summary: The payment method comparison with the billing provider has not succeeded for three days.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingCreditDrift
+          # The credit the provider holds differs from the ledger after a
+          # sync: a balance edited in the provider's dashboard, a credit note,
+          # or a removal of credit that was already used. The customer may be
+          # charged more or less than the ledger says.
+          expr: max(concord_billing_credit_drift_organizations) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Credit at the billing provider differs from the ledger for at least one organization.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingCreditSyncStalled
+          # 0 means no reconciliation has succeeded yet (or billing is off).
+          # The default interval is 10 minutes.
+          expr: (time() - max(concord_billing_credit_sync_last_success_timestamp_seconds)) > 3600 and max(concord_billing_credit_sync_last_success_timestamp_seconds) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: No credit reconciliation with the billing provider has succeeded for an hour.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingCreditSyncFailing
+          # Catches a reconciliation that has failed since the pods started,
+          # which the stalled alert cannot see.
+          expr: sum(increase(concord_billing_credit_sync_total{result="error"}[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Organizations keep failing to reconcile their credit with the billing provider.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md
+        - alert: ConcordBillingProvisioningFailing
+          # Organizations without a customer are retried every pass; errors
+          # for an hour mean the provider refuses the key or one organization.
+          expr: sum(increase(concord_billing_customer_provisioning_total{result="error"}[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Billing customers keep failing to be created for organizations.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-payments.md

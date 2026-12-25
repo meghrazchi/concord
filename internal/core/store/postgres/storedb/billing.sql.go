@@ -147,6 +147,46 @@ func (q *Queries) ListBillingPaymentStates(ctx context.Context, arg ListBillingP
 	return states, err
 }
 
+const listCreditBillingCustomers = `-- name: ListCreditBillingCustomers :one
+SELECT concord_list_credit_billing_customers($1::text, $2::uuid, $3::bigint)::jsonb AS customers
+`
+
+type ListCreditBillingCustomersParams struct {
+	Provider string
+	AfterOrg uuid.UUID
+	RowLimit int64
+}
+
+// Cross-tenant through the SECURITY DEFINER function; a JSON array of at most
+// row_limit {org_id, customer_ref}.
+func (q *Queries) ListCreditBillingCustomers(ctx context.Context, arg ListCreditBillingCustomersParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, listCreditBillingCustomers, arg.Provider, arg.AfterOrg, arg.RowLimit)
+	var customers []byte
+	err := row.Scan(&customers)
+	return customers, err
+}
+
+const listUnprovisionedBillingOrganizations = `-- name: ListUnprovisionedBillingOrganizations :one
+
+SELECT concord_list_unprovisioned_billing_organizations($1::text, $2::uuid, $3::bigint)::jsonb AS organizations
+`
+
+type ListUnprovisionedBillingOrganizationsParams struct {
+	Provider string
+	AfterOrg uuid.UUID
+	RowLimit int64
+}
+
+// Provisioning and credit reconciliation (migration 00052).
+// Cross-tenant through the SECURITY DEFINER function; a JSON array of at most
+// row_limit organization IDs.
+func (q *Queries) ListUnprovisionedBillingOrganizations(ctx context.Context, arg ListUnprovisionedBillingOrganizationsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, listUnprovisionedBillingOrganizations, arg.Provider, arg.AfterOrg, arg.RowLimit)
+	var organizations []byte
+	err := row.Scan(&organizations)
+	return organizations, err
+}
+
 const pruneBillingEvents = `-- name: PruneBillingEvents :one
 SELECT concord_prune_billing_events($1::timestamptz)::bigint AS removed
 `

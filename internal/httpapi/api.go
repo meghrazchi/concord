@@ -328,6 +328,7 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/settings/{key}", a.getSetting},
 		{"PATCH", "/v1/settings/{key}", a.updateSetting},
 		{"GET", "/v1/usage", a.getUsage},
+		{"GET", "/v1/plan", a.getPlan},
 		{"POST", "/v1/billing/checkout", a.createCheckout},
 		{"POST", "/v1/billing/portal", a.createPortal},
 		{"POST", "/v1/billing/credits/checkout", a.createCreditCheckout},

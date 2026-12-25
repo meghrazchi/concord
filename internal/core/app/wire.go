@@ -101,6 +101,8 @@ type Core struct {
 	// purchases, expiry, the consistency check); nil when the settings
 	// catalog is not wired.
 	Credits *credits.Service
+	// planEvents publishes plan changes as webhooks; nil when webhooks are off.
+	planEvents ports.PlanEvents
 	// billingProvider is the billing driver (nil when billing is off).
 	billingProvider billing.Provider
 	// billingCloser closes the billing driver (the file driver holds a file).
@@ -176,7 +178,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	core := &Core{Credentials: creds}
+	core := &Core{Credentials: creds, planEvents: planEvents(fanout)}
 	sups, tokens, certs, err := core.buildDomainServices(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
 	if err != nil {
 		return nil, err
@@ -280,11 +282,21 @@ func (c *Core) addConsoleServices(cfg Config, d Drivers, services *rpc.Services,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	var err error
-	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans); err != nil {
+	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans, c.provisionBillingCustomer); err != nil {
 		return err
 	}
 	c.OAuth, err = addOAuthService(cfg, d, services, c.identity, limiter, ids, clk, rec, log)
 	return err
+}
+
+// provisionBillingCustomer creates the billing customer of a new
+// organization. The billing account service is wired after identity, so it is
+// looked up at call time; without billing there is nothing to do.
+func (c *Core) provisionBillingCustomer(ctx context.Context, orgID model.OrgID) error {
+	if c.BillingAccount == nil {
+		return nil
+	}
+	return c.BillingAccount.ProvisionCustomer(ctx, orgID) //nolint:wrapcheck // already names the step
 }
 
 // policyParts is the policy engine and what it is built from.
@@ -348,6 +360,13 @@ func (c *Core) addLoops(cfg Config, drivers Drivers, clk clock.Clock, log *slog.
 		return fmt.Errorf("app: usage: %w", err)
 	}
 	c.Usage.WithPlans(drivers.Stores.Organizations, c.Plans)
+	var mailboxes metering.MailboxCounter
+	if drivers.Stores.Inbox != nil { // never a typed nil in the interface
+		mailboxes = drivers.Stores.Inbox
+	}
+	if c.Settings != nil {
+		c.Usage.WithLimits(c.Settings, mailboxes)
+	}
 	if err := c.addBilling(cfg, drivers, clk, log); err != nil {
 		return err
 	}
@@ -646,6 +665,14 @@ func wrapWebhooks(d *Drivers, ids ports.IDGenerator, clk ports.Clock) (ports.Hos
 	fanout := webhook.NewFanout(ids, clk)
 	d.Stores, d.Tx = fanout.Wrap(d.Stores, d.Tx)
 	return hosts, webhook.DomainEvents{Fanout: fanout}, fanout
+}
+
+// planEvents returns the plan.changed publisher, or nil without webhooks.
+func planEvents(fanout *webhook.Fanout) ports.PlanEvents {
+	if fanout == nil {
+		return nil
+	}
+	return webhook.PlanEvents{Fanout: fanout}
 }
 
 // Start runs the relay, the webhook dispatcher, the reconciler and the

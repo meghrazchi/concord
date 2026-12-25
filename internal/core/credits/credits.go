@@ -1,7 +1,8 @@
 // Package credits is the organization's credit ledger (ADR-027 addendum
 // 2026-12-16, credits and gift credits): gift credits and their reversals
 // by platform staff, purchases and their reversals from the billing
-// provider's confirmed payments, the periodic expiry of gifts, and the read
+// provider's confirmed payments, the usage entries for the credit the
+// provider took off invoices, the periodic expiry of gifts, and the read
 // side an organization sees.
 //
 // The ledger is append-only and the Mail Core is its only writer (the store
@@ -10,9 +11,8 @@
 // and reversal by staff is audited in the organization's own log, in the
 // transaction that writes the entry, with actor type staff.
 //
-// Not built: usage entries (the price of billed usage is undecided,
-// PLAN.md risk 6) and the mapping of credits to the provider's customer
-// balance.
+// The ledger is the source of truth: internal/core/billingaccount mirrors it
+// to the provider's customer balance and reads back what invoices used.
 //
 // Nothing here logs a reason, an address or a payment detail: logs name the
 // organization, the staff identifier, the ticket and the amount.

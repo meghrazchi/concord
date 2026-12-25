@@ -155,6 +155,9 @@ type Deps struct {
 	// Plans supplies the plan of a new organization (provision.NewOrganization);
 	// nil leaves new organizations without a plan.
 	Plans *plan.Catalog
+	// OrgCreated is told about a new organization, after it was stored and in
+	// the background (the billing customer is created then). Nil does nothing.
+	OrgCreated func(ctx context.Context, orgID model.OrgID) error
 	// Rand is the randomness source (default crypto/rand).
 	Rand io.Reader
 	// Spawn runs a background step (token issue and mail of sign-up,

@@ -202,9 +202,6 @@ type Querier interface {
 	GetMailboxDataRequest(ctx context.Context, arg GetMailboxDataRequestParams) (MailboxDataRequest, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
-	// The soonest gift that has not expired or been reversed, with what is left
-	// of it.
-	GetNextCreditExpiry(ctx context.Context, arg GetNextCreditExpiryParams) (GetNextCreditExpiryRow, error)
 	GetOAuthAccessToken(ctx context.Context, arg GetOAuthAccessTokenParams) (GetOAuthAccessTokenRow, error)
 	GetOAuthClient(ctx context.Context, id uuid.UUID) (OauthClient, error)
 	GetOAuthCodeUse(ctx context.Context, codeHash []byte) (GetOAuthCodeUseRow, error)
@@ -246,6 +243,10 @@ type Querier interface {
 	LeaseCertificate(ctx context.Context, arg LeaseCertificateParams) (int64, error)
 	ListActiveAppPasswords(ctx context.Context, arg ListActiveAppPasswordsParams) ([]AppPassword, error)
 	ListAliases(ctx context.Context, arg ListAliasesParams) ([]Alias, error)
+	// The whole ledger of an organization, oldest first: what is left of a gift
+	// depends on the usage that consumed it (model.GiftRemainders). A ledger
+	// holds one row per grant, purchase and invoice.
+	ListAllCreditEntries(ctx context.Context, orgID uuid.UUID) ([]CreditLedger, error)
 	ListAppPasswords(ctx context.Context, arg ListAppPasswordsParams) ([]AppPassword, error)
 	ListAudiences(ctx context.Context, arg ListAudiencesParams) ([]Audience, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
@@ -262,6 +263,9 @@ type Querier interface {
 	ListCertificateWork(ctx context.Context, arg ListCertificateWorkParams) ([]ListCertificateWorkRow, error)
 	ListCertificates(ctx context.Context, arg ListCertificatesParams) ([]DomainCertificate, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
+	// Cross-tenant through the SECURITY DEFINER function; a JSON array of at most
+	// row_limit {org_id, customer_ref}.
+	ListCreditBillingCustomers(ctx context.Context, arg ListCreditBillingCustomersParams) ([]byte, error)
 	// Newest first, keyset on the sequence number.
 	ListCreditEntries(ctx context.Context, arg ListCreditEntriesParams) ([]CreditLedger, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
@@ -326,6 +330,10 @@ type Querier interface {
 	ListTLSResults(ctx context.Context, arg ListTLSResultsParams) ([]ListTLSResultsRow, error)
 	ListTemplateVersions(ctx context.Context, arg ListTemplateVersionsParams) ([]TemplateVersion, error)
 	ListTemplates(ctx context.Context, arg ListTemplatesParams) ([]ListTemplatesRow, error)
+	// Provisioning and credit reconciliation (migration 00052).
+	// Cross-tenant through the SECURITY DEFINER function; a JSON array of at most
+	// row_limit organization IDs.
+	ListUnprovisionedBillingOrganizations(ctx context.Context, arg ListUnprovisionedBillingOrganizationsParams) ([]byte, error)
 	// Cross-tenant through the SECURITY DEFINER function (the release job).
 	ListUnverifiedDomains(ctx context.Context, arg ListUnverifiedDomainsParams) ([]ListUnverifiedDomainsRow, error)
 	ListUsage(ctx context.Context, arg ListUsageParams) ([]ListUsageRow, error)

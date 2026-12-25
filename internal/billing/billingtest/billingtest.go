@@ -196,3 +196,44 @@ func RunHostedPages(t *testing.T, provider billing.HostedPages, configure func(p
 		assert.True(t, strings.HasPrefix(url, "https://"), url)
 	})
 }
+
+// RunCreditBalances runs the contract of billing.CreditBalances: an
+// adjustment changes the credit once per ledger entry, and every change is
+// read back oldest first.
+func RunCreditBalances(t *testing.T, provider interface {
+	billing.Provider
+	billing.CreditBalances
+},
+) {
+	t.Helper()
+	ctx := context.Background()
+	ref, err := provider.SyncCustomer(ctx, billing.Customer{OrgID: "org_credit", DisplayName: "Acme"})
+	require.NoError(t, err)
+
+	state, err := provider.CreditState(ctx, ref)
+	require.NoError(t, err)
+	assert.Zero(t, state.Credit)
+	assert.Empty(t, state.Changes)
+
+	for _, adjustment := range []billing.CreditAdjustment{
+		{CustomerRef: ref, EntryID: "cre_1", Amount: 500, Currency: "usd"},
+		{CustomerRef: ref, EntryID: "cre_1", Amount: 500, Currency: "usd"}, // a retry
+		{CustomerRef: ref, EntryID: "cre_2", Amount: -200, Currency: "usd"},
+		{CustomerRef: ref, EntryID: "cre_3", Amount: 50, Currency: "usd"},
+	} {
+		require.NoError(t, provider.AdjustCredit(ctx, adjustment))
+	}
+	state, err = provider.CreditState(ctx, ref)
+	require.NoError(t, err)
+	assert.Equal(t, int64(350), state.Credit)
+	entries := make([]string, 0, len(state.Changes))
+	for _, change := range state.Changes {
+		assert.Equal(t, billing.BalanceAdjustment, change.Kind)
+		assert.NotEmpty(t, change.ID)
+		entries = append(entries, change.EntryID)
+	}
+	assert.Equal(t, []string{"cre_1", "cre_2", "cre_3"}, entries)
+
+	require.Error(t, provider.AdjustCredit(ctx, billing.CreditAdjustment{CustomerRef: ref, EntryID: "cre_4", Currency: "usd"}), "zero")
+	assert.Error(t, provider.AdjustCredit(ctx, billing.CreditAdjustment{CustomerRef: ref, Amount: 1, Currency: "usd"}), "no entry")
+}

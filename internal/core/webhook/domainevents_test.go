@@ -108,3 +108,24 @@ func TestDomainEndedPublishesTheOwningOrganizationsEvent(t *testing.T) {
 	assert.ElementsMatch(t, []string{"domain.released", "domain.taken_over", "domain.taken_over"}, types)
 	assert.Empty(t, env.deliveries(env.orgB, other.Endpoint.ID), "another organization's endpoint gets nothing")
 }
+
+func TestPlanChangedPublishesToTheOwningOrganization(t *testing.T) {
+	t.Parallel()
+	env := newFixture(t)
+	planEvents := PlanEvents{Fanout: NewFanout(env.ids, env.clock)}
+	sub := env.endpoint(env.adminA, "plan.changed")
+	other := env.endpoint(env.adminB, "plan.changed")
+
+	require.NoError(t, planEvents.PlanChanged(t.Context(), env.stores, model.PlanChange{OrgID: env.orgA, From: "starter", To: "growth", At: epoch}))
+
+	got := env.deliveries(env.orgA, sub.Endpoint.ID)
+	require.Len(t, got, 1)
+	var body struct {
+		Type string            `json:"type"`
+		Data map[string]string `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(got[0].Payload, &body))
+	assert.Equal(t, "plan.changed", body.Type)
+	assert.Equal(t, map[string]string{"plan": "growth", "previous_plan": "starter"}, body.Data)
+	assert.Empty(t, env.deliveries(env.orgB, other.Endpoint.ID))
+}

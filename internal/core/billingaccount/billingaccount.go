@@ -13,6 +13,9 @@
 // a provider outage never stops sending: this package is not on the send
 // path.
 //
+// It also creates the provider's customer of a new organization and keeps the
+// credit ledger and the provider's customer balance together.
+//
 // Every webhook event is verified by the driver, deduplicated by its event
 // ID and mapped to an organization through the customer reference, which
 // belongs to exactly one organization, so an event for one organization can
@@ -138,6 +141,9 @@ type CreditLedger interface {
 	RecordPurchase(ctx context.Context, in credits.PurchaseInput) (string, error)
 	ReversePurchase(ctx context.Context, orgID model.OrgID, provider, paymentID string) (string, error)
 	LedgerCurrency(ctx context.Context, orgID model.OrgID) (string, error)
+	LedgerState(ctx context.Context, orgID model.OrgID) (model.CreditBalance, []model.CreditEntry, error)
+	RecordUsage(ctx context.Context, in credits.UsageInput) (string, error)
+	ReturnUsage(ctx context.Context, orgID model.OrgID, provider, invoiceID string) (string, error)
 }
 
 // MemberLister lists an organization's members, to find the billing contact
@@ -190,12 +196,19 @@ type Service struct {
 	transitions metric.Int64Counter
 	checks      metric.Int64Counter
 	driftRows   metric.Int64Counter
+	provisions  metric.Int64Counter
+	creditSyncs metric.Int64Counter
 
 	lastGraceCheck atomic.Int64
 	inGrace        atomic.Int64
 	restricted     atomic.Int64
 	methodDrift    atomic.Int64
 	lastDriftCheck atomic.Int64
+
+	lastProvision   atomic.Int64
+	lastCreditSync  atomic.Int64
+	creditDriftOrgs atomic.Int64
+	creditDrift     atomic.Int64
 }
 
 // New returns the service. Errors: a missing dependency, or an invalid
@@ -248,6 +261,9 @@ func (s *Service) registerMetrics(meter metric.Meter) error {
 	if s.driftRows, err = meter.Int64Counter("concord_billing_payment_method_sync_total",
 		metric.WithDescription("Payment method configuration comparisons by result (ok, drift, error)."), metric.WithUnit("{check}")); err != nil {
 		return fmt.Errorf("billingaccount: metric: %w", err)
+	}
+	if err := s.registerReconcileMetrics(meter); err != nil {
+		return err
 	}
 	return s.registerGauges(meter)
 }

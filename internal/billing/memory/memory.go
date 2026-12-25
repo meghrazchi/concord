@@ -35,6 +35,8 @@ type Provider struct {
 	prices          map[string]billing.PriceSpec
 	checkouts       []billing.CheckoutRequest
 	creditCheckouts []billing.CreditCheckoutRequest
+	balances        map[string][]billing.BalanceChange
+	changes         int
 }
 
 var (
@@ -42,6 +44,8 @@ var (
 	_ billing.HostedPages = (*Provider)(nil)
 	_ billing.CreditPages = (*Provider)(nil)
 	_ billing.PricePages  = (*Provider)(nil)
+
+	_ billing.CreditBalances = (*Provider)(nil)
 )
 
 // New returns an empty provider.
@@ -49,6 +53,7 @@ func New() *Provider {
 	return &Provider{
 		customers: map[string]string{}, contacts: map[string]string{}, reported: map[string]billing.UsageRecord{},
 		configs: map[string][]string{}, prices: map[string]billing.PriceSpec{},
+		balances: map[string][]billing.BalanceChange{},
 	}
 }
 
@@ -296,4 +301,56 @@ func (p *Provider) Reported() []billing.UsageRecord {
 		out = append(out, p.reported[key])
 	}
 	return out
+}
+
+// CreditState implements billing.CreditBalances.
+func (p *Provider) CreditState(_ context.Context, customerRef string) (billing.BalanceState, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return billing.BalanceState{}, p.fail
+	}
+	if customerRef == "" {
+		return billing.BalanceState{}, errors.New("memory: a customer reference is required")
+	}
+	state := billing.BalanceState{Changes: slices.Clone(p.balances[customerRef])}
+	for _, change := range state.Changes {
+		state.Credit += change.Amount
+	}
+	return state, nil
+}
+
+// AdjustCredit implements billing.CreditBalances.
+func (p *Provider) AdjustCredit(_ context.Context, adjustment billing.CreditAdjustment) error {
+	if err := adjustment.Validate(); err != nil {
+		return err //nolint:wrapcheck // already names the field
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return p.fail
+	}
+	done := slices.ContainsFunc(p.balances[adjustment.CustomerRef], func(change billing.BalanceChange) bool {
+		return change.EntryID == adjustment.EntryID
+	})
+	if !done {
+		p.appendChange(adjustment.CustomerRef, billing.BalanceChange{
+			Kind: billing.BalanceAdjustment, Amount: adjustment.Amount, Currency: adjustment.Currency, EntryID: adjustment.EntryID,
+		})
+	}
+	return nil
+}
+
+// AddBalanceChange records a change the provider made on its own, such as
+// credit applied to an invoice; tests use it.
+func (p *Provider) AddBalanceChange(customerRef string, change billing.BalanceChange) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.appendChange(customerRef, change)
+}
+
+func (p *Provider) appendChange(customerRef string, change billing.BalanceChange) {
+	p.changes++
+	change.ID = fmt.Sprintf("cbtxn_mem_%04d", p.changes)
+	p.balances[customerRef] = append(p.balances[customerRef], change)
 }

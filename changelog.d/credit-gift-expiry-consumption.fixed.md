@@ -1,0 +1,1 @@
+- The expiry of a gift credit removes only what is left of the gift after use, never purchased credit.
