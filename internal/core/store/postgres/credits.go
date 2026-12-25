@@ -385,17 +385,26 @@ func (v *view) NextCreditExpiry(ctx context.Context, orgID model.OrgID, now time
 	return soonest, err
 }
 
-// allCreditEntries reads the organization's whole ledger, oldest first.
+// allCreditEntries reads the organization's whole ledger, oldest first, one
+// bounded page at a time. The ledger is append-only, so the pages are stable.
 func allCreditEntries(ctx context.Context, queries *storedb.Queries, org uuid.UUID) ([]model.CreditEntry, error) {
-	rows, err := queries.ListAllCreditEntries(ctx, org)
-	if err != nil {
-		return nil, err
+	var out []model.CreditEntry
+	afterSeq := int64(0)
+	for {
+		rows, err := queries.ListAllCreditEntries(ctx, storedb.ListAllCreditEntriesParams{
+			OrgID: org, AfterSeq: afterSeq, RowLimit: model.MaxCreditPage,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			out = append(out, toCreditEntry(&rows[i]))
+		}
+		if len(rows) < model.MaxCreditPage {
+			return out, nil
+		}
+		afterSeq = rows[len(rows)-1].Seq
 	}
-	out := make([]model.CreditEntry, len(rows))
-	for i := range rows {
-		out[i] = toCreditEntry(&rows[i])
-	}
-	return out, nil
 }
 
 type expirableGiftJSON struct {

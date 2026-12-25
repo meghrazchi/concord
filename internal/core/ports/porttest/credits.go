@@ -107,6 +107,7 @@ func RunCreditStoreSuite(t *testing.T, newDriver TxFactory) {
 		"a repeated reversal request returns the first":         creditReversalIdempotent,
 		"a gift expires once, for what is left":                 creditExpiry,
 		"the soonest expiry is reported":                        creditNextExpiry,
+		"expiry reads a ledger longer than one page":            creditExpiryLongLedger,
 		"expired gifts are listed across organizations":         creditListExpired,
 		"the ledger is listed newest first and paged":           creditList,
 		"another tenant sees nothing":                           creditIsolation,
@@ -444,6 +445,31 @@ func creditNextExpiry(t *testing.T, newDriver TxFactory) {
 	next, err = stores.Credits.NextCreditExpiry(t.Context(), org.ID, at(10))
 	require.NoError(t, err)
 	sameTime(t, at(500), next.At)
+}
+
+// A gift's remainder depends on every entry, so a driver that reads the
+// ledger in pages must not stop at the first one.
+func creditExpiryLongLedger(t *testing.T, newDriver TxFactory) {
+	t.Helper()
+	stores, _ := newDriver(t)
+	org := newOrg(t, stores)
+	for i := range model.MaxCreditPage {
+		mustAppend(t, stores, org.ID, newPurchase(t, 1, i))
+	}
+	gift := newGift(t, 500, model.MaxCreditPage)
+	gift.ExpiresAt = at(1000)
+	mustAppend(t, stores, org.ID, gift)
+
+	next, err := stores.Credits.NextCreditExpiry(t.Context(), org.ID, at(500))
+	require.NoError(t, err)
+	assert.EqualValues(t, 500, next.Amount)
+
+	expiry, appended, err := stores.Credits.ExpireCreditGift(t.Context(), org.ID, gift.ID,
+		model.NewCreditEntryID(newUUID(t)), at(2000))
+	require.NoError(t, err)
+	require.True(t, appended)
+	assert.EqualValues(t, -500, expiry.Amount)
+	assert.EqualValues(t, model.MaxCreditPage, mustBalance(t, stores, org.ID))
 }
 
 func creditListExpired(t *testing.T, newDriver TxFactory) {

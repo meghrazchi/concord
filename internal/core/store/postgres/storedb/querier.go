@@ -243,10 +243,10 @@ type Querier interface {
 	LeaseCertificate(ctx context.Context, arg LeaseCertificateParams) (int64, error)
 	ListActiveAppPasswords(ctx context.Context, arg ListActiveAppPasswordsParams) ([]AppPassword, error)
 	ListAliases(ctx context.Context, arg ListAliasesParams) ([]Alias, error)
-	// The whole ledger of an organization, oldest first: what is left of a gift
-	// depends on the usage that consumed it (model.GiftRemainders). A ledger
-	// holds one row per grant, purchase and invoice.
-	ListAllCreditEntries(ctx context.Context, orgID uuid.UUID) ([]CreditLedger, error)
+	// The ledger oldest first, keyset on the sequence number: what is left of a
+	// gift depends on the usage that consumed it (model.GiftRemainders), so the
+	// caller reads every page.
+	ListAllCreditEntries(ctx context.Context, arg ListAllCreditEntriesParams) ([]CreditLedger, error)
 	ListAppPasswords(ctx context.Context, arg ListAppPasswordsParams) ([]AppPassword, error)
 	ListAudiences(ctx context.Context, arg ListAudiencesParams) ([]Audience, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)

@@ -209,15 +209,22 @@ const listAllCreditEntries = `-- name: ListAllCreditEntries :many
 SELECT id, org_id, seq, kind, amount, currency, balance_after, actor_type, actor, reason, ticket, reverses,
        expires_at, idempotency_key, created_at
 FROM credit_ledger
-WHERE org_id = $1
+WHERE org_id = $1 AND seq > $2::bigint
 ORDER BY seq
+LIMIT $3
 `
 
-// The whole ledger of an organization, oldest first: what is left of a gift
-// depends on the usage that consumed it (model.GiftRemainders). A ledger
-// holds one row per grant, purchase and invoice.
-func (q *Queries) ListAllCreditEntries(ctx context.Context, orgID uuid.UUID) ([]CreditLedger, error) {
-	rows, err := q.db.Query(ctx, listAllCreditEntries, orgID)
+type ListAllCreditEntriesParams struct {
+	OrgID    uuid.UUID
+	AfterSeq int64
+	RowLimit int32
+}
+
+// The ledger oldest first, keyset on the sequence number: what is left of a
+// gift depends on the usage that consumed it (model.GiftRemainders), so the
+// caller reads every page.
+func (q *Queries) ListAllCreditEntries(ctx context.Context, arg ListAllCreditEntriesParams) ([]CreditLedger, error) {
+	rows, err := q.db.Query(ctx, listAllCreditEntries, arg.OrgID, arg.AfterSeq, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

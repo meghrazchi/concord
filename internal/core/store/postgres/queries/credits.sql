@@ -48,14 +48,15 @@ ORDER BY seq DESC
 LIMIT @row_limit;
 
 -- name: ListAllCreditEntries :many
--- The whole ledger of an organization, oldest first: what is left of a gift
--- depends on the usage that consumed it (model.GiftRemainders). A ledger
--- holds one row per grant, purchase and invoice.
+-- The ledger oldest first, keyset on the sequence number: what is left of a
+-- gift depends on the usage that consumed it (model.GiftRemainders), so the
+-- caller reads every page.
 SELECT id, org_id, seq, kind, amount, currency, balance_after, actor_type, actor, reason, ticket, reverses,
        expires_at, idempotency_key, created_at
 FROM credit_ledger
-WHERE org_id = @org_id
-ORDER BY seq;
+WHERE org_id = @org_id AND seq > @after_seq::bigint
+ORDER BY seq
+LIMIT @row_limit;
 
 -- name: ListExpiredCreditGifts :one
 -- Cross-tenant through the SECURITY DEFINER function (the expiry job); a
