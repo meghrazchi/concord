@@ -30,6 +30,20 @@ function measure(page) {
   return { page, files, total: files.reduce((sum, f) => sum + f.gzip, 0) }
 }
 
+// A webpack module that two of a page's scripts both define is downloaded
+// twice (next.config.mjs, consoleShared): the size grows with nothing gained.
+const moduleDefinition = /[{,](\d{2,6}):(?:\([a-z](?:,[a-z]){0,2}\)|[a-z])=>/g
+
+function duplicatedModules({ files }) {
+  const definedIn = new Map()
+  for (const { url } of files) {
+    const source = readFileSync(join(outDir, url.split('?')[0]), 'utf8')
+    for (const [, id] of source.matchAll(moduleDefinition))
+      definedIn.set(id, [...(definedIn.get(id) ?? []), url])
+  }
+  return [...definedIn].filter(([, urls]) => urls.length > 1)
+}
+
 const results = ['login', ''].map(measure)
 const kb = (bytes) => (bytes / 1024).toFixed(1)
 for (const result of results) {
@@ -46,6 +60,15 @@ console.log(`ADR-007 budget: ${kb(ADR_LIMIT_BYTES)} KB. Measured worst entry: ${
 if (overAdr) {
   console.error('FAIL: over the ADR-007 budget.')
   process.exit(1)
+}
+for (const result of results) {
+  const duplicated = duplicatedModules(result)
+  if (duplicated.length > 0) {
+    console.error(
+      `FAIL: /${result.page} downloads ${String(duplicated.length)} modules twice: ${duplicated.map(([id, urls]) => `${id} in ${urls.join(' and ')}`).join('; ')}`,
+    )
+    process.exit(1)
+  }
 }
 const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
 if (worst > baseline.entryGzipBytes + baseline.growthAllowanceBytes) {

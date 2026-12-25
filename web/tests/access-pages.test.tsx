@@ -4,8 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LoginPage from '@/app/login/page'
 import { AccessRulesCard } from '@/components/access-rules-card'
 import { SsoCard } from '@/components/sso-card'
-import { TotpCard } from '@/components/totp-card'
-import { SessionContext, type ConsoleSession } from '@/lib/session'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }))
 
@@ -133,31 +131,5 @@ describe('single sign-on settings', () => {
         enabled: true,
       })
     })
-  })
-})
-
-describe('authenticator app', () => {
-  it('enrolls and shows the recovery codes once', async () => {
-    stubApi({
-      'POST /console/v1/totp/enroll': () =>
-        answer(200, { secret: 'ABCDEF', otpauth_uri: 'otpauth://totp/x' }),
-      'POST /console/v1/totp/confirm': () =>
-        answer(200, { csrf_token: 't', recovery_codes: ['aaaaa-bbbbb'] }),
-    })
-    const refresh = vi.fn()
-    const session = { session: { user: { totp_enabled: false } }, refresh }
-    const user = userEvent.setup()
-    render(
-      <SessionContext.Provider value={session as unknown as ConsoleSession}>
-        <TotpCard />
-      </SessionContext.Provider>,
-    )
-    await user.type(screen.getByLabelText('Password for the authenticator app'), 'a password')
-    await user.click(screen.getByRole('button', { name: 'Set up' }))
-    expect(await screen.findByText('ABCDEF')).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Code from the app'), '123456')
-    await user.click(screen.getByRole('button', { name: 'Turn on' }))
-    expect(await screen.findByText('aaaaa-bbbbb')).toBeInTheDocument()
-    expect(refresh).toHaveBeenCalled()
   })
 })

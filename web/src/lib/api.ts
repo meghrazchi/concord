@@ -19,10 +19,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A failure the browser found itself. `ErrorNote` shows only the message of an
+ * ApiError, so anything meant for a person is thrown as one.
+ */
+export const userError = (message: string) => new ApiError(0, 'CONSOLE', message)
+
 export type Query = Record<string, string | number | boolean | undefined>
 
 export interface RequestOptions {
   body?: unknown
+  /** A body sent as it is (a CSV file), instead of `body` as JSON. */
+  file?: { content: Blob; type: string }
   query?: Query
   /** Adds a fresh Idempotency-Key (required on POSTs that create or send). */
   idempotent?: boolean
@@ -95,6 +103,7 @@ export async function api<T = undefined>(
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (options.file) headers['Content-Type'] = options.file.type
   if (method !== 'GET' && csrfToken) headers[csrfHeader] = csrfToken
   if (path.startsWith('/v1/') && activeOrg) headers[orgHeader] = activeOrg
   if (options.idempotent) headers['Idempotency-Key'] = crypto.randomUUID()
@@ -103,7 +112,9 @@ export async function api<T = undefined>(
     response = await fetch(withQuery(path, options.query), {
       method,
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.file?.content ??
+        (options.body === undefined ? undefined : JSON.stringify(options.body)),
       credentials: 'same-origin',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',

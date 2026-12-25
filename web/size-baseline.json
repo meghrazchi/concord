@@ -1,7 +1,7 @@
 {
   "note": "Measured, not a limit. ADR-007 (addendum 2026-12-16) sets 150 KB gzipped for the entry JavaScript, because the Next.js runtime plus React 19 alone are about 130 KB. This baseline stops the number from growing unnoticed below that budget; lower it when the entry shrinks.",
-  "measuredOn": "2026-12-16",
+  "measuredOn": "2026-12-24",
   "page": "/",
-  "entryGzipBytes": 148962,
+  "entryGzipBytes": 146011,
   "growthAllowanceBytes": 3072
 }

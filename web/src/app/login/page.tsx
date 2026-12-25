@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { AuthLink } from '@/components/auth-card'
 import { Button, ErrorNote, Field, Notice, useAction } from '@/components/ui'
-import { api, setCsrfToken } from '@/lib/api'
+import { api, setCsrfToken, userError } from '@/lib/api'
 import { useFragmentParam, withInvitation } from '@/lib/fragment'
 import { signInWithPasskey, usePasskeysSupported } from '@/lib/passkey'
 
@@ -93,7 +93,8 @@ export default function LoginPage() {
         body: { email },
       })
       // Only ever a web address: the provider is configured by a customer.
-      if (!/^https?:\/\//i.test(answer.authorization_url)) throw new Error('bad address')
+      if (!/^https?:\/\//i.test(answer.authorization_url))
+        throw userError('The single sign-on provider returned an address that is not a web page.')
       window.location.assign(answer.authorization_url)
     })
   }

@@ -38,6 +38,10 @@ export default tseslint.config(
           message: 'dangerouslySetInnerHTML is forbidden: render mail in the sandboxed viewer.',
         },
         {
+          selector: "ThrowStatement > NewExpression[callee.name='Error']",
+          message: 'Throw userError(): ErrorNote hides the message of any other error.',
+        },
+        {
           selector: "MemberExpression[property.name='innerHTML']",
           message: 'innerHTML is forbidden (Trusted Types).',
         },

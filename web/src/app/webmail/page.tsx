@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { MessageFrame } from '@/components/message-frame'
 import { Button, Card, ErrorNote, Field, Notice, useAction } from '@/components/ui'
 import { formatDateTime } from '@/lib/format'
@@ -19,6 +19,13 @@ import {
   sendPlainText,
 } from '@/lib/jmap'
 import { useResource } from '@/lib/use-resource'
+
+const Attachments = lazy(async () => ({
+  default: (await import('@/components/webmail/attachments')).Attachments,
+}))
+const MailSearch = lazy(async () => ({
+  default: (await import('@/components/webmail/mail-search')).MailSearch,
+}))
 
 interface Connection {
   credentials: MailCredentials
@@ -174,6 +181,13 @@ function Reader({ connection, id }: { connection: Connection; id: string }) {
       ) : (
         <pre className="font-sans break-words whitespace-pre-wrap">{text ?? data.preview}</pre>
       )}
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <Attachments
+          credentials={connection.credentials}
+          accountId={connection.accountId}
+          attachments={data.attachments ?? []}
+        />
+      </Suspense>
     </article>
   )
 }
@@ -320,9 +334,12 @@ export default function WebmailPage() {
         </Link>
       </header>
       <Notice title="A minimal client">
-        Read, reply by new message and send plain text. Attachments, search, folders management,
-        drafts autosave and push updates are not built yet.
+        Read mail, download attachments, search and send plain text. Sending attachments, folder
+        management, drafts autosave and push updates are not available yet.
       </Notice>
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <MailSearch />
+      </Suspense>
       {connection ? (
         <Inbox
           connection={connection}

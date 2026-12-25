@@ -28,6 +28,12 @@ describe('security lint rules', { timeout: 60_000 }, () => {
     )
   })
 
+  it('forbid errors whose message the console would not show', async () => {
+    const found = await messagesFor('export const f = () => { throw new Error("x") }\n')
+
+    expect(found.join()).toContain('userError')
+  })
+
   it('forbid localStorage and sessionStorage', async () => {
     expect(
       (await messagesFor('export const f = () => localStorage.getItem("t")\n')).join(),

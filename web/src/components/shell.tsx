@@ -2,7 +2,16 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   ApiError,
   api,
@@ -13,17 +22,10 @@ import {
 } from '@/lib/api'
 import { menu, menuFor } from '@/lib/menu'
 import { type ConsoleSession, SessionContext } from '@/lib/session'
-import type { Organization, SessionResponse } from '@/lib/types'
+import type { SessionResponse } from '@/lib/types'
 import { useResource } from '@/lib/use-resource'
-import { Button, Card, ErrorNote, Field, Notice, PageHeader, useAction } from './ui'
-
-function Skeleton({ children }: { children: ReactNode }) {
-  return (
-    <main id="main" className="grid min-h-screen place-items-center p-6">
-      {children}
-    </main>
-  )
-}
+import { Skeleton } from './skeleton'
+import { Button, ErrorNote, Notice } from './ui'
 
 const restrictions: Record<string, { title: string; text: string }> = {
   MFA_REQUIRED: {
@@ -55,57 +57,10 @@ function Restricted({ reason }: { reason: string }) {
   )
 }
 
-function CreateOrganization({ onCreated }: { onCreated: () => void }) {
-  const [name, setName] = useState('')
-  const [slug, setSlug] = useState('')
-  const action = useAction()
-  return (
-    <Skeleton>
-      <div className="w-full max-w-lg">
-        <PageHeader
-          title="Create your organization"
-          lead="You are not a member of any organization yet."
-        />
-        <Card>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              void action
-                .run(async () => {
-                  await api<Organization>('POST', '/console/v1/orgs', { body: { name, slug } })
-                })
-                .then((ok) => {
-                  if (ok) onCreated()
-                })
-            }}
-          >
-            <ErrorNote error={action.error} />
-            <Field
-              label="Name"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value)
-              }}
-              required
-            />
-            <Field
-              label="Short name (slug)"
-              value={slug}
-              onChange={(e) => {
-                setSlug(e.target.value)
-              }}
-              required
-              hint="Lower-case letters, digits and dashes."
-            />
-            <Button type="submit" tone="primary" disabled={action.busy}>
-              Create organization
-            </Button>
-          </form>
-        </Card>
-      </div>
-    </Skeleton>
-  )
-}
+// Only somebody without an organization ever needs this form.
+const CreateOrganization = lazy(async () => ({
+  default: (await import('./create-organization')).CreateOrganization,
+}))
 
 export function ConsoleShell({ children }: { children: ReactNode }) {
   const router = useRouter()
@@ -184,7 +139,18 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
         <p role="status">Loading…</p>
       </Skeleton>
     )
-  if (!value) return <CreateOrganization onCreated={reload} />
+  if (!value)
+    return (
+      <Suspense
+        fallback={
+          <Skeleton>
+            <p role="status">Loading…</p>
+          </Skeleton>
+        }
+      >
+        <CreateOrganization onCreated={reload} />
+      </Suspense>
+    )
 
   const items = menuFor(value.membership.role)
   const here = menu.find((item) =>

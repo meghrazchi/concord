@@ -1,10 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { AccessRulesCard, accessRuleKeys } from '@/components/access-rules-card'
 import { SettingsPanel } from '@/components/settings-panel'
 import { SsoCard } from '@/components/sso-card'
-import { TotpCard } from '@/components/totp-card'
 import {
   Badge,
   Button,
@@ -23,6 +22,10 @@ import { usePasskeysSupported, registerPasskey } from '@/lib/passkey'
 import { useAccess, useSession } from '@/lib/session'
 import type { Passkey, SessionInfo } from '@/lib/types'
 import { useResource } from '@/lib/use-resource'
+
+const Totp = lazy(async () => ({
+  default: (await import('@/components/security/totp')).Totp,
+}))
 
 function Passkeys() {
   const supported = usePasskeysSupported()
@@ -218,7 +221,9 @@ export default function SecurityPage() {
         lead="Your second factors and sessions, and who may reach this organization."
       />
       <Passkeys />
-      <TotpCard />
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <Totp />
+      </Suspense>
       <Sessions />
       {organizationWide ? (
         <>
