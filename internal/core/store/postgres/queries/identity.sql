@@ -67,13 +67,13 @@ WHERE user_id = @user_id AND used_at IS NULL;
 
 -- name: CreateSession :exec
 INSERT INTO user_sessions (id, user_id, token_hash, mfa_at, ip_address, user_agent, created_at, last_seen_at,
-                           expires_at, absolute_expires_at)
+                           expires_at, absolute_expires_at, sso_org_id)
 VALUES (@id, @user_id, @token_hash, @mfa_at, @ip_address, @user_agent, @created_at, @last_seen_at,
-        @expires_at, @absolute_expires_at);
+        @expires_at, @absolute_expires_at, @sso_org_id);
 
 -- name: GetSessionByTokenHash :one
 SELECT id, user_id, token_hash, mfa_at, ip_address, user_agent, created_at, last_seen_at, expires_at,
-       absolute_expires_at, revoked_at
+       absolute_expires_at, revoked_at, sso_org_id
 FROM user_sessions
 WHERE token_hash = @token_hash;
 
@@ -84,7 +84,7 @@ WHERE id = @id AND revoked_at IS NULL;
 
 -- name: ListSessions :many
 SELECT id, user_id, token_hash, mfa_at, ip_address, user_agent, created_at, last_seen_at, expires_at,
-       absolute_expires_at, revoked_at
+       absolute_expires_at, revoked_at, sso_org_id
 FROM user_sessions
 WHERE user_id = @user_id AND revoked_at IS NULL AND expires_at > @now AND absolute_expires_at > @now
 ORDER BY created_at DESC, id DESC

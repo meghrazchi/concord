@@ -33,6 +33,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 	"github.com/meghrazchi/concord/internal/platform/version"
 	"github.com/meghrazchi/concord/internal/tools"
 )
@@ -382,6 +383,9 @@ func (s *Server) toolHandler(name string) mcp.ToolHandler {
 		if req.Extra != nil {
 			h = req.Extra.Header
 		}
+		// The session's context is not the request's: the address the
+		// middleware stamped on this request travels in its headers.
+		ctx = clientip.With(ctx, h.Get(clientip.Header))
 		call, te := s.caller(ctx, h)
 		if te != nil {
 			return ResultToMCP(tools.ErrorResult(te)), nil

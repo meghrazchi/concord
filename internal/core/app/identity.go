@@ -12,6 +12,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/identity"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/oidc"
 	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
@@ -162,6 +163,7 @@ func (m discardMailer) Send(ctx context.Context, mail identity.Mail) error {
 // steps the shutdown waits for.
 func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msgs sender, limiter ports.RateLimiter,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger, plans *plan.Catalog,
+	access identity.AccessRules,
 ) (*identity.Service, error) {
 	if !cfg.consoleEnabled() {
 		return nil, nil //nolint:nilnil // no console, no service and no error.
@@ -176,6 +178,7 @@ func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msg
 	svc, err := identity.New(identity.Deps{
 		Store: drivers.Identity, Tx: drivers.Tx, Audit: rec, Keys: drivers.Keys,
 		Limiter: limiter, Mailer: mailer, IDs: ids, Clock: clk, Logger: log, Plans: plans,
+		Access: access, OIDC: oidc.New(oidc.Config{AllowInsecure: cfg.SSOAllowInsecure}),
 	}, identity.Config{ConsoleURL: cfg.ConsoleURL})
 	if err != nil {
 		return nil, fmt.Errorf("app: identity: %w", err)

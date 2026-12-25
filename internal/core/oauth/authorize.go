@@ -185,6 +185,14 @@ func (s *Service) StartAuthorization(ctx context.Context, _ identity.Client, ses
 	}
 	out := Consent{Client: validated.client, RedirectURI: validated.redirectURI, Resource: validated.resource, Scopes: validated.scopes, User: cur.User}
 	for _, m := range members {
+		// An organization whose sign-in rules the session does not meet is
+		// not offered.
+		switch err := s.d.Sessions.Admit(ctx, cur, m); {
+		case errors.Is(err, model.ErrUnavailable):
+			return Consent{}, fmt.Errorf("oauth: sign-in rules: %w", err)
+		case err != nil:
+			continue
+		}
 		if g := grantable(m.Role, validated.scopes); len(g) > 0 {
 			out.Orgs = append(out.Orgs, ConsentOrg{OrgID: m.OrgID, Name: s.orgName(ctx, m.OrgID), Role: m.Role, Grantable: g})
 		}
@@ -224,13 +232,18 @@ func (s *Service) Authorize(ctx context.Context, caller identity.Client, session
 	if err != nil {
 		return "", oauthError(ErrAccessDenied, "choose an organization", true)
 	}
-	m, err := s.d.Members.GetMembership(ctx, org, cur.User.ID)
+	member, err := s.d.Members.GetMembership(ctx, org, cur.User.ID)
 	if errors.Is(err, model.ErrNotFound) {
 		return "", oauthError(ErrAccessDenied, "you are not a member of that organization", true)
 	} else if err != nil {
 		return "", fmt.Errorf("oauth: membership: %w", err)
 	}
-	scopes, err := s.chosenScopes(m.Role, validated.scopes, decision.Scopes)
+	if err := s.d.Sessions.Admit(ctx, cur, member); errors.Is(err, model.ErrUnavailable) {
+		return "", fmt.Errorf("oauth: sign-in rules: %w", err)
+	} else if err != nil {
+		return "", oauthError(ErrAccessDenied, "your session does not meet that organization's sign-in rules", true)
+	}
+	scopes, err := s.chosenScopes(member.Role, validated.scopes, decision.Scopes)
 	if err != nil {
 		return "", err
 	}
@@ -291,6 +304,10 @@ func (s *Service) ListGrants(ctx context.Context, sessionToken string) ([]model.
 	if err != nil {
 		return nil, fmt.Errorf("oauth: list grants: %w", err)
 	}
+	// A single sign-on session belongs to one organization.
+	if bound := cur.Session.SSOOrgID; bound != "" {
+		list = slices.DeleteFunc(list, func(g model.OAuthGrant) bool { return g.OrgID != bound })
+	}
 	return list, nil
 }
 
@@ -304,6 +321,15 @@ func (s *Service) RevokeGrant(ctx context.Context, caller identity.Client, sessi
 	id, err := model.ParseOAuthGrantID(rawID)
 	if err != nil {
 		return model.ErrNotFound
+	}
+	if cur.Session.SSOOrgID != "" {
+		list, err := s.ListGrants(ctx, sessionToken)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(list, func(g model.OAuthGrant) bool { return g.ID == id }) {
+			return model.ErrNotFound
+		}
 	}
 	g, err := s.d.Store.RevokeOAuthGrant(ctx, cur.User.ID, id, s.d.Clock.Now(), model.OAuthRevokedByUser)
 	if err != nil {

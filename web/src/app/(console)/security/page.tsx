@@ -1,7 +1,9 @@
 'use client'
 
 import { Suspense, lazy, useState } from 'react'
+import { AccessRulesCard, accessRuleKeys } from '@/components/access-rules-card'
 import { SettingsPanel } from '@/components/settings-panel'
+import { SsoCard } from '@/components/sso-card'
 import {
   Badge,
   Button,
@@ -10,7 +12,6 @@ import {
   ErrorNote,
   Field,
   Loading,
-  NotAvailable,
   Notice,
   PageHeader,
   useAction,
@@ -207,12 +208,17 @@ function Sessions() {
 export default function SecurityPage() {
   const access = useAccess('security')
   const { membership } = useSession()
-  const organizationWide = membership.role !== 'mailbox_user'
+  // A session the organization refuses can still secure its own account; an
+  // owner outside the IP allowlist can still change the settings.
+  const restriction = membership.access_restriction
+  const organizationWide =
+    membership.role !== 'mailbox_user' &&
+    (!restriction || (restriction === 'IP_NOT_ALLOWED' && membership.role === 'owner'))
   return (
     <>
       <PageHeader
         title="Security"
-        lead="Your passkeys and sessions. Sign-in is protected by passkeys, with a password and an optional second step."
+        lead="Your second factors and sessions, and who may reach this organization."
       />
       <Passkeys />
       <Suspense fallback={<p role="status">Loading…</p>}>
@@ -220,15 +226,19 @@ export default function SecurityPage() {
       </Suspense>
       <Sessions />
       {organizationWide ? (
-        <SettingsPanel
-          categoryPrefix="security."
-          title="Organization security settings"
-          canWrite={access === 'write'}
-        />
+        <>
+          <AccessRulesCard canWrite={access === 'write'} />
+          {membership.role === 'owner' && !restriction ? (
+            <SsoCard orgId={membership.org_id} />
+          ) : null}
+          <SettingsPanel
+            categoryPrefix="security."
+            exclude={accessRuleKeys}
+            title="Other security settings"
+            canWrite={access === 'write'}
+          />
+        </>
       ) : null}
-      <NotAvailable title="SSO and the IP allowlist">
-        Single sign-on and an IP allowlist are designed but not built.
-      </NotAvailable>
     </>
   )
 }

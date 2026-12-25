@@ -25,8 +25,14 @@ type Reason string
 // Reason codes. Adding a code is backwards compatible; renaming or removing one
 // is a breaking API change.
 const (
-	Unauthenticated     Reason = "UNAUTHENTICATED"
-	UnauthorizedScope   Reason = "UNAUTHORIZED_SCOPE"
+	Unauthenticated   Reason = "UNAUTHENTICATED"
+	UnauthorizedScope Reason = "UNAUTHORIZED_SCOPE"
+	// MFARequired: the organization requires a second factor the session did not present.
+	MFARequired Reason = "MFA_REQUIRED"
+	// IPNotAllowed: the client address is outside the organization's IP allowlist.
+	IPNotAllowed Reason = "IP_NOT_ALLOWED"
+	// SSORequired: the organization requires sign-in through its identity provider.
+	SSORequired         Reason = "SSO_REQUIRED"
 	InvalidArgument     Reason = "INVALID_ARGUMENT"
 	InvalidRecipient    Reason = "INVALID_RECIPIENT"
 	MessageTooLarge     Reason = "MESSAGE_TOO_LARGE"
@@ -125,6 +131,18 @@ var table = []Info{
 	{
 		UnauthorizedScope, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
 		"Use a key whose scopes include this operation, or ask an organization admin to grant the scope.",
+	},
+	{
+		MFARequired, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
+		"The organization requires a second factor: add an authenticator app or a passkey to your account, then try again.",
+	},
+	{
+		IPNotAllowed, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
+		"Call from an address in the organization's IP allowlist, or ask an owner to add this network to security.ip_allowlist.",
+	},
+	{
+		SSORequired, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
+		"The organization requires single sign-on: sign out and sign in with your identity provider.",
 	},
 	{
 		InvalidArgument, connect.CodeInvalidArgument, http.StatusBadRequest, smtpBadArguments, false,

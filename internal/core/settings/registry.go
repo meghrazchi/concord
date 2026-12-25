@@ -35,10 +35,15 @@ const (
 	// per domain.
 	KeyInheritParentOwnership = "domains.inherit_parent_ownership"
 	// KeyMFARequired is whether the organization requires a second factor of
-	// its members. Registered and applied to every new organization (default
-	// true); nothing enforces it yet, because a second factor belongs to a
-	// user and not to an organization (see ADR-032).
+	// its members (default true, applied to every organization). A member
+	// without one reaches nothing of the organization until they enroll one.
 	KeyMFARequired = "security.mfa_required"
+	// KeySSORequired is whether members other than owners must sign in
+	// through the organization's identity provider.
+	KeySSORequired = "security.sso_required"
+	// KeyIPAllowlist is the addresses console sessions and API keys of the
+	// organization may come from ("any" restricts nothing).
+	KeyIPAllowlist = "security.ip_allowlist"
 	// KeyPaymentGraceDays is how many days an organization keeps sending
 	// after a payment failed, before the core moves it to the restricted
 	// plan (ADR-027 addendum 2026-12-16).
@@ -198,8 +203,19 @@ func Default() (*Registry, error) {
 		},
 		Setting{
 			Key: KeyMFARequired, Category: "security", Type: TypeBool, Default: true,
-			Description: "Members must use a second factor. Recorded for every new organization; not enforced yet, so organizations do not see it.",
-			Scope:       ScopePlatform, StaffRoles: staff, VisibleToOrg: false,
+			Description: "Members must use a second factor: a member without one can only enroll one.",
+			Scope:       ScopeOrganization, StaffRoles: staff, OrgRoles: []model.Role{model.RoleOwner, model.RoleAdmin}, VisibleToOrg: true, Sensitive: true,
+		},
+		Setting{
+			Key: KeySSORequired, Category: "security", Type: TypeBool, Default: false,
+			Description: "Members other than owners must sign in through the organization's identity provider.",
+			Scope:       ScopeOrganization, StaffRoles: staff, OrgRoles: []model.Role{model.RoleOwner, model.RoleAdmin}, VisibleToOrg: true, Sensitive: true,
+		},
+		Setting{
+			Key: KeyIPAllowlist, Category: "security", Type: TypeString, Default: model.AnyNetwork, MaxLen: model.MaxSettingValueLen,
+			Description: "IP addresses and CIDR prefixes, comma-separated, that console sessions and API keys may come from; \"any\" allows every address.",
+			Scope:       ScopeOrganization, StaffRoles: staff, OrgRoles: []model.Role{model.RoleOwner, model.RoleAdmin}, VisibleToOrg: true, Sensitive: true,
+			Normalize: normalizeNetworks, Guard: keepsTheCallerAllowed,
 		},
 	)
 }

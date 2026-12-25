@@ -29,6 +29,8 @@ type Identity struct {
 	invites map[model.InvitationID]model.Invitation
 	events  map[model.UUID]model.IdentityEvent
 	// passkeys and challenges are in passkeys.go.
+	ssoConfigs map[model.OrgID]model.SSOConfig
+	ssoLogins  map[string]model.SSOLogin
 	passkeys   map[model.PasskeyID]model.Passkey
 	challenges map[string]model.PasskeyChallenge
 }
@@ -59,6 +61,8 @@ func NewIdentity(orgs ports.OrganizationStore) *Identity {
 		members:    map[memberKey]model.Membership{},
 		invites:    map[model.InvitationID]model.Invitation{},
 		events:     map[model.UUID]model.IdentityEvent{},
+		ssoConfigs: map[model.OrgID]model.SSOConfig{},
+		ssoLogins:  map[string]model.SSOLogin{},
 		passkeys:   map[model.PasskeyID]model.Passkey{},
 		challenges: map[string]model.PasskeyChallenge{},
 	}

@@ -28,6 +28,8 @@ const MaxPendingInvitations = 100
 // SHA-256 (model.TokenHashLen bytes). Methods that must be atomic say so.
 // Errors follow the package rules (ErrNotFound, ErrConflict, ErrInvalid).
 type IdentityStore interface {
+	SSOStore
+
 	// CreateUser stores u. Errors: ErrConflict when the ID or the e-mail
 	// (case-insensitively) exists; ErrInvalid when ID or Email is empty or
 	// CreatedAt is zero.

@@ -75,6 +75,8 @@
 {{- $_ := set $shared "concord-staff-console" (dict "env" (dict "CONCORD_ENV" $env)) }}
 
 {{- $mcpEnv := dict "CONCORD_ENV" $env }}
+{{- /* Organizations' IP allowlists are checked against the client address. */}}
+{{- with $net.podCIDR }}{{ $_ := set $mcpEnv "CONCORD_TRUSTED_PROXIES" . }}{{ end }}
 {{- with $mcp }}{{ $_ := set $mcpEnv "CONCORD_MCP_PUBLIC_URL" . }}{{ end }}
 {{- if and $v.oauth.enabled $v.oauth.advertise }}{{ $_ := set $mcpEnv "CONCORD_MCP_AUTHORIZATION_SERVER" $console }}{{ end }}
 {{- $_ := set $shared "concord-mcp" (dict "env" $mcpEnv "ingress" (dict "enabled" (ne $h.mcp "") "host" $h.mcp)) }}

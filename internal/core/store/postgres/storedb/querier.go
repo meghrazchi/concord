@@ -64,6 +64,7 @@ type Querier interface {
 	ConsumeCredentialTokens(ctx context.Context, arg ConsumeCredentialTokensParams) error
 	ConsumeOAuthCode(ctx context.Context, arg ConsumeOAuthCodeParams) (OauthCode, error)
 	ConsumePasskeyChallenge(ctx context.Context, arg ConsumePasskeyChallengeParams) (WebauthnChallenge, error)
+	ConsumeSSOLogin(ctx context.Context, arg ConsumeSSOLoginParams) (OrgSsoLogin, error)
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
 	CountActiveAppPasswords(ctx context.Context, arg CountActiveAppPasswordsParams) (int64, error)
 	CountContactsAmong(ctx context.Context, arg CountContactsAmongParams) (int64, error)
@@ -113,6 +114,7 @@ type Querier interface {
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error
 	CreatePasskey(ctx context.Context, arg CreatePasskeyParams) error
 	CreatePasskeyChallenge(ctx context.Context, arg CreatePasskeyChallengeParams) error
+	CreateSSOLogin(ctx context.Context, arg CreateSSOLoginParams) error
 	CreateSchedule(ctx context.Context, arg CreateScheduleParams) error
 	CreateScheduleSlots(ctx context.Context, arg CreateScheduleSlotsParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
@@ -139,6 +141,7 @@ type Querier interface {
 	DeleteDomain(ctx context.Context, arg DeleteDomainParams) (int64, error)
 	DeleteDomainClaim(ctx context.Context, arg DeleteDomainClaimParams) (int64, error)
 	DeleteExpiredPasskeyChallenges(ctx context.Context, before time.Time) error
+	DeleteExpiredSSOLogins(ctx context.Context, now time.Time) error
 	DeleteInboundRoute(ctx context.Context, arg DeleteInboundRouteParams) (int64, error)
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) (string, error)
 	DeleteMailboxShare(ctx context.Context, arg DeleteMailboxShareParams) (int64, error)
@@ -146,6 +149,7 @@ type Querier interface {
 	DeletePasskey(ctx context.Context, arg DeletePasskeyParams) (int64, error)
 	DeletePlatformSetting(ctx context.Context, key string) (bool, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
+	DeleteSSOConfig(ctx context.Context, orgID uuid.UUID) (int64, error)
 	DeleteSettingOverride(ctx context.Context, arg DeleteSettingOverrideParams) (int64, error)
 	DeleteTemplate(ctx context.Context, arg DeleteTemplateParams) (int64, error)
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
@@ -214,6 +218,7 @@ type Querier interface {
 	GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error)
 	GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (WebauthnCredential, error)
 	GetPendingMailboxDataRequest(ctx context.Context, arg GetPendingMailboxDataRequestParams) (MailboxDataRequest, error)
+	GetSSOConfig(ctx context.Context, orgID uuid.UUID) (OrgSsoConfig, error)
 	GetSchedule(ctx context.Context, arg GetScheduleParams) (Schedule, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetTemplate(ctx context.Context, arg GetTemplateParams) (GetTemplateRow, error)
@@ -312,6 +317,7 @@ type Querier interface {
 	// Cross-tenant through the SECURITY DEFINER function (the inbox cleanup).
 	ListPurgedOrganizations(ctx context.Context, rowLimit int64) ([]uuid.UUID, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
+	ListSSOConfigsByEmailDomain(ctx context.Context, arg ListSSOConfigsByEmailDomainParams) ([]OrgSsoConfig, error)
 	ListScheduleSlots(ctx context.Context, arg ListScheduleSlotsParams) ([]ScheduleSlot, error)
 	ListSchedules(ctx context.Context, arg ListSchedulesParams) ([]Schedule, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
@@ -416,6 +422,9 @@ type Querier interface {
 	PutOrganizationSetting(ctx context.Context, arg PutOrganizationSettingParams) error
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
 	PutPlatformSetting(ctx context.Context, arg PutPlatformSettingParams) error
+	// Single sign-on (ports.SSOStore), reached by the identity pool as
+	// concord_identity through the identity_plane policy of both tables.
+	PutSSOConfig(ctx context.Context, arg PutSSOConfigParams) error
 	PutSettingOverride(ctx context.Context, arg PutSettingOverrideParams) error
 	RecordBillingEvent(ctx context.Context, arg RecordBillingEventParams) (bool, error)
 	// One row per revision: a second writer of the same revision inserts nothing.

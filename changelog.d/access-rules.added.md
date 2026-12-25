@@ -1,0 +1,2 @@
+- Organizations can restrict console sessions and API, SMTP and MCP keys to an IP allowlist (`security.ip_allowlist`), and require single sign-on for members (`security.sso_required`). Behind a proxy, set `CONCORD_TRUSTED_PROXIES` on `concord-mcp` as well as `concord-api`.
+- The console Security page manages the authenticator app, the access rules and single sign-on.

@@ -252,6 +252,9 @@ func (c Config) Validate() error {
 type Sessions interface {
 	// Authenticate returns the live session of token and its user.
 	Authenticate(ctx context.Context, token string) (identity.Current, error)
+	// Admit applies the organization's sign-in rules (second factor, single
+	// sign-on, IP allowlist) to the session acting for member.
+	Admit(ctx context.Context, cur identity.Current, member model.Membership) error
 }
 
 // Deps are the service's dependencies.

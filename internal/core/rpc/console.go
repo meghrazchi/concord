@@ -45,6 +45,12 @@ type ConsoleUseCases interface {
 	ListInvitations(ctx context.Context, token string, org model.OrgID) ([]model.Invitation, error)
 	RevokeInvitation(ctx context.Context, c identity.Client, token string, org model.OrgID, id model.InvitationID) error
 	AcceptInvitation(ctx context.Context, c identity.Client, token, invitation string) (model.Membership, error)
+	SSORedirectURL() string
+	SSOConfig(ctx context.Context, token string, org model.OrgID) (model.SSOConfig, error)
+	PutSSOConfig(ctx context.Context, c identity.Client, token string, org model.OrgID, in identity.SSOInput) (model.SSOConfig, error)
+	DeleteSSOConfig(ctx context.Context, c identity.Client, token string, org model.OrgID) error
+	BeginSSOLogin(ctx context.Context, c identity.Client, email string) (identity.SSORedirect, error)
+	CompleteSSOLogin(ctx context.Context, c identity.Client, state, browserState, code string) (identity.NewSession, error)
 }
 
 var _ ConsoleUseCases = (*identity.Service)(nil)
@@ -105,7 +111,7 @@ func consoleIssued(ns *identity.NewSession) *corev1.IssuedSession {
 func consoleMembership(m *model.Membership) *corev1.Membership {
 	return &corev1.Membership{
 		OrgId: string(m.OrgID), UserId: string(m.UserID), Email: m.Email, Role: string(m.Role),
-		CreateTime: identTimestamp(m.CreatedAt),
+		CreateTime: identTimestamp(m.CreatedAt), AccessRestriction: m.Restriction,
 	}
 }
 

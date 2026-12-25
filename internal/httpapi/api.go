@@ -20,6 +20,7 @@ import (
 
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 	"github.com/meghrazchi/concord/internal/platform/logging"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -146,6 +147,8 @@ func New(opts Options) (*API, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: opts.CoreTimeout}
 	}
+	// Every core call carries the client's address for the IP allowlist.
+	httpClient = clientip.Forward(httpClient)
 	base := coreEndpoint.String()
 	api := &API{
 		mux:          http.NewServeMux(),

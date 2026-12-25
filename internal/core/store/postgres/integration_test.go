@@ -81,6 +81,7 @@ var tenantTables = []string{
 	"billing_exports", "billing_customers", "billing_payment_state",
 	"organization_settings", "setting_overrides",
 	"domain_claims", "domain_disputes", "credit_ledger",
+	"org_sso_configs", "org_sso_logins",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -348,8 +349,8 @@ func seedCampaign(t *testing.T, stores ports.Stores, dom model.Domain, now time.
 	require.NoError(t, err)
 }
 
-// seedMembers writes the identity plane's tenant rows of org (a member and
-// an invitation) through concord_identity, the only role that writes them.
+// seedMembers writes the identity plane's tenant rows of org (a member, an
+// invitation and single sign-on) through concord_identity, the only role that writes them.
 func seedMembers(t *testing.T, db string, org model.OrgID) {
 	t.Helper()
 	ctx := t.Context()
@@ -364,6 +365,15 @@ func seedMembers(t *testing.T, db string, org model.OrgID) {
 	require.NoError(t, id.CreateInvitation(ctx, model.Invitation{
 		ID: model.NewInvitationID(uuid7(t)), OrgID: org, Email: "invitee@example.org", Role: model.RoleDeveloper,
 		TokenHash: tokenHashOf(org), InvitedBy: user.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}))
+	// org_sso_configs and org_sso_logins: a provider and one pending sign-in.
+	require.NoError(t, id.PutSSOConfig(ctx, model.SSOConfig{
+		OrgID: org, Issuer: "https://idp.example", ClientID: "client", ClientSecretSealed: []byte{1}, EmailDomain: "example.org",
+		DefaultRole: model.RoleDeveloper, Enabled: true, UpdatedBy: user.ID, UpdatedAt: now,
+	}))
+	require.NoError(t, id.CreateSSOLogin(ctx, model.SSOLogin{
+		StateHash: tokenHashOf(org), OrgID: org, Nonce: "nonce", CodeVerifier: "verifier-verifier-verifier-verifier-verifier",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}))
 }
 

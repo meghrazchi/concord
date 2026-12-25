@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -115,6 +116,13 @@ type Setting struct {
 	Allowed []string
 	// MaxLen bounds a string value, in bytes.
 	MaxLen int
+	// Normalize, for a string setting, validates a value and returns its
+	// canonical form.
+	Normalize func(string) (string, error)
+	// Guard refuses an organization's own change that would hurt the caller,
+	// for example an IP allowlist that leaves them out; staff overrides and
+	// platform values are not guarded.
+	Guard func(ctx context.Context, value any) error
 	// Scope is the widest layer that changes the setting.
 	Scope Scope
 	// PlanLimit reads the plan's value of the setting from plans.yaml; nil
@@ -364,7 +372,14 @@ func (s *Setting) Parse(raw any) (any, error) {
 		return nil, fmt.Errorf("%w: must be one of %v", ErrType, s.Allowed)
 	case TypeString:
 		if text, ok := raw.(string); ok && utf8.ValidString(text) && !slices.ContainsFunc([]rune(text), unicode.IsControl) {
-			return text, nil
+			if s.Normalize == nil {
+				return text, nil
+			}
+			canonical, err := s.Normalize(text)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrType, err)
+			}
+			return canonical, nil
 		}
 		return nil, fmt.Errorf("%w: must be text without control characters", ErrType)
 	case TypeEnumList:

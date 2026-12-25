@@ -354,9 +354,12 @@ type Membership struct {
 	// Role: owner, admin, developer, marketer or mailbox_user.
 	Role string `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
 	// Join time.
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// Set in the caller's own memberships when this session cannot use the
+	// organization now: MFA_REQUIRED, SSO_REQUIRED or IP_NOT_ALLOWED.
+	AccessRestriction string `protobuf:"bytes,6,opt,name=access_restriction,json=accessRestriction,proto3" json:"access_restriction,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Membership) Reset() {
@@ -422,6 +425,13 @@ func (x *Membership) GetCreateTime() *timestamppb.Timestamp {
 		return x.CreateTime
 	}
 	return nil
+}
+
+func (x *Membership) GetAccessRestriction() string {
+	if x != nil {
+		return x.AccessRestriction
+	}
+	return ""
 }
 
 // Invitation is a pending offer of a role (never its token).
@@ -4001,6 +4011,730 @@ func (x *DeletePasskeyResponse) GetSession() *IssuedSession {
 	return nil
 }
 
+// SSOConfig is an organization's OpenID Connect provider. The client secret
+// is write-only.
+type SSOConfig struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization ID.
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Issuer URL of the provider.
+	Issuer string `protobuf:"bytes,2,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	// Client ID registered at the provider.
+	ClientId string `protobuf:"bytes,3,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	// Verified domain whose addresses may sign in.
+	EmailDomain string `protobuf:"bytes,4,opt,name=email_domain,json=emailDomain,proto3" json:"email_domain,omitempty"`
+	// Role of a member added at first sign-in.
+	DefaultRole string `protobuf:"bytes,5,opt,name=default_role,json=defaultRole,proto3" json:"default_role,omitempty"`
+	// Whether single sign-on is on.
+	Enabled bool `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Whether every sign-in through the provider counts as multi-factor.
+	TrustIdpMfa bool `protobuf:"varint,7,opt,name=trust_idp_mfa,json=trustIdpMfa,proto3" json:"trust_idp_mfa,omitempty"`
+	// Last change.
+	UpdateTime    *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SSOConfig) Reset() {
+	*x = SSOConfig{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SSOConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SSOConfig) ProtoMessage() {}
+
+func (x *SSOConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SSOConfig.ProtoReflect.Descriptor instead.
+func (*SSOConfig) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *SSOConfig) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *SSOConfig) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+func (x *SSOConfig) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *SSOConfig) GetEmailDomain() string {
+	if x != nil {
+		return x.EmailDomain
+	}
+	return ""
+}
+
+func (x *SSOConfig) GetDefaultRole() string {
+	if x != nil {
+		return x.DefaultRole
+	}
+	return ""
+}
+
+func (x *SSOConfig) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *SSOConfig) GetTrustIdpMfa() bool {
+	if x != nil {
+		return x.TrustIdpMfa
+	}
+	return false
+}
+
+func (x *SSOConfig) GetUpdateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdateTime
+	}
+	return nil
+}
+
+// GetSSOConfigRequest reads the provider of an organization.
+type GetSSOConfigRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session token.
+	SessionToken string `protobuf:"bytes,1,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// Organization ID.
+	OrgId         string `protobuf:"bytes,2,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSSOConfigRequest) Reset() {
+	*x = GetSSOConfigRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSSOConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSSOConfigRequest) ProtoMessage() {}
+
+func (x *GetSSOConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSSOConfigRequest.ProtoReflect.Descriptor instead.
+func (*GetSSOConfigRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *GetSSOConfigRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *GetSSOConfigRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+// GetSSOConfigResponse is the provider, if any.
+type GetSSOConfigResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unset when no provider is configured.
+	Config *SSOConfig `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	// Redirect URI to register at the provider.
+	RedirectUri   string `protobuf:"bytes,2,opt,name=redirect_uri,json=redirectUri,proto3" json:"redirect_uri,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSSOConfigResponse) Reset() {
+	*x = GetSSOConfigResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSSOConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSSOConfigResponse) ProtoMessage() {}
+
+func (x *GetSSOConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSSOConfigResponse.ProtoReflect.Descriptor instead.
+func (*GetSSOConfigResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *GetSSOConfigResponse) GetConfig() *SSOConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+func (x *GetSSOConfigResponse) GetRedirectUri() string {
+	if x != nil {
+		return x.RedirectUri
+	}
+	return ""
+}
+
+// PutSSOConfigRequest sets the provider of an organization.
+type PutSSOConfigRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Session token.
+	SessionToken string `protobuf:"bytes,2,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// Organization ID.
+	OrgId string `protobuf:"bytes,3,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Issuer URL.
+	Issuer string `protobuf:"bytes,4,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	// Client ID.
+	ClientId string `protobuf:"bytes,5,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	// Client secret; empty keeps the stored one while issuer and client ID
+	// stay the same.
+	ClientSecret string `protobuf:"bytes,6,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	// Verified domain.
+	EmailDomain string `protobuf:"bytes,7,opt,name=email_domain,json=emailDomain,proto3" json:"email_domain,omitempty"`
+	// Role of a member added at first sign-in.
+	DefaultRole string `protobuf:"bytes,8,opt,name=default_role,json=defaultRole,proto3" json:"default_role,omitempty"`
+	// Whether single sign-on is on.
+	Enabled bool `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Whether every sign-in through the provider counts as multi-factor.
+	TrustIdpMfa   bool `protobuf:"varint,10,opt,name=trust_idp_mfa,json=trustIdpMfa,proto3" json:"trust_idp_mfa,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutSSOConfigRequest) Reset() {
+	*x = PutSSOConfigRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutSSOConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutSSOConfigRequest) ProtoMessage() {}
+
+func (x *PutSSOConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutSSOConfigRequest.ProtoReflect.Descriptor instead.
+func (*PutSSOConfigRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *PutSSOConfigRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *PutSSOConfigRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *PutSSOConfigRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *PutSSOConfigRequest) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+func (x *PutSSOConfigRequest) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *PutSSOConfigRequest) GetClientSecret() string {
+	if x != nil {
+		return x.ClientSecret
+	}
+	return ""
+}
+
+func (x *PutSSOConfigRequest) GetEmailDomain() string {
+	if x != nil {
+		return x.EmailDomain
+	}
+	return ""
+}
+
+func (x *PutSSOConfigRequest) GetDefaultRole() string {
+	if x != nil {
+		return x.DefaultRole
+	}
+	return ""
+}
+
+func (x *PutSSOConfigRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *PutSSOConfigRequest) GetTrustIdpMfa() bool {
+	if x != nil {
+		return x.TrustIdpMfa
+	}
+	return false
+}
+
+// PutSSOConfigResponse is the stored provider.
+type PutSSOConfigResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The provider.
+	Config        *SSOConfig `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutSSOConfigResponse) Reset() {
+	*x = PutSSOConfigResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutSSOConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutSSOConfigResponse) ProtoMessage() {}
+
+func (x *PutSSOConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutSSOConfigResponse.ProtoReflect.Descriptor instead.
+func (*PutSSOConfigResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *PutSSOConfigResponse) GetConfig() *SSOConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+// DeleteSSOConfigRequest removes the provider of an organization.
+type DeleteSSOConfigRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Session token.
+	SessionToken string `protobuf:"bytes,2,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// Organization ID.
+	OrgId         string `protobuf:"bytes,3,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteSSOConfigRequest) Reset() {
+	*x = DeleteSSOConfigRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteSSOConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteSSOConfigRequest) ProtoMessage() {}
+
+func (x *DeleteSSOConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteSSOConfigRequest.ProtoReflect.Descriptor instead.
+func (*DeleteSSOConfigRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *DeleteSSOConfigRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *DeleteSSOConfigRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *DeleteSSOConfigRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+// DeleteSSOConfigResponse is empty.
+type DeleteSSOConfigResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteSSOConfigResponse) Reset() {
+	*x = DeleteSSOConfigResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteSSOConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteSSOConfigResponse) ProtoMessage() {}
+
+func (x *DeleteSSOConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteSSOConfigResponse.ProtoReflect.Descriptor instead.
+func (*DeleteSSOConfigResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{73}
+}
+
+// BeginSSOLoginRequest starts a single sign-on.
+type BeginSSOLoginRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Address of the person signing in.
+	Email         string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginSSOLoginRequest) Reset() {
+	*x = BeginSSOLoginRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginSSOLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginSSOLoginRequest) ProtoMessage() {}
+
+func (x *BeginSSOLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginSSOLoginRequest.ProtoReflect.Descriptor instead.
+func (*BeginSSOLoginRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *BeginSSOLoginRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *BeginSSOLoginRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+// BeginSSOLoginResponse says where to send the browser.
+type BeginSSOLoginResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The provider's authorization page.
+	AuthorizationUrl string `protobuf:"bytes,1,opt,name=authorization_url,json=authorizationUrl,proto3" json:"authorization_url,omitempty"`
+	// Single-use state the browser keeps and presents again.
+	State         string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginSSOLoginResponse) Reset() {
+	*x = BeginSSOLoginResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginSSOLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginSSOLoginResponse) ProtoMessage() {}
+
+func (x *BeginSSOLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginSSOLoginResponse.ProtoReflect.Descriptor instead.
+func (*BeginSSOLoginResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *BeginSSOLoginResponse) GetAuthorizationUrl() string {
+	if x != nil {
+		return x.AuthorizationUrl
+	}
+	return ""
+}
+
+func (x *BeginSSOLoginResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+// CompleteSSOLoginRequest carries the provider's answer.
+type CompleteSSOLoginRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// State of the answer.
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// State the browser kept from BeginSSOLogin.
+	BrowserState string `protobuf:"bytes,3,opt,name=browser_state,json=browserState,proto3" json:"browser_state,omitempty"`
+	// Authorization code.
+	Code          string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSSOLoginRequest) Reset() {
+	*x = CompleteSSOLoginRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSSOLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSSOLoginRequest) ProtoMessage() {}
+
+func (x *CompleteSSOLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSSOLoginRequest.ProtoReflect.Descriptor instead.
+func (*CompleteSSOLoginRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *CompleteSSOLoginRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *CompleteSSOLoginRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *CompleteSSOLoginRequest) GetBrowserState() string {
+	if x != nil {
+		return x.BrowserState
+	}
+	return ""
+}
+
+func (x *CompleteSSOLoginRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+// CompleteSSOLoginResponse is the new session.
+type CompleteSSOLoginResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session and token.
+	Session       *IssuedSession `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteSSOLoginResponse) Reset() {
+	*x = CompleteSSOLoginResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteSSOLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteSSOLoginResponse) ProtoMessage() {}
+
+func (x *CompleteSSOLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteSSOLoginResponse.ProtoReflect.Descriptor instead.
+func (*CompleteSSOLoginResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *CompleteSSOLoginResponse) GetSession() *IssuedSession {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
 var File_concord_core_v1_identity_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_identity_proto_rawDesc = "" +
@@ -4035,7 +4769,7 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\x03mfa\x18\b \x01(\bR\x03mfa\"Y\n" +
 	"\rIssuedSession\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x122\n" +
-	"\asession\x18\x02 \x01(\v2\x18.concord.core.v1.SessionR\asession\"\xa3\x01\n" +
+	"\asession\x18\x02 \x01(\v2\x18.concord.core.v1.SessionR\asession\"\xd2\x01\n" +
 	"\n" +
 	"Membership\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x17\n" +
@@ -4043,7 +4777,8 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\x05email\x18\x03 \x01(\tR\x05email\x12\x12\n" +
 	"\x04role\x18\x04 \x01(\tR\x04role\x12;\n" +
 	"\vcreate_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"\xf6\x01\n" +
+	"createTime\x12-\n" +
+	"\x12access_restriction\x18\x06 \x01(\tR\x11accessRestriction\"\xf6\x01\n" +
 	"\n" +
 	"Invitation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
@@ -4264,7 +4999,55 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"passkey_id\x18\x03 \x01(\tR\tpasskeyId\x12\x1a\n" +
 	"\bpassword\x18\x04 \x01(\tR\bpassword\"Q\n" +
 	"\x15DeletePasskeyResponse\x128\n" +
-	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession2\xe9\x17\n" +
+	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession\"\x98\x02\n" +
+	"\tSSOConfig\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x16\n" +
+	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x1b\n" +
+	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12!\n" +
+	"\femail_domain\x18\x04 \x01(\tR\vemailDomain\x12!\n" +
+	"\fdefault_role\x18\x05 \x01(\tR\vdefaultRole\x12\x18\n" +
+	"\aenabled\x18\x06 \x01(\bR\aenabled\x12\"\n" +
+	"\rtrust_idp_mfa\x18\a \x01(\bR\vtrustIdpMfa\x12;\n" +
+	"\vupdate_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"updateTime\"Q\n" +
+	"\x13GetSSOConfigRequest\x12#\n" +
+	"\rsession_token\x18\x01 \x01(\tR\fsessionToken\x12\x15\n" +
+	"\x06org_id\x18\x02 \x01(\tR\x05orgId\"m\n" +
+	"\x14GetSSOConfigResponse\x122\n" +
+	"\x06config\x18\x01 \x01(\v2\x1a.concord.core.v1.SSOConfigR\x06config\x12!\n" +
+	"\fredirect_uri\x18\x02 \x01(\tR\vredirectUri\"\xe4\x02\n" +
+	"\x13PutSSOConfigRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12#\n" +
+	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12\x15\n" +
+	"\x06org_id\x18\x03 \x01(\tR\x05orgId\x12\x16\n" +
+	"\x06issuer\x18\x04 \x01(\tR\x06issuer\x12\x1b\n" +
+	"\tclient_id\x18\x05 \x01(\tR\bclientId\x12#\n" +
+	"\rclient_secret\x18\x06 \x01(\tR\fclientSecret\x12!\n" +
+	"\femail_domain\x18\a \x01(\tR\vemailDomain\x12!\n" +
+	"\fdefault_role\x18\b \x01(\tR\vdefaultRole\x12\x18\n" +
+	"\aenabled\x18\t \x01(\bR\aenabled\x12\"\n" +
+	"\rtrust_idp_mfa\x18\n" +
+	" \x01(\bR\vtrustIdpMfa\"J\n" +
+	"\x14PutSSOConfigResponse\x122\n" +
+	"\x06config\x18\x01 \x01(\v2\x1a.concord.core.v1.SSOConfigR\x06config\"\x89\x01\n" +
+	"\x16DeleteSSOConfigRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12#\n" +
+	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12\x15\n" +
+	"\x06org_id\x18\x03 \x01(\tR\x05orgId\"\x19\n" +
+	"\x17DeleteSSOConfigResponse\"a\n" +
+	"\x14BeginSSOLoginRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\"Z\n" +
+	"\x15BeginSSOLoginResponse\x12+\n" +
+	"\x11authorization_url\x18\x01 \x01(\tR\x10authorizationUrl\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\"\x9d\x01\n" +
+	"\x17CompleteSSOLoginRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12#\n" +
+	"\rbrowser_state\x18\x03 \x01(\tR\fbrowserState\x12\x12\n" +
+	"\x04code\x18\x04 \x01(\tR\x04code\"T\n" +
+	"\x18CompleteSSOLoginResponse\x128\n" +
+	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession2\xdc\x1b\n" +
 	"\x0fIdentityService\x12K\n" +
 	"\x06SignUp\x12\x1e.concord.core.v1.SignUpRequest\x1a\x1f.concord.core.v1.SignUpResponse\"\x00\x12o\n" +
 	"\x12ResendVerification\x12*.concord.core.v1.ResendVerificationRequest\x1a+.concord.core.v1.ResendVerificationResponse\"\x00\x12Z\n" +
@@ -4297,7 +5080,12 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\x10CreateInvitation\x12(.concord.core.v1.CreateInvitationRequest\x1a).concord.core.v1.CreateInvitationResponse\"\x00\x12f\n" +
 	"\x0fListInvitations\x12'.concord.core.v1.ListInvitationsRequest\x1a(.concord.core.v1.ListInvitationsResponse\"\x00\x12i\n" +
 	"\x10RevokeInvitation\x12(.concord.core.v1.RevokeInvitationRequest\x1a).concord.core.v1.RevokeInvitationResponse\"\x00\x12i\n" +
-	"\x10AcceptInvitation\x12(.concord.core.v1.AcceptInvitationRequest\x1a).concord.core.v1.AcceptInvitationResponse\"\x00B\xbc\x01\n" +
+	"\x10AcceptInvitation\x12(.concord.core.v1.AcceptInvitationRequest\x1a).concord.core.v1.AcceptInvitationResponse\"\x00\x12]\n" +
+	"\fGetSSOConfig\x12$.concord.core.v1.GetSSOConfigRequest\x1a%.concord.core.v1.GetSSOConfigResponse\"\x00\x12]\n" +
+	"\fPutSSOConfig\x12$.concord.core.v1.PutSSOConfigRequest\x1a%.concord.core.v1.PutSSOConfigResponse\"\x00\x12f\n" +
+	"\x0fDeleteSSOConfig\x12'.concord.core.v1.DeleteSSOConfigRequest\x1a(.concord.core.v1.DeleteSSOConfigResponse\"\x00\x12`\n" +
+	"\rBeginSSOLogin\x12%.concord.core.v1.BeginSSOLoginRequest\x1a&.concord.core.v1.BeginSSOLoginResponse\"\x00\x12i\n" +
+	"\x10CompleteSSOLogin\x12(.concord.core.v1.CompleteSSOLoginRequest\x1a).concord.core.v1.CompleteSSOLoginResponse\"\x00B\xbc\x01\n" +
 	"\x13com.concord.core.v1B\rIdentityProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
 var (
@@ -4312,7 +5100,7 @@ func file_concord_core_v1_identity_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_identity_proto_rawDescData
 }
 
-var file_concord_core_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
+var file_concord_core_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 78)
 var file_concord_core_v1_identity_proto_goTypes = []any{
 	(*ClientInfo)(nil),                        // 0: concord.core.v1.ClientInfo
 	(*User)(nil),                              // 1: concord.core.v1.User
@@ -4381,135 +5169,164 @@ var file_concord_core_v1_identity_proto_goTypes = []any{
 	(*ListPasskeysResponse)(nil),              // 64: concord.core.v1.ListPasskeysResponse
 	(*DeletePasskeyRequest)(nil),              // 65: concord.core.v1.DeletePasskeyRequest
 	(*DeletePasskeyResponse)(nil),             // 66: concord.core.v1.DeletePasskeyResponse
-	(*timestamppb.Timestamp)(nil),             // 67: google.protobuf.Timestamp
-	(*PageRequest)(nil),                       // 68: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                      // 69: concord.core.v1.PageResponse
+	(*SSOConfig)(nil),                         // 67: concord.core.v1.SSOConfig
+	(*GetSSOConfigRequest)(nil),               // 68: concord.core.v1.GetSSOConfigRequest
+	(*GetSSOConfigResponse)(nil),              // 69: concord.core.v1.GetSSOConfigResponse
+	(*PutSSOConfigRequest)(nil),               // 70: concord.core.v1.PutSSOConfigRequest
+	(*PutSSOConfigResponse)(nil),              // 71: concord.core.v1.PutSSOConfigResponse
+	(*DeleteSSOConfigRequest)(nil),            // 72: concord.core.v1.DeleteSSOConfigRequest
+	(*DeleteSSOConfigResponse)(nil),           // 73: concord.core.v1.DeleteSSOConfigResponse
+	(*BeginSSOLoginRequest)(nil),              // 74: concord.core.v1.BeginSSOLoginRequest
+	(*BeginSSOLoginResponse)(nil),             // 75: concord.core.v1.BeginSSOLoginResponse
+	(*CompleteSSOLoginRequest)(nil),           // 76: concord.core.v1.CompleteSSOLoginRequest
+	(*CompleteSSOLoginResponse)(nil),          // 77: concord.core.v1.CompleteSSOLoginResponse
+	(*timestamppb.Timestamp)(nil),             // 78: google.protobuf.Timestamp
+	(*PageRequest)(nil),                       // 79: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                      // 80: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_identity_proto_depIdxs = []int32{
-	67, // 0: concord.core.v1.User.create_time:type_name -> google.protobuf.Timestamp
-	67, // 1: concord.core.v1.Session.create_time:type_name -> google.protobuf.Timestamp
-	67, // 2: concord.core.v1.Session.last_seen_time:type_name -> google.protobuf.Timestamp
-	67, // 3: concord.core.v1.Session.idle_expire_time:type_name -> google.protobuf.Timestamp
-	67, // 4: concord.core.v1.Session.expire_time:type_name -> google.protobuf.Timestamp
-	2,  // 5: concord.core.v1.IssuedSession.session:type_name -> concord.core.v1.Session
-	67, // 6: concord.core.v1.Membership.create_time:type_name -> google.protobuf.Timestamp
-	67, // 7: concord.core.v1.Invitation.create_time:type_name -> google.protobuf.Timestamp
-	67, // 8: concord.core.v1.Invitation.expire_time:type_name -> google.protobuf.Timestamp
-	0,  // 9: concord.core.v1.SignUpRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 10: concord.core.v1.ResendVerificationRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 11: concord.core.v1.VerifyEmailRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 12: concord.core.v1.LoginRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 13: concord.core.v1.LoginResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 14: concord.core.v1.LoginMFARequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 15: concord.core.v1.LoginMFAResponse.session:type_name -> concord.core.v1.IssuedSession
-	1,  // 16: concord.core.v1.GetSessionResponse.user:type_name -> concord.core.v1.User
-	2,  // 17: concord.core.v1.GetSessionResponse.session:type_name -> concord.core.v1.Session
-	4,  // 18: concord.core.v1.GetSessionResponse.memberships:type_name -> concord.core.v1.Membership
-	0,  // 19: concord.core.v1.LogoutRequest.client:type_name -> concord.core.v1.ClientInfo
-	2,  // 20: concord.core.v1.ListSessionsResponse.sessions:type_name -> concord.core.v1.Session
-	0,  // 21: concord.core.v1.RevokeSessionRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 22: concord.core.v1.ChangePasswordRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 23: concord.core.v1.ChangePasswordResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 24: concord.core.v1.RequestPasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 25: concord.core.v1.CompletePasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 26: concord.core.v1.EnrollTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 27: concord.core.v1.ConfirmTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 28: concord.core.v1.ConfirmTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 29: concord.core.v1.DisableTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 30: concord.core.v1.DisableTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 31: concord.core.v1.CreateOrganizationRequest.client:type_name -> concord.core.v1.ClientInfo
-	4,  // 32: concord.core.v1.CreateOrganizationResponse.membership:type_name -> concord.core.v1.Membership
-	4,  // 33: concord.core.v1.ListMembershipsResponse.memberships:type_name -> concord.core.v1.Membership
-	68, // 34: concord.core.v1.ListMembersRequest.page:type_name -> concord.core.v1.PageRequest
-	4,  // 35: concord.core.v1.ListMembersResponse.members:type_name -> concord.core.v1.Membership
-	69, // 36: concord.core.v1.ListMembersResponse.page:type_name -> concord.core.v1.PageResponse
-	0,  // 37: concord.core.v1.UpdateMemberRoleRequest.client:type_name -> concord.core.v1.ClientInfo
-	4,  // 38: concord.core.v1.UpdateMemberRoleResponse.membership:type_name -> concord.core.v1.Membership
-	0,  // 39: concord.core.v1.RemoveMemberRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 40: concord.core.v1.CreateInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
-	5,  // 41: concord.core.v1.CreateInvitationResponse.invitation:type_name -> concord.core.v1.Invitation
-	5,  // 42: concord.core.v1.ListInvitationsResponse.invitations:type_name -> concord.core.v1.Invitation
-	0,  // 43: concord.core.v1.RevokeInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 44: concord.core.v1.AcceptInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
-	4,  // 45: concord.core.v1.AcceptInvitationResponse.membership:type_name -> concord.core.v1.Membership
-	67, // 46: concord.core.v1.Passkey.create_time:type_name -> google.protobuf.Timestamp
-	67, // 47: concord.core.v1.Passkey.last_used_time:type_name -> google.protobuf.Timestamp
-	67, // 48: concord.core.v1.Passkey.clone_suspected_time:type_name -> google.protobuf.Timestamp
-	0,  // 49: concord.core.v1.BeginPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 50: concord.core.v1.FinishPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
-	54, // 51: concord.core.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> concord.core.v1.Passkey
-	3,  // 52: concord.core.v1.FinishPasskeyRegistrationResponse.session:type_name -> concord.core.v1.IssuedSession
-	0,  // 53: concord.core.v1.BeginPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
-	0,  // 54: concord.core.v1.FinishPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 55: concord.core.v1.FinishPasskeyLoginResponse.session:type_name -> concord.core.v1.IssuedSession
-	54, // 56: concord.core.v1.ListPasskeysResponse.passkeys:type_name -> concord.core.v1.Passkey
-	0,  // 57: concord.core.v1.DeletePasskeyRequest.client:type_name -> concord.core.v1.ClientInfo
-	3,  // 58: concord.core.v1.DeletePasskeyResponse.session:type_name -> concord.core.v1.IssuedSession
-	6,  // 59: concord.core.v1.IdentityService.SignUp:input_type -> concord.core.v1.SignUpRequest
-	8,  // 60: concord.core.v1.IdentityService.ResendVerification:input_type -> concord.core.v1.ResendVerificationRequest
-	10, // 61: concord.core.v1.IdentityService.VerifyEmail:input_type -> concord.core.v1.VerifyEmailRequest
-	12, // 62: concord.core.v1.IdentityService.Login:input_type -> concord.core.v1.LoginRequest
-	14, // 63: concord.core.v1.IdentityService.LoginMFA:input_type -> concord.core.v1.LoginMFARequest
-	16, // 64: concord.core.v1.IdentityService.GetSession:input_type -> concord.core.v1.GetSessionRequest
-	18, // 65: concord.core.v1.IdentityService.Logout:input_type -> concord.core.v1.LogoutRequest
-	20, // 66: concord.core.v1.IdentityService.ListSessions:input_type -> concord.core.v1.ListSessionsRequest
-	22, // 67: concord.core.v1.IdentityService.RevokeSession:input_type -> concord.core.v1.RevokeSessionRequest
-	24, // 68: concord.core.v1.IdentityService.ChangePassword:input_type -> concord.core.v1.ChangePasswordRequest
-	26, // 69: concord.core.v1.IdentityService.RequestPasswordReset:input_type -> concord.core.v1.RequestPasswordResetRequest
-	28, // 70: concord.core.v1.IdentityService.CompletePasswordReset:input_type -> concord.core.v1.CompletePasswordResetRequest
-	30, // 71: concord.core.v1.IdentityService.EnrollTOTP:input_type -> concord.core.v1.EnrollTOTPRequest
-	32, // 72: concord.core.v1.IdentityService.ConfirmTOTP:input_type -> concord.core.v1.ConfirmTOTPRequest
-	34, // 73: concord.core.v1.IdentityService.DisableTOTP:input_type -> concord.core.v1.DisableTOTPRequest
-	55, // 74: concord.core.v1.IdentityService.BeginPasskeyRegistration:input_type -> concord.core.v1.BeginPasskeyRegistrationRequest
-	57, // 75: concord.core.v1.IdentityService.FinishPasskeyRegistration:input_type -> concord.core.v1.FinishPasskeyRegistrationRequest
-	59, // 76: concord.core.v1.IdentityService.BeginPasskeyLogin:input_type -> concord.core.v1.BeginPasskeyLoginRequest
-	61, // 77: concord.core.v1.IdentityService.FinishPasskeyLogin:input_type -> concord.core.v1.FinishPasskeyLoginRequest
-	63, // 78: concord.core.v1.IdentityService.ListPasskeys:input_type -> concord.core.v1.ListPasskeysRequest
-	65, // 79: concord.core.v1.IdentityService.DeletePasskey:input_type -> concord.core.v1.DeletePasskeyRequest
-	36, // 80: concord.core.v1.IdentityService.CreateOrganization:input_type -> concord.core.v1.CreateOrganizationRequest
-	38, // 81: concord.core.v1.IdentityService.ListMemberships:input_type -> concord.core.v1.ListMembershipsRequest
-	40, // 82: concord.core.v1.IdentityService.ListMembers:input_type -> concord.core.v1.ListMembersRequest
-	42, // 83: concord.core.v1.IdentityService.UpdateMemberRole:input_type -> concord.core.v1.UpdateMemberRoleRequest
-	44, // 84: concord.core.v1.IdentityService.RemoveMember:input_type -> concord.core.v1.RemoveMemberRequest
-	46, // 85: concord.core.v1.IdentityService.CreateInvitation:input_type -> concord.core.v1.CreateInvitationRequest
-	48, // 86: concord.core.v1.IdentityService.ListInvitations:input_type -> concord.core.v1.ListInvitationsRequest
-	50, // 87: concord.core.v1.IdentityService.RevokeInvitation:input_type -> concord.core.v1.RevokeInvitationRequest
-	52, // 88: concord.core.v1.IdentityService.AcceptInvitation:input_type -> concord.core.v1.AcceptInvitationRequest
-	7,  // 89: concord.core.v1.IdentityService.SignUp:output_type -> concord.core.v1.SignUpResponse
-	9,  // 90: concord.core.v1.IdentityService.ResendVerification:output_type -> concord.core.v1.ResendVerificationResponse
-	11, // 91: concord.core.v1.IdentityService.VerifyEmail:output_type -> concord.core.v1.VerifyEmailResponse
-	13, // 92: concord.core.v1.IdentityService.Login:output_type -> concord.core.v1.LoginResponse
-	15, // 93: concord.core.v1.IdentityService.LoginMFA:output_type -> concord.core.v1.LoginMFAResponse
-	17, // 94: concord.core.v1.IdentityService.GetSession:output_type -> concord.core.v1.GetSessionResponse
-	19, // 95: concord.core.v1.IdentityService.Logout:output_type -> concord.core.v1.LogoutResponse
-	21, // 96: concord.core.v1.IdentityService.ListSessions:output_type -> concord.core.v1.ListSessionsResponse
-	23, // 97: concord.core.v1.IdentityService.RevokeSession:output_type -> concord.core.v1.RevokeSessionResponse
-	25, // 98: concord.core.v1.IdentityService.ChangePassword:output_type -> concord.core.v1.ChangePasswordResponse
-	27, // 99: concord.core.v1.IdentityService.RequestPasswordReset:output_type -> concord.core.v1.RequestPasswordResetResponse
-	29, // 100: concord.core.v1.IdentityService.CompletePasswordReset:output_type -> concord.core.v1.CompletePasswordResetResponse
-	31, // 101: concord.core.v1.IdentityService.EnrollTOTP:output_type -> concord.core.v1.EnrollTOTPResponse
-	33, // 102: concord.core.v1.IdentityService.ConfirmTOTP:output_type -> concord.core.v1.ConfirmTOTPResponse
-	35, // 103: concord.core.v1.IdentityService.DisableTOTP:output_type -> concord.core.v1.DisableTOTPResponse
-	56, // 104: concord.core.v1.IdentityService.BeginPasskeyRegistration:output_type -> concord.core.v1.BeginPasskeyRegistrationResponse
-	58, // 105: concord.core.v1.IdentityService.FinishPasskeyRegistration:output_type -> concord.core.v1.FinishPasskeyRegistrationResponse
-	60, // 106: concord.core.v1.IdentityService.BeginPasskeyLogin:output_type -> concord.core.v1.BeginPasskeyLoginResponse
-	62, // 107: concord.core.v1.IdentityService.FinishPasskeyLogin:output_type -> concord.core.v1.FinishPasskeyLoginResponse
-	64, // 108: concord.core.v1.IdentityService.ListPasskeys:output_type -> concord.core.v1.ListPasskeysResponse
-	66, // 109: concord.core.v1.IdentityService.DeletePasskey:output_type -> concord.core.v1.DeletePasskeyResponse
-	37, // 110: concord.core.v1.IdentityService.CreateOrganization:output_type -> concord.core.v1.CreateOrganizationResponse
-	39, // 111: concord.core.v1.IdentityService.ListMemberships:output_type -> concord.core.v1.ListMembershipsResponse
-	41, // 112: concord.core.v1.IdentityService.ListMembers:output_type -> concord.core.v1.ListMembersResponse
-	43, // 113: concord.core.v1.IdentityService.UpdateMemberRole:output_type -> concord.core.v1.UpdateMemberRoleResponse
-	45, // 114: concord.core.v1.IdentityService.RemoveMember:output_type -> concord.core.v1.RemoveMemberResponse
-	47, // 115: concord.core.v1.IdentityService.CreateInvitation:output_type -> concord.core.v1.CreateInvitationResponse
-	49, // 116: concord.core.v1.IdentityService.ListInvitations:output_type -> concord.core.v1.ListInvitationsResponse
-	51, // 117: concord.core.v1.IdentityService.RevokeInvitation:output_type -> concord.core.v1.RevokeInvitationResponse
-	53, // 118: concord.core.v1.IdentityService.AcceptInvitation:output_type -> concord.core.v1.AcceptInvitationResponse
-	89, // [89:119] is the sub-list for method output_type
-	59, // [59:89] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	78,  // 0: concord.core.v1.User.create_time:type_name -> google.protobuf.Timestamp
+	78,  // 1: concord.core.v1.Session.create_time:type_name -> google.protobuf.Timestamp
+	78,  // 2: concord.core.v1.Session.last_seen_time:type_name -> google.protobuf.Timestamp
+	78,  // 3: concord.core.v1.Session.idle_expire_time:type_name -> google.protobuf.Timestamp
+	78,  // 4: concord.core.v1.Session.expire_time:type_name -> google.protobuf.Timestamp
+	2,   // 5: concord.core.v1.IssuedSession.session:type_name -> concord.core.v1.Session
+	78,  // 6: concord.core.v1.Membership.create_time:type_name -> google.protobuf.Timestamp
+	78,  // 7: concord.core.v1.Invitation.create_time:type_name -> google.protobuf.Timestamp
+	78,  // 8: concord.core.v1.Invitation.expire_time:type_name -> google.protobuf.Timestamp
+	0,   // 9: concord.core.v1.SignUpRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 10: concord.core.v1.ResendVerificationRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 11: concord.core.v1.VerifyEmailRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 12: concord.core.v1.LoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 13: concord.core.v1.LoginResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,   // 14: concord.core.v1.LoginMFARequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 15: concord.core.v1.LoginMFAResponse.session:type_name -> concord.core.v1.IssuedSession
+	1,   // 16: concord.core.v1.GetSessionResponse.user:type_name -> concord.core.v1.User
+	2,   // 17: concord.core.v1.GetSessionResponse.session:type_name -> concord.core.v1.Session
+	4,   // 18: concord.core.v1.GetSessionResponse.memberships:type_name -> concord.core.v1.Membership
+	0,   // 19: concord.core.v1.LogoutRequest.client:type_name -> concord.core.v1.ClientInfo
+	2,   // 20: concord.core.v1.ListSessionsResponse.sessions:type_name -> concord.core.v1.Session
+	0,   // 21: concord.core.v1.RevokeSessionRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 22: concord.core.v1.ChangePasswordRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 23: concord.core.v1.ChangePasswordResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,   // 24: concord.core.v1.RequestPasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 25: concord.core.v1.CompletePasswordResetRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 26: concord.core.v1.EnrollTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 27: concord.core.v1.ConfirmTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 28: concord.core.v1.ConfirmTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,   // 29: concord.core.v1.DisableTOTPRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 30: concord.core.v1.DisableTOTPResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,   // 31: concord.core.v1.CreateOrganizationRequest.client:type_name -> concord.core.v1.ClientInfo
+	4,   // 32: concord.core.v1.CreateOrganizationResponse.membership:type_name -> concord.core.v1.Membership
+	4,   // 33: concord.core.v1.ListMembershipsResponse.memberships:type_name -> concord.core.v1.Membership
+	79,  // 34: concord.core.v1.ListMembersRequest.page:type_name -> concord.core.v1.PageRequest
+	4,   // 35: concord.core.v1.ListMembersResponse.members:type_name -> concord.core.v1.Membership
+	80,  // 36: concord.core.v1.ListMembersResponse.page:type_name -> concord.core.v1.PageResponse
+	0,   // 37: concord.core.v1.UpdateMemberRoleRequest.client:type_name -> concord.core.v1.ClientInfo
+	4,   // 38: concord.core.v1.UpdateMemberRoleResponse.membership:type_name -> concord.core.v1.Membership
+	0,   // 39: concord.core.v1.RemoveMemberRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 40: concord.core.v1.CreateInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
+	5,   // 41: concord.core.v1.CreateInvitationResponse.invitation:type_name -> concord.core.v1.Invitation
+	5,   // 42: concord.core.v1.ListInvitationsResponse.invitations:type_name -> concord.core.v1.Invitation
+	0,   // 43: concord.core.v1.RevokeInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 44: concord.core.v1.AcceptInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
+	4,   // 45: concord.core.v1.AcceptInvitationResponse.membership:type_name -> concord.core.v1.Membership
+	78,  // 46: concord.core.v1.Passkey.create_time:type_name -> google.protobuf.Timestamp
+	78,  // 47: concord.core.v1.Passkey.last_used_time:type_name -> google.protobuf.Timestamp
+	78,  // 48: concord.core.v1.Passkey.clone_suspected_time:type_name -> google.protobuf.Timestamp
+	0,   // 49: concord.core.v1.BeginPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 50: concord.core.v1.FinishPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
+	54,  // 51: concord.core.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> concord.core.v1.Passkey
+	3,   // 52: concord.core.v1.FinishPasskeyRegistrationResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,   // 53: concord.core.v1.BeginPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 54: concord.core.v1.FinishPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 55: concord.core.v1.FinishPasskeyLoginResponse.session:type_name -> concord.core.v1.IssuedSession
+	54,  // 56: concord.core.v1.ListPasskeysResponse.passkeys:type_name -> concord.core.v1.Passkey
+	0,   // 57: concord.core.v1.DeletePasskeyRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 58: concord.core.v1.DeletePasskeyResponse.session:type_name -> concord.core.v1.IssuedSession
+	78,  // 59: concord.core.v1.SSOConfig.update_time:type_name -> google.protobuf.Timestamp
+	67,  // 60: concord.core.v1.GetSSOConfigResponse.config:type_name -> concord.core.v1.SSOConfig
+	0,   // 61: concord.core.v1.PutSSOConfigRequest.client:type_name -> concord.core.v1.ClientInfo
+	67,  // 62: concord.core.v1.PutSSOConfigResponse.config:type_name -> concord.core.v1.SSOConfig
+	0,   // 63: concord.core.v1.DeleteSSOConfigRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 64: concord.core.v1.BeginSSOLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,   // 65: concord.core.v1.CompleteSSOLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,   // 66: concord.core.v1.CompleteSSOLoginResponse.session:type_name -> concord.core.v1.IssuedSession
+	6,   // 67: concord.core.v1.IdentityService.SignUp:input_type -> concord.core.v1.SignUpRequest
+	8,   // 68: concord.core.v1.IdentityService.ResendVerification:input_type -> concord.core.v1.ResendVerificationRequest
+	10,  // 69: concord.core.v1.IdentityService.VerifyEmail:input_type -> concord.core.v1.VerifyEmailRequest
+	12,  // 70: concord.core.v1.IdentityService.Login:input_type -> concord.core.v1.LoginRequest
+	14,  // 71: concord.core.v1.IdentityService.LoginMFA:input_type -> concord.core.v1.LoginMFARequest
+	16,  // 72: concord.core.v1.IdentityService.GetSession:input_type -> concord.core.v1.GetSessionRequest
+	18,  // 73: concord.core.v1.IdentityService.Logout:input_type -> concord.core.v1.LogoutRequest
+	20,  // 74: concord.core.v1.IdentityService.ListSessions:input_type -> concord.core.v1.ListSessionsRequest
+	22,  // 75: concord.core.v1.IdentityService.RevokeSession:input_type -> concord.core.v1.RevokeSessionRequest
+	24,  // 76: concord.core.v1.IdentityService.ChangePassword:input_type -> concord.core.v1.ChangePasswordRequest
+	26,  // 77: concord.core.v1.IdentityService.RequestPasswordReset:input_type -> concord.core.v1.RequestPasswordResetRequest
+	28,  // 78: concord.core.v1.IdentityService.CompletePasswordReset:input_type -> concord.core.v1.CompletePasswordResetRequest
+	30,  // 79: concord.core.v1.IdentityService.EnrollTOTP:input_type -> concord.core.v1.EnrollTOTPRequest
+	32,  // 80: concord.core.v1.IdentityService.ConfirmTOTP:input_type -> concord.core.v1.ConfirmTOTPRequest
+	34,  // 81: concord.core.v1.IdentityService.DisableTOTP:input_type -> concord.core.v1.DisableTOTPRequest
+	55,  // 82: concord.core.v1.IdentityService.BeginPasskeyRegistration:input_type -> concord.core.v1.BeginPasskeyRegistrationRequest
+	57,  // 83: concord.core.v1.IdentityService.FinishPasskeyRegistration:input_type -> concord.core.v1.FinishPasskeyRegistrationRequest
+	59,  // 84: concord.core.v1.IdentityService.BeginPasskeyLogin:input_type -> concord.core.v1.BeginPasskeyLoginRequest
+	61,  // 85: concord.core.v1.IdentityService.FinishPasskeyLogin:input_type -> concord.core.v1.FinishPasskeyLoginRequest
+	63,  // 86: concord.core.v1.IdentityService.ListPasskeys:input_type -> concord.core.v1.ListPasskeysRequest
+	65,  // 87: concord.core.v1.IdentityService.DeletePasskey:input_type -> concord.core.v1.DeletePasskeyRequest
+	36,  // 88: concord.core.v1.IdentityService.CreateOrganization:input_type -> concord.core.v1.CreateOrganizationRequest
+	38,  // 89: concord.core.v1.IdentityService.ListMemberships:input_type -> concord.core.v1.ListMembershipsRequest
+	40,  // 90: concord.core.v1.IdentityService.ListMembers:input_type -> concord.core.v1.ListMembersRequest
+	42,  // 91: concord.core.v1.IdentityService.UpdateMemberRole:input_type -> concord.core.v1.UpdateMemberRoleRequest
+	44,  // 92: concord.core.v1.IdentityService.RemoveMember:input_type -> concord.core.v1.RemoveMemberRequest
+	46,  // 93: concord.core.v1.IdentityService.CreateInvitation:input_type -> concord.core.v1.CreateInvitationRequest
+	48,  // 94: concord.core.v1.IdentityService.ListInvitations:input_type -> concord.core.v1.ListInvitationsRequest
+	50,  // 95: concord.core.v1.IdentityService.RevokeInvitation:input_type -> concord.core.v1.RevokeInvitationRequest
+	52,  // 96: concord.core.v1.IdentityService.AcceptInvitation:input_type -> concord.core.v1.AcceptInvitationRequest
+	68,  // 97: concord.core.v1.IdentityService.GetSSOConfig:input_type -> concord.core.v1.GetSSOConfigRequest
+	70,  // 98: concord.core.v1.IdentityService.PutSSOConfig:input_type -> concord.core.v1.PutSSOConfigRequest
+	72,  // 99: concord.core.v1.IdentityService.DeleteSSOConfig:input_type -> concord.core.v1.DeleteSSOConfigRequest
+	74,  // 100: concord.core.v1.IdentityService.BeginSSOLogin:input_type -> concord.core.v1.BeginSSOLoginRequest
+	76,  // 101: concord.core.v1.IdentityService.CompleteSSOLogin:input_type -> concord.core.v1.CompleteSSOLoginRequest
+	7,   // 102: concord.core.v1.IdentityService.SignUp:output_type -> concord.core.v1.SignUpResponse
+	9,   // 103: concord.core.v1.IdentityService.ResendVerification:output_type -> concord.core.v1.ResendVerificationResponse
+	11,  // 104: concord.core.v1.IdentityService.VerifyEmail:output_type -> concord.core.v1.VerifyEmailResponse
+	13,  // 105: concord.core.v1.IdentityService.Login:output_type -> concord.core.v1.LoginResponse
+	15,  // 106: concord.core.v1.IdentityService.LoginMFA:output_type -> concord.core.v1.LoginMFAResponse
+	17,  // 107: concord.core.v1.IdentityService.GetSession:output_type -> concord.core.v1.GetSessionResponse
+	19,  // 108: concord.core.v1.IdentityService.Logout:output_type -> concord.core.v1.LogoutResponse
+	21,  // 109: concord.core.v1.IdentityService.ListSessions:output_type -> concord.core.v1.ListSessionsResponse
+	23,  // 110: concord.core.v1.IdentityService.RevokeSession:output_type -> concord.core.v1.RevokeSessionResponse
+	25,  // 111: concord.core.v1.IdentityService.ChangePassword:output_type -> concord.core.v1.ChangePasswordResponse
+	27,  // 112: concord.core.v1.IdentityService.RequestPasswordReset:output_type -> concord.core.v1.RequestPasswordResetResponse
+	29,  // 113: concord.core.v1.IdentityService.CompletePasswordReset:output_type -> concord.core.v1.CompletePasswordResetResponse
+	31,  // 114: concord.core.v1.IdentityService.EnrollTOTP:output_type -> concord.core.v1.EnrollTOTPResponse
+	33,  // 115: concord.core.v1.IdentityService.ConfirmTOTP:output_type -> concord.core.v1.ConfirmTOTPResponse
+	35,  // 116: concord.core.v1.IdentityService.DisableTOTP:output_type -> concord.core.v1.DisableTOTPResponse
+	56,  // 117: concord.core.v1.IdentityService.BeginPasskeyRegistration:output_type -> concord.core.v1.BeginPasskeyRegistrationResponse
+	58,  // 118: concord.core.v1.IdentityService.FinishPasskeyRegistration:output_type -> concord.core.v1.FinishPasskeyRegistrationResponse
+	60,  // 119: concord.core.v1.IdentityService.BeginPasskeyLogin:output_type -> concord.core.v1.BeginPasskeyLoginResponse
+	62,  // 120: concord.core.v1.IdentityService.FinishPasskeyLogin:output_type -> concord.core.v1.FinishPasskeyLoginResponse
+	64,  // 121: concord.core.v1.IdentityService.ListPasskeys:output_type -> concord.core.v1.ListPasskeysResponse
+	66,  // 122: concord.core.v1.IdentityService.DeletePasskey:output_type -> concord.core.v1.DeletePasskeyResponse
+	37,  // 123: concord.core.v1.IdentityService.CreateOrganization:output_type -> concord.core.v1.CreateOrganizationResponse
+	39,  // 124: concord.core.v1.IdentityService.ListMemberships:output_type -> concord.core.v1.ListMembershipsResponse
+	41,  // 125: concord.core.v1.IdentityService.ListMembers:output_type -> concord.core.v1.ListMembersResponse
+	43,  // 126: concord.core.v1.IdentityService.UpdateMemberRole:output_type -> concord.core.v1.UpdateMemberRoleResponse
+	45,  // 127: concord.core.v1.IdentityService.RemoveMember:output_type -> concord.core.v1.RemoveMemberResponse
+	47,  // 128: concord.core.v1.IdentityService.CreateInvitation:output_type -> concord.core.v1.CreateInvitationResponse
+	49,  // 129: concord.core.v1.IdentityService.ListInvitations:output_type -> concord.core.v1.ListInvitationsResponse
+	51,  // 130: concord.core.v1.IdentityService.RevokeInvitation:output_type -> concord.core.v1.RevokeInvitationResponse
+	53,  // 131: concord.core.v1.IdentityService.AcceptInvitation:output_type -> concord.core.v1.AcceptInvitationResponse
+	69,  // 132: concord.core.v1.IdentityService.GetSSOConfig:output_type -> concord.core.v1.GetSSOConfigResponse
+	71,  // 133: concord.core.v1.IdentityService.PutSSOConfig:output_type -> concord.core.v1.PutSSOConfigResponse
+	73,  // 134: concord.core.v1.IdentityService.DeleteSSOConfig:output_type -> concord.core.v1.DeleteSSOConfigResponse
+	75,  // 135: concord.core.v1.IdentityService.BeginSSOLogin:output_type -> concord.core.v1.BeginSSOLoginResponse
+	77,  // 136: concord.core.v1.IdentityService.CompleteSSOLogin:output_type -> concord.core.v1.CompleteSSOLoginResponse
+	102, // [102:137] is the sub-list for method output_type
+	67,  // [67:102] is the sub-list for method input_type
+	67,  // [67:67] is the sub-list for extension type_name
+	67,  // [67:67] is the sub-list for extension extendee
+	0,   // [0:67] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_identity_proto_init() }
@@ -4524,7 +5341,7 @@ func file_concord_core_v1_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_identity_proto_rawDesc), len(file_concord_core_v1_identity_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   67,
+			NumMessages:   78,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

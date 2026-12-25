@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,6 +158,12 @@ type Deps struct {
 	Plans *plan.Catalog
 	// Rand is the randomness source (default crypto/rand).
 	Rand io.Reader
+	// Access reads organizations' access rules; nil requires nothing (unit
+	// tests). The wiring always sets it.
+	Access AccessRules
+	// OIDC speaks to organizations' identity providers; nil turns single
+	// sign-on off.
+	OIDC ports.OIDCProvider
 	// Spawn runs a background step (token issue and mail of sign-up,
 	// resend and reset, which must not change how long the answer takes).
 	// Nil runs it on a goroutine owned by the Service, which Close waits
@@ -803,6 +810,12 @@ func (s *Service) openTOTP(ctx context.Context, u model.User) ([]byte, error) {
 // newSession issues a session for user; mfaAt is when a second factor was
 // presented (zero for password only).
 func (s *Service) newSession(ctx context.Context, client Client, user model.UserID, mfaAt time.Time) (NewSession, error) {
+	return s.issueSession(ctx, client, user, mfaAt, "")
+}
+
+// issueSession is newSession bound, when ssoOrg is set, to the organization
+// whose identity provider signed the user in.
+func (s *Service) issueSession(ctx context.Context, client Client, user model.UserID, mfaAt time.Time, ssoOrg model.OrgID) (NewSession, error) {
 	tok, hash, err := NewToken(KindSession, s.d.Rand)
 	if err != nil {
 		return NewSession{}, err
@@ -817,7 +830,7 @@ func (s *Service) newSession(ctx context.Context, client Client, user model.User
 		ua = strings.ToValidUTF8(ua[:maxUserAgent], "")
 	}
 	sess := model.Session{
-		ID: model.NewSessionID(u), UserID: user, TokenHash: hash, MFAAt: mfaAt, IP: client.IP, UserAgent: ua,
+		ID: model.NewSessionID(u), UserID: user, TokenHash: hash, MFAAt: mfaAt, SSOOrgID: ssoOrg, IP: client.IP, UserAgent: ua,
 		CreatedAt: now, LastSeenAt: now, IdleExpiresAt: now.Add(s.cfg.SessionIdle),
 		AbsoluteExpiresAt: now.Add(s.cfg.SessionAbsolute),
 	}
@@ -855,6 +868,9 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Current, erro
 	now := s.d.Clock.Now()
 	if !sess.Live(now) {
 		return Current{}, model.ErrUnauthenticated
+	}
+	if err := s.ssoStillAllowed(ctx, sess); err != nil {
+		return Current{}, err
 	}
 	user, err := s.d.Store.GetUser(ctx, sess.UserID)
 	if errors.Is(err, model.ErrNotFound) {
@@ -902,6 +918,10 @@ func (s *Service) ListSessions(ctx context.Context, token string) (Current, []mo
 	if err != nil {
 		return Current{}, nil, fmt.Errorf("identity: list sessions: %w", err)
 	}
+	if cur.Session.SSOOrgID != "" {
+		// The account's other sessions are not the provider's business.
+		list = slices.DeleteFunc(list, func(x model.Session) bool { return x.ID != cur.Session.ID })
+	}
 	for i := range list {
 		list[i].TokenHash = nil
 	}
@@ -910,15 +930,18 @@ func (s *Service) ListSessions(ctx context.Context, token string) (Current, []mo
 
 // RevokeSession ends one of the caller's sessions; another user's session
 // is ErrNotFound.
-func (s *Service) RevokeSession(ctx context.Context, c Client, token string, id model.SessionID) error {
+func (s *Service) RevokeSession(ctx context.Context, client Client, token string, id model.SessionID) error {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return err
 	}
+	if cur.Session.SSOOrgID != "" && id != cur.Session.ID {
+		return model.ErrNotFound
+	}
 	if err := s.d.Store.RevokeSession(ctx, cur.User.ID, id, s.d.Clock.Now()); err != nil {
 		return fmt.Errorf("identity: revoke session: %w", err)
 	}
-	return s.event(ctx, c, cur.User.ID, "", "identity.session_revoke", audit.ResultOK)
+	return s.event(ctx, client, cur.User.ID, "", "identity.session_revoke", audit.ResultOK)
 }
 
 // reauth checks the caller's current password under the per-user limit.
@@ -939,7 +962,7 @@ func (s *Service) reauth(ctx context.Context, c Client, u model.User, password, 
 // ChangePassword sets a new password after checking the current one. Every
 // session of the user ends; the caller gets a new one.
 func (s *Service) ChangePassword(ctx context.Context, client Client, token, current, next string) (NewSession, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return NewSession{}, err
 	}
@@ -1077,7 +1100,7 @@ type Enrollment struct {
 // address must be verified: an unverified registrant may not be the
 // mailbox's owner and must not leave a second factor behind.
 func (s *Service) EnrollTOTP(ctx context.Context, client Client, token, password string) (Enrollment, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return Enrollment{}, err
 	}
@@ -1111,7 +1134,7 @@ func (s *Service) EnrollTOTP(ctx context.Context, client Client, token, password
 // the recovery codes (shown once) and rotates the session: every session of
 // the user ends and the caller gets a new one.
 func (s *Service) ConfirmTOTP(ctx context.Context, client Client, token, code string) ([]string, NewSession, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return nil, NewSession{}, err
 	}
@@ -1166,7 +1189,7 @@ func (s *Service) newRecoveryCodes() (codes []string, hashes [][]byte, err error
 // DisableTOTP turns TOTP off after checking the password and a TOTP or
 // recovery code, and rotates the session like ConfirmTOTP.
 func (s *Service) DisableTOTP(ctx context.Context, client Client, token, password, code, recoveryCode string) (NewSession, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return NewSession{}, err
 	}
@@ -1199,7 +1222,7 @@ func (s *Service) rotate(ctx context.Context, c Client, user model.UserID, mfaAt
 
 // RecoveryCodesLeft counts the caller's unused recovery codes.
 func (s *Service) RecoveryCodesLeft(ctx context.Context, token string) (int, error) {
-	cur, err := s.Authenticate(ctx, token)
+	cur, err := s.authenticateAccount(ctx, token)
 	if err != nil {
 		return 0, err
 	}

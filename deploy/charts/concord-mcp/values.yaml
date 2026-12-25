@@ -46,6 +46,9 @@ env:
   # Required: the public base URL of the MCP host, without a path (https in
   # prod). The app-of-apps sets it from hosts.mcp.
   # CONCORD_MCP_PUBLIC_URL: https://mcp.example.com
+  # Proxies whose X-Forwarded-For names the client, for organizations' IP
+  # allowlists (the app-of-apps sets the pod CIDR).
+  # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
   # Browser origins allowed on /mcp (comma-separated); empty allows none.
   # CONCORD_MCP_ALLOWED_ORIGINS: https://console.example.com
   # The OAuth 2.1 authorization server (the console origin of concord-api);

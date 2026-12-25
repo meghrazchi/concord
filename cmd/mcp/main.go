@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clientip"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/server"
@@ -47,6 +48,10 @@ type Config struct {
 	// accepts OAuth access tokens issued for this resource and the RFC
 	// 9728 metadata names the server; empty, keys only.
 	AuthorizationServer string `env:"MCP_AUTHORIZATION_SERVER"`
+	// TrustedProxies are the proxies in front of concord-mcp
+	// (CONCORD_TRUSTED_PROXIES), whose X-Forwarded-For names the client an
+	// organization's IP allowlist is checked against.
+	TrustedProxies string `env:"TRUSTED_PROXIES"`
 }
 
 // Validate checks the service-specific variables.
@@ -63,6 +68,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, config.Invalid("MCP_PUBLIC_URL", "must be https in prod"))
 	}
 	errs = append(errs, c.validateAuthorizationServer())
+	if _, err := clientip.ParsePrefixes(c.TrustedProxies); err != nil {
+		errs = append(errs, config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes"))
+	}
 	return errors.Join(errs...)
 }
 
@@ -137,7 +145,11 @@ func run(ctx context.Context, args []string, environ map[string]string) int {
 
 func setup(cfg Config) service.Setup {
 	return func(_ context.Context, deps service.Deps) (http.Handler, error) {
-		httpClient := workload.Wrap(&http.Client{Timeout: 30 * time.Second}, cfg.WorkloadTokenFile)
+		httpClient := clientip.Forward(workload.Wrap(&http.Client{Timeout: 30 * time.Second}, cfg.WorkloadTokenFile))
+		proxies, err := clientip.ParsePrefixes(cfg.TrustedProxies)
+		if err != nil {
+			return nil, config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes")
+		}
 		core := tools.NewCore(httpClient, cfg.CoreURL)
 		reg, err := tools.NewDefaultRegistry(core)
 		if err != nil {
@@ -181,6 +193,6 @@ func setup(cfg Config) service.Setup {
 		}, deps.Logger)
 		mux.Handle("/v1/tools", rest)
 		mux.Handle("/v1/tools/", rest)
-		return mux, nil
+		return clientip.Middleware(proxies, mux), nil
 	}
 }

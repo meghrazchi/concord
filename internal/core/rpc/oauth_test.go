@@ -46,6 +46,8 @@ func (s fixedSession) Authenticate(_ context.Context, token string) (identity.Cu
 	return identity.Current{User: s.user}, nil
 }
 
+func (fixedSession) Admit(context.Context, identity.Current, model.Membership) error { return nil }
+
 type oauthEnv struct {
 	oauth corev1connect.OAuthServiceClient
 	creds corev1connect.CredentialServiceClient

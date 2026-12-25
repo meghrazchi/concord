@@ -296,9 +296,9 @@ func (q *Queries) CreatePasskeyChallenge(ctx context.Context, arg CreatePasskeyC
 
 const createSession = `-- name: CreateSession :exec
 INSERT INTO user_sessions (id, user_id, token_hash, mfa_at, ip_address, user_agent, created_at, last_seen_at,
-                           expires_at, absolute_expires_at)
+                           expires_at, absolute_expires_at, sso_org_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10)
+        $9, $10, $11)
 `
 
 type CreateSessionParams struct {
@@ -312,6 +312,7 @@ type CreateSessionParams struct {
 	LastSeenAt        time.Time
 	ExpiresAt         time.Time
 	AbsoluteExpiresAt time.Time
+	SsoOrgID          *uuid.UUID
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
@@ -326,6 +327,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.LastSeenAt,
 		arg.ExpiresAt,
 		arg.AbsoluteExpiresAt,
+		arg.SsoOrgID,
 	)
 	return err
 }
@@ -532,7 +534,7 @@ func (q *Queries) GetPasskeyByCredentialID(ctx context.Context, credentialID []b
 
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
 SELECT id, user_id, token_hash, mfa_at, ip_address, user_agent, created_at, last_seen_at, expires_at,
-       absolute_expires_at, revoked_at
+       absolute_expires_at, revoked_at, sso_org_id
 FROM user_sessions
 WHERE token_hash = $1
 `
@@ -552,6 +554,7 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (
 		&i.ExpiresAt,
 		&i.AbsoluteExpiresAt,
 		&i.RevokedAt,
+		&i.SsoOrgID,
 	)
 	return i, err
 }
@@ -848,7 +851,7 @@ func (q *Queries) ListPasskeys(ctx context.Context, arg ListPasskeysParams) ([]W
 
 const listSessions = `-- name: ListSessions :many
 SELECT id, user_id, token_hash, mfa_at, ip_address, user_agent, created_at, last_seen_at, expires_at,
-       absolute_expires_at, revoked_at
+       absolute_expires_at, revoked_at, sso_org_id
 FROM user_sessions
 WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $2 AND absolute_expires_at > $2
 ORDER BY created_at DESC, id DESC
@@ -882,6 +885,7 @@ func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]U
 			&i.ExpiresAt,
 			&i.AbsoluteExpiresAt,
 			&i.RevokedAt,
+			&i.SsoOrgID,
 		); err != nil {
 			return nil, err
 		}

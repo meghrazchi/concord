@@ -225,6 +225,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 		Templates:     rpc.NewTemplateHandler(templates, log),
 		Settings:      rpc.NewSettingsHandler(core.Settings, log),
+		AccessRules:   core.Settings,
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{
@@ -280,7 +281,7 @@ func (c *Core) addConsoleServices(cfg Config, d Drivers, services *rpc.Services,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	var err error
-	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans); err != nil {
+	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log, c.Plans, c.Settings); err != nil {
 		return err
 	}
 	c.OAuth, err = addOAuthService(cfg, d, services, c.identity, limiter, ids, clk, rec, log)

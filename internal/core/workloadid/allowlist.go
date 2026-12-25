@@ -180,6 +180,11 @@ var allowList = map[string][]Workload{
 	corev1connect.IdentityServiceListInvitationsProcedure:           {API},
 	corev1connect.IdentityServiceRevokeInvitationProcedure:          {API},
 	corev1connect.IdentityServiceAcceptInvitationProcedure:          {API},
+	corev1connect.IdentityServiceGetSSOConfigProcedure:              {API},
+	corev1connect.IdentityServicePutSSOConfigProcedure:              {API},
+	corev1connect.IdentityServiceDeleteSSOConfigProcedure:           {API},
+	corev1connect.IdentityServiceBeginSSOLoginProcedure:             {API},
+	corev1connect.IdentityServiceCompleteSSOLoginProcedure:          {API},
 
 	// InboxService
 	corev1connect.InboxServiceGetInboundSettingsProcedure:       {API},

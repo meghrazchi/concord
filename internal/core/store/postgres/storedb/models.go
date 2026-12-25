@@ -581,6 +581,28 @@ type OrgMember struct {
 	CreatedAt time.Time
 }
 
+type OrgSsoConfig struct {
+	OrgID           uuid.UUID
+	Issuer          string
+	ClientID        string
+	ClientSecretEnc []byte
+	EmailDomain     string
+	DefaultRole     string
+	Enabled         bool
+	TrustIdpMfa     bool
+	UpdatedBy       uuid.UUID
+	UpdatedAt       time.Time
+}
+
+type OrgSsoLogin struct {
+	StateHash    []byte
+	OrgID        uuid.UUID
+	Nonce        string
+	CodeVerifier string
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+}
+
 type Organization struct {
 	ID                        uuid.UUID
 	Slug                      string
@@ -764,6 +786,7 @@ type UserSession struct {
 	ExpiresAt         time.Time
 	AbsoluteExpiresAt time.Time
 	RevokedAt         *time.Time
+	SsoOrgID          *uuid.UUID
 }
 
 type UserToken struct {

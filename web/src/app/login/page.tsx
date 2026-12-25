@@ -1,16 +1,32 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AuthLink } from '@/components/auth-card'
 import { Button, ErrorNote, Field, Notice, useAction } from '@/components/ui'
-import { api, setCsrfToken } from '@/lib/api'
+import { api, setCsrfToken, userError } from '@/lib/api'
 import { useFragmentParam, withInvitation } from '@/lib/fragment'
 import { signInWithPasskey, usePasskeysSupported } from '@/lib/passkey'
 
 type LoginAnswer =
   | { mfa_required: false; csrf_token: string }
   | { mfa_required: true; mfa_token: string; totp_available: boolean; passkey_available: boolean }
+
+const ssoFailures: Record<string, string> = {
+  RATE_LIMITED: 'Too many attempts. Wait a moment and try again.',
+  UNAVAILABLE: 'The identity provider could not be reached. Try again.',
+}
+
+/** The reason the identity provider's answer was refused, from `?sso_error=`. */
+function useSsoFailure(): string | undefined {
+  const [failure, setFailure] = useState<string>()
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('sso_error')
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL is an external system only an effect may read (it is not there while the page is prerendered)
+    if (code) setFailure(ssoFailures[code] ?? 'Single sign-on did not work. Try again.')
+  }, [])
+  return failure
+}
 
 interface SecondStep {
   token: string
@@ -22,6 +38,7 @@ export default function LoginPage() {
   const router = useRouter()
   const invitation = useFragmentParam('invitation')
   const action = useAction()
+  const ssoFailure = useSsoFailure()
   const supported = usePasskeysSupported()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -70,6 +87,18 @@ export default function LoginPage() {
     })
   }
 
+  function signInSso() {
+    void action.run(async () => {
+      const answer = await api<{ authorization_url: string }>('POST', '/console/v1/sso/start', {
+        body: { email },
+      })
+      // Only ever a web address: the provider is configured by a customer.
+      if (!/^https?:\/\//i.test(answer.authorization_url))
+        throw userError('The single sign-on provider returned an address that is not a web page.')
+      window.location.assign(answer.authorization_url)
+    })
+  }
+
   return (
     <main id="main" className="grid min-h-screen place-items-center bg-black p-6">
       <div className="w-full max-w-md rounded-lg bg-white p-6">
@@ -84,6 +113,7 @@ export default function LoginPage() {
         </div>
         <h1 className="mb-4 text-xl font-bold">Sign in to the console</h1>
         <ErrorNote error={action.error} />
+        {ssoFailure ? <Notice tone="error">{ssoFailure}</Notice> : null}
         {second ? (
           <div>
             <p className="mb-3">Confirm it is you with a second step.</p>
@@ -166,9 +196,14 @@ export default function LoginPage() {
                 autoComplete="current-password"
                 required
               />
-              <Button type="submit" disabled={action.busy}>
-                Sign in
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={action.busy}>
+                  Sign in
+                </Button>
+                <Button disabled={action.busy || email === ''} onClick={signInSso}>
+                  Sign in with single sign-on
+                </Button>
+              </div>
             </form>
             <p className="mt-4 text-sm">
               <AuthLink href="/forgot-password/">Forgot your password?</AuthLink>

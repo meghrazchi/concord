@@ -53,6 +53,8 @@ type Services struct {
 	// to the tenant services (with ConsoleAuthenticator as the proof of
 	// who forwards them); nil refuses sessions there.
 	Sessions SessionAuthenticator
+	// AccessRules enforces the IP allowlist on keys; nil skips it.
+	AccessRules AccessRuleSource
 	// Credentials serves CredentialService.
 	Credentials corev1connect.CredentialServiceHandler
 	// Domains serves DomainService.
@@ -244,7 +246,7 @@ func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption)
 		out = append(out, opts...)
 		return append(out, connect.WithInterceptors(authInterceptor{
 			auth: services.Authenticator, access: services.AccessTokens,
-			sessions: services.Sessions, console: services.ConsoleAuthenticator,
+			sessions: services.Sessions, console: services.ConsoleAuthenticator, rules: services.AccessRules,
 		}))
 	}
 	all := withLimit(IdentityReadMaxBytes)

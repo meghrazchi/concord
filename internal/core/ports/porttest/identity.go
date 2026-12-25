@@ -64,6 +64,8 @@ func RunIdentityStoreSuite(t *testing.T, newStore IdentityFactory) {
 	t.Run("memberships", func(t *testing.T) { runIdentityMembers(t, newStore) })
 	t.Run("member actors", func(t *testing.T) { runIdentityMemberActors(t, newStore) })
 	t.Run("invitations", func(t *testing.T) { runIdentityInvitations(t, newStore) })
+	t.Run("sso configs", func(t *testing.T) { runIdentitySSOConfigs(t, newStore) })
+	t.Run("sso logins", func(t *testing.T) { runIdentitySSOLogins(t, newStore) })
 	t.Run("events", func(t *testing.T) { runIdentityEvents(t, newStore) })
 }
 

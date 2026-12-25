@@ -394,6 +394,10 @@ type Config struct {
 	// (CONCORD_WEBHOOK_ALLOW_INSECURE). Development only: refused when
 	// CONCORD_ENV=prod.
 	WebhookAllowInsecure bool `env:"WEBHOOK_ALLOW_INSECURE"`
+	// SSOAllowInsecure lets single sign-on reach http:// identity providers
+	// and loopback and private addresses (CONCORD_SSO_ALLOW_INSECURE).
+	// Development only: refused when CONCORD_ENV=prod.
+	SSOAllowInsecure bool `env:"SSO_ALLOW_INSECURE"`
 	// DNSReconcile runs the DNS drift reconciler in this process
 	// (CONCORD_DNS_RECONCILE, default true). Every replica may run it; a
 	// lease per domain keeps them apart. Disable it where the domains
@@ -1018,6 +1022,9 @@ func (c *Config) validateServices() []error {
 	}
 	if c.WebhookAllowInsecure && prod {
 		errs = append(errs, config.Invalid("WEBHOOK_ALLOW_INSECURE", "is not allowed when CONCORD_ENV=prod"))
+	}
+	if c.SSOAllowInsecure && prod {
+		errs = append(errs, config.Invalid("SSO_ALLOW_INSECURE", "is not allowed when CONCORD_ENV=prod"))
 	}
 	if c.DevSeedKey != "" && prod {
 		errs = append(errs, config.Invalid("DEV_SEED_KEY", "is not allowed when CONCORD_ENV=prod"))

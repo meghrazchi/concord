@@ -83,6 +83,8 @@ func newOAuthWorld(t *testing.T) *oauthWorld {
 	uid := model.NewUserID(mustUUID(t, now))
 	require.NoError(t, drivers.Identity.CreateUser(t.Context(), model.User{
 		ID: uid, Email: "owner@example.org", EmailVerifiedAt: now, CreatedAt: now,
+		// Organizations require a second factor by default.
+		TOTPSealed: []byte("sealed"), TOTPEnabledAt: now,
 	}))
 	require.NoError(t, drivers.Identity.AddMembership(t.Context(), model.Membership{
 		OrgID: model.OrgID(orgID), UserID: uid, Role: model.RoleOwner, CreatedAt: now,
@@ -90,7 +92,7 @@ func newOAuthWorld(t *testing.T) *oauthWorld {
 	tok, hash, err := identity.NewToken(identity.KindSession, rand.Reader)
 	require.NoError(t, err)
 	require.NoError(t, drivers.Identity.CreateSession(t.Context(), model.Session{
-		ID: model.NewSessionID(mustUUID(t, now)), UserID: uid, TokenHash: hash, CreatedAt: now, LastSeenAt: now,
+		ID: model.NewSessionID(mustUUID(t, now)), UserID: uid, TokenHash: hash, CreatedAt: now, LastSeenAt: now, MFAAt: now,
 		IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(time.Hour),
 	}))
 

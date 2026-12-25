@@ -66,6 +66,9 @@ type Session struct {
 	// MFAAt is when the second factor was presented; zero for a
 	// password-only session.
 	MFAAt time.Time
+	// SSOOrgID is set when the organization's identity provider started the
+	// session; it then reaches that organization alone.
+	SSOOrgID OrgID
 	// IP is the client address at creation (may be empty).
 	IP string
 	// UserAgent is the client's User-Agent at creation, truncated.
@@ -218,6 +221,10 @@ type Membership struct {
 	Role Role
 	// CreatedAt is when the user joined.
 	CreatedAt time.Time
+	// Restriction, set only for the signed-in user's own memberships, is
+	// the reason code for which their session cannot reach the organization
+	// now (never stored).
+	Restriction string
 }
 
 // Principal returns the principal a console session acts as in the

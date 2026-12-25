@@ -387,12 +387,107 @@ func (errUC) AcceptInvitation(context.Context, identity.Client, string, string) 
 	return model.Membership{}, model.ErrNotFound
 }
 
+func (errUC) SSORedirectURL() string { return "" }
+
+func (errUC) SSOConfig(context.Context, string, model.OrgID) (model.SSOConfig, error) {
+	return model.SSOConfig{}, model.ErrNotFound
+}
+
+func (errUC) PutSSOConfig(context.Context, identity.Client, string, model.OrgID, identity.SSOInput) (model.SSOConfig, error) {
+	return model.SSOConfig{}, model.ErrNotFound
+}
+
+func (errUC) DeleteSSOConfig(context.Context, identity.Client, string, model.OrgID) error {
+	return model.ErrNotFound
+}
+
+func (errUC) BeginSSOLogin(context.Context, identity.Client, string) (identity.SSORedirect, error) {
+	return identity.SSORedirect{}, model.ErrNotFound
+}
+
+func (errUC) CompleteSSOLogin(context.Context, identity.Client, string, string, string) (identity.NewSession, error) {
+	return identity.NewSession{}, model.ErrNotFound
+}
+
+// ssoUC answers the single sign-on handlers with canned results.
+type ssoUC struct{ rpc.ConsoleUseCases }
+
+func (ssoUC) SSORedirectURL() string { return "https://console.example/console/v1/sso/callback" }
+
+func (ssoUC) SSOConfig(_ context.Context, _ string, org model.OrgID) (model.SSOConfig, error) {
+	if org == "org_none" {
+		return model.SSOConfig{}, nil
+	}
+	return model.SSOConfig{OrgID: org, Issuer: "https://idp.example", ClientSecretSealed: []byte("sealed"), DefaultRole: model.RoleDeveloper}, nil
+}
+
+func (ssoUC) PutSSOConfig(_ context.Context, _ identity.Client, _ string, org model.OrgID, in identity.SSOInput) (model.SSOConfig, error) {
+	return model.SSOConfig{OrgID: org, Issuer: in.Issuer, Enabled: in.Enabled}, nil
+}
+
+func (ssoUC) DeleteSSOConfig(context.Context, identity.Client, string, model.OrgID) error { return nil }
+
+func (ssoUC) BeginSSOLogin(context.Context, identity.Client, string) (identity.SSORedirect, error) {
+	return identity.SSORedirect{AuthorizationURL: "https://idp.example/authorize", State: "csso_x"}, nil
+}
+
+func (ssoUC) CompleteSSOLogin(context.Context, identity.Client, string, string, string) (identity.NewSession, error) {
+	return identity.NewSession{Token: "cses_sso"}, nil
+}
+
+func TestIdentityServiceSingleSignOn(t *testing.T) {
+	t.Parallel()
+	handler := rpc.NewConsoleHandler(ssoUC{}, nil)
+	ctx := rpc.WithServicePrincipal(t.Context(), rpc.ServicePrincipal{Name: rpc.ConsoleService})
+
+	got, err := handler.GetSSOConfig(ctx, connect.NewRequest(&corev1.GetSSOConfigRequest{OrgId: "org_a"}))
+	require.NoError(t, err)
+	assert.Equal(t, "https://idp.example", got.Msg.GetConfig().GetIssuer())
+	assert.NotContains(t, got.Msg.String(), "sealed", "the client secret never leaves")
+	none, err := handler.GetSSOConfig(ctx, connect.NewRequest(&corev1.GetSSOConfigRequest{OrgId: "org_none"}))
+	require.NoError(t, err)
+	assert.Nil(t, none.Msg.GetConfig())
+	assert.NotEmpty(t, none.Msg.GetRedirectUri())
+
+	put, err := handler.PutSSOConfig(ctx, connect.NewRequest(&corev1.PutSSOConfigRequest{OrgId: "org_a", Issuer: "https://idp.example", Enabled: true}))
+	require.NoError(t, err)
+	assert.True(t, put.Msg.GetConfig().GetEnabled())
+	_, err = handler.DeleteSSOConfig(ctx, connect.NewRequest(&corev1.DeleteSSOConfigRequest{OrgId: "org_a"}))
+	require.NoError(t, err)
+	begun, err := handler.BeginSSOLogin(ctx, connect.NewRequest(&corev1.BeginSSOLoginRequest{Email: "a@example.com"}))
+	require.NoError(t, err)
+	assert.Equal(t, "csso_x", begun.Msg.GetState())
+	done, err := handler.CompleteSSOLogin(ctx, connect.NewRequest(&corev1.CompleteSSOLoginRequest{}))
+	require.NoError(t, err)
+	assert.Equal(t, "cses_sso", done.Msg.GetSession().GetToken())
+}
+
 // TestIdentityServiceErrors runs every handler with a failing use case and
 // without the console principal.
 func TestIdentityServiceErrors(t *testing.T) {
 	t.Parallel()
 	handler := rpc.NewConsoleHandler(errUC{}, nil)
 	calls := map[string]func(ctx context.Context) error{
+		"GetSSOConfig": func(ctx context.Context) error {
+			_, e := handler.GetSSOConfig(ctx, connect.NewRequest(&corev1.GetSSOConfigRequest{}))
+			return e
+		},
+		"PutSSOConfig": func(ctx context.Context) error {
+			_, e := handler.PutSSOConfig(ctx, connect.NewRequest(&corev1.PutSSOConfigRequest{}))
+			return e
+		},
+		"DeleteSSOConfig": func(ctx context.Context) error {
+			_, e := handler.DeleteSSOConfig(ctx, connect.NewRequest(&corev1.DeleteSSOConfigRequest{}))
+			return e
+		},
+		"BeginSSOLogin": func(ctx context.Context) error {
+			_, e := handler.BeginSSOLogin(ctx, connect.NewRequest(&corev1.BeginSSOLoginRequest{}))
+			return e
+		},
+		"CompleteSSOLogin": func(ctx context.Context) error {
+			_, e := handler.CompleteSSOLogin(ctx, connect.NewRequest(&corev1.CompleteSSOLoginRequest{}))
+			return e
+		},
 		"SignUp": func(ctx context.Context) error {
 			_, e := handler.SignUp(ctx, connect.NewRequest(&corev1.SignUpRequest{}))
 			return e

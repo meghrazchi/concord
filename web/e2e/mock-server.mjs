@@ -90,6 +90,39 @@ function reset() {
     ],
     settings: [
       {
+        key: 'security.mfa_required',
+        category: 'security',
+        description: 'Second factor required.',
+        type: 'bool',
+        value: true,
+        source: 'default',
+        plan: null,
+        editable: true,
+        sensitive: true,
+      },
+      {
+        key: 'security.sso_required',
+        category: 'security',
+        description: 'Single sign-on required.',
+        type: 'bool',
+        value: false,
+        source: 'default',
+        plan: null,
+        editable: true,
+        sensitive: true,
+      },
+      {
+        key: 'security.ip_allowlist',
+        category: 'security',
+        description: 'Allowed addresses.',
+        type: 'string',
+        value: 'any',
+        source: 'default',
+        plan: null,
+        editable: true,
+        sensitive: true,
+      },
+      {
         key: 'sending.daily_quota',
         category: 'sending',
         description: 'Recipients per day.',
@@ -482,6 +515,12 @@ async function consoleApi(req, res, path) {
     state.invitations = state.invitations.filter((i) => i.id !== path.split('/')[4])
     res.writeHead(204)
     return res.end()
+  }
+  if (method === 'GET' && path === '/orgs/org_1/sso') {
+    return json(res, 200, {
+      config: null,
+      redirect_uri: 'https://console.example.test/console/v1/sso/callback',
+    })
   }
   return problem(res, 404, 'NOT_FOUND', 'No such console route.')
 }
