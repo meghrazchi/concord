@@ -46,14 +46,14 @@ jobs:
             echo "::notice::No JavaScript or TypeScript sources yet; CodeQL skipped for this language"
           fi
           echo "found=$found" >> "$GITHUB_OUTPUT"
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: steps.detect.outputs.found == 'true'
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
-      - uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: steps.detect.outputs.found == 'true'
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: steps.detect.outputs.found == 'true'
 
   govulncheck:
@@ -103,7 +103,7 @@ jobs:
           format: sarif
           output: trivy.sarif
           severity: MEDIUM,HIGH,CRITICAL
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with: { sarif_file: trivy.sarif, category: trivy }
       - name: Configuration findings and unscanned charts fail (trivy.yaml, .trivyignore.yaml)
         run: scripts/check-trivy-config.sh
@@ -180,5 +180,5 @@ jobs:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: true
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with: { sarif_file: scorecard.sarif, category: scorecard }
