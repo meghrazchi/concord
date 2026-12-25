@@ -39,7 +39,7 @@ func (v *view) stores() ports.Stores {
 		Organizations: v, Credentials: v, Domains: v, Suppressions: v,
 		Messages: v, Idempotency: v, Audit: v, Outbox: v, Webhooks: v, Usage: v, DNSConnections: v, Certificates: v,
 		Retention: v, Feedback: v, Inbox: v, Templates: v, Contacts: v, Schedules: v, Campaigns: v, OrganizationPurge: v,
-		Billing: v, Settings: v, Disputes: v, Credits: v,
+		Billing: v, Settings: v, Disputes: v, Credits: v, Privacy: v,
 	}
 }
 

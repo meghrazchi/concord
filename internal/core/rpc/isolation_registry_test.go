@@ -113,6 +113,7 @@ func isolationRegistry() map[string]isolationEntry {
 	for _, add := range []func(map[string]isolationEntry){
 		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases, addTemplateCases,
 		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases, addCampaignCases, addSettingsCases, addCreditCases,
+		addAuditCases, addPrivacyCases,
 	} {
 		add(registry)
 	}
@@ -613,5 +614,26 @@ func addCreditCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.BillingServiceCreateCreditCheckoutSessionProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.billing.CreateCreditCheckoutSession, &corev1.CreateCreditCheckoutSessionRequest{Amount: 5000})
+	})
+}
+
+func addAuditCases(registry map[string]isolationEntry) {
+	registry[corev1connect.AuditServiceListEventsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.auditLog.ListEvents, &corev1.ListEventsRequest{Page: &corev1.PageRequest{PageSize: 100}})
+	})
+}
+
+func addPrivacyCases(registry map[string]isolationEntry) {
+	registry[corev1connect.PrivacyServiceCreateExportProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.privacyExports.CreateExport, &corev1.CreateExportRequest{Subject: "organization"})
+	})
+	registry[corev1connect.PrivacyServiceListExportsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.privacyExports.ListExports, &corev1.ListExportsRequest{})
+	})
+	registry[corev1connect.PrivacyServiceGetExportProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.privacyExports.GetExport, &corev1.GetExportRequest{ExportId: victim.exportID})
+	})
+	registry[corev1connect.PrivacyServiceDownloadExportProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.privacyExports.DownloadExport, &corev1.DownloadExportRequest{ExportId: victim.exportID})
 	})
 }

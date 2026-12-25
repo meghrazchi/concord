@@ -41,6 +41,8 @@ Commands:
   billing         Open the billing provider's hosted checkout, customer portal and credit purchase page
   credits         The organization's credits (balance, ledger)
   domains         The organization's domains (dispute a domain name)
+  audit           The organization's audit log (list)
+  privacy         Export the organization's or your own data
   help            Show this help
 `
 
@@ -76,6 +78,8 @@ func RunIO(ctx context.Context, args []string, sio IO) int {
 		return runCredits(ctx, args[1:], sio)
 	case "domains":
 		return runDomains(ctx, args[1:], sio)
+	case "audit", "privacy":
+		return runDataCommand(ctx, args, sio)
 	case "help", "-h", "-help", "--help":
 		return printUsage(stdout, ExitOK)
 	default:
@@ -84,6 +88,14 @@ func RunIO(ctx context.Context, args []string, sio IO) int {
 		}
 		return printUsage(stderr, ExitUsage)
 	}
+}
+
+// runDataCommand runs the commands over the organization's own records.
+func runDataCommand(ctx context.Context, args []string, sio IO) int {
+	if args[0] == "audit" {
+		return runAudit(ctx, args[1:], sio)
+	}
+	return runPrivacy(ctx, args[1:], sio)
 }
 
 func printUsage(w io.Writer, code int) int {

@@ -55,7 +55,6 @@ test('menus without a backing show "not available yet", never made-up data', asy
     ['/abuse-cases/', 'Abuse cases'],
     ['/ip-pools/', 'IP pools and warmup'],
     ['/staff-access/', 'Staff and access grants'],
-    ['/audit/', 'Audit'],
   ] as const) {
     await page.goto(path)
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
@@ -85,4 +84,18 @@ test('support can read but not change anything', async ({ page }) => {
   await expect(page.getByText('Your role cannot change this organization.')).toBeVisible()
   await expect(page.getByRole('table', { name: /Settings of org_1/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Override / })).toHaveCount(0)
+})
+
+test('the Audit page filters the log and pages through it', async ({ page }) => {
+  await signIn(page, 'sre', '/audit/')
+  const table = page.getByRole('table', { name: 'Audit events, newest first' })
+  await expect(table.getByRole('cell', { name: 'org.suspend' })).toBeVisible()
+  await page.getByRole('button', { name: 'Load more' }).click()
+  await expect(table.getByRole('cell', { name: 'settings.override' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0)
+  await page.getByLabel('Done by').selectOption('')
+  await page.getByLabel('Action').fill('privacy.')
+  await page.getByRole('button', { name: 'Apply filters' }).click()
+  await expect(table.getByRole('cell', { name: 'privacy.export_request' })).toBeVisible()
+  await expect(table.getByRole('cell', { name: 'org.suspend' })).toHaveCount(0)
 })

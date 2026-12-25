@@ -586,8 +586,14 @@ type AuditStore interface {
 	// organization does not exist; ErrConflict when e.ID exists; ErrInvalid
 	// when ID is empty or e.OrgID != orgID.
 	AppendAudit(ctx context.Context, orgID model.OrgID, e model.AuditEvent) error
-	// ListAudit returns orgID's events, newest first (by OccurredAt, then ID).
-	ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error)
+	// ListAudit returns orgID's events that match filter (filter.OrgID is
+	// ignored), newest first (by OccurredAt, then ID). Errors: ErrInvalid
+	// for an invalid filter or cursor.
+	ListAudit(ctx context.Context, orgID model.OrgID, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error)
+	// ListPlatformAudit is ListAudit across every organization, or the one
+	// filter.OrgID names (the staff audit view). Inside a tenant transaction
+	// it returns only that tenant.
+	ListPlatformAudit(ctx context.Context, filter model.AuditFilter, page model.PageRequest) (model.Page[model.AuditEvent], error)
 }
 
 // OutboxStore is the transactional outbox (PLAN.md §3 11b, ADR-010).
@@ -1124,6 +1130,8 @@ type Stores struct {
 	Disputes DomainDisputeStore
 	// Credits keeps the organization's append-only credit ledger.
 	Credits CreditStore
+	// Privacy keeps the data export jobs.
+	Privacy PrivacyStore
 }
 
 // BillingStore is the billing export ledger and the provider customer

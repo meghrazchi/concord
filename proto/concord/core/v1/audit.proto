@@ -2,12 +2,22 @@ syntax = "proto3";
 
 package concord.core.v1;
 
+import "concord/core/v1/common.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
 
 // AuditService records actions performed by adapters on behalf of a principal
 // in the append-only audit log (docs/MCP_AND_TOOLS.md §4.6). The actor is the
-// principal resolved from the forwarded credential.
+// principal resolved from the forwarded credential. ListEvents reads the
+// organization's own log and needs the audit:read scope.
 service AuditService {
+  // ListEvents returns the organization's audit events that match the
+  // filters, newest first, including staff access and staff overrides.
+  // Errors: PERMISSION_DENIED without audit:read; INVALID_ARGUMENT for a
+  // bad filter or page token.
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // RecordEvent appends one audit event. Recording the same idempotency_key
   // twice stores one event.
   rpc RecordEvent(RecordEventRequest) returns (RecordEventResponse) {}
@@ -37,4 +47,62 @@ message RecordEventRequest {
 message RecordEventResponse {
   // Audit event ID ("aud_...").
   string event_id = 1;
+}
+
+// AuditFilter narrows an audit query. An empty field matches everything.
+message AuditFilter {
+  // Kind of actor: "credential", "mcp_token", "user", "system" or "staff".
+  string actor_type = 1;
+  // Actor ID, matched exactly.
+  string actor_id = 2;
+  // Action name, matched exactly, or as a prefix when it ends with "."
+  // (for example "privacy.").
+  string action = 3;
+  // Earliest occurrence, inclusive.
+  google.protobuf.Timestamp from_time = 4;
+  // First occurrence no longer included.
+  google.protobuf.Timestamp to_time = 5;
+}
+
+// AuditEvent is one entry of the append-only audit log. It never holds tool
+// arguments, message content, addresses or secrets.
+message AuditEvent {
+  // Audit event ID ("aud_...").
+  string id = 1;
+  // Organization the action concerned.
+  string organization_id = 2;
+  // Kind of actor.
+  string actor_type = 3;
+  // Actor ID.
+  string actor_id = 4;
+  // Action name.
+  string action = 5;
+  // Tool name for tool calls.
+  string tool_name = 6;
+  // SHA-256 of the canonical tool arguments.
+  string args_sha256 = 7;
+  // Reason code, "OK" or "PENDING".
+  string result_reason = 8;
+  // Wall-clock duration.
+  google.protobuf.Duration duration = 9;
+  // Adapter request ID.
+  string request_id = 10;
+  // When it happened.
+  google.protobuf.Timestamp occur_time = 11;
+}
+
+// ListEventsRequest pages through the organization's audit log.
+message ListEventsRequest {
+  // Page size and token.
+  PageRequest page = 1;
+  // Filters.
+  AuditFilter filter = 2;
+}
+
+// ListEventsResponse is one page of events.
+message ListEventsResponse {
+  // Events, newest first.
+  repeated AuditEvent events = 1;
+  // Token of the next page.
+  PageResponse page = 2;
 }

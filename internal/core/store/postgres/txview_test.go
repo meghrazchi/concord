@@ -121,7 +121,7 @@ func calls(ctx context.Context, stores ports.Stores, fixture *fixture) map[strin
 	errs["complete"] = stores.Idempotency.Complete(ctx, fixture.org, fixture.res, "r", nil, fixture.now, time.Hour)
 	errs["release"] = stores.Idempotency.Release(ctx, fixture.org, fixture.res)
 	errs["append audit"] = stores.Audit.AppendAudit(ctx, fixture.org, fixture.audit)
-	_, errs["list audit"] = stores.Audit.ListAudit(ctx, fixture.org, model.PageRequest{})
+	_, errs["list audit"] = stores.Audit.ListAudit(ctx, fixture.org, model.AuditFilter{}, model.PageRequest{})
 	errs["enqueue"] = stores.Outbox.Enqueue(ctx, fixture.org, fixture.entry)
 	_, errs["claim"] = stores.Outbox.Claim(ctx, fixture.now, time.Minute, 5)
 	errs["ack"] = stores.Outbox.Ack(ctx, fixture.org, fixture.msg.ID)

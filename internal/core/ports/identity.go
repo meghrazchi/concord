@@ -210,6 +210,15 @@ type IdentityStore interface {
 	// AppendIdentityEvent stores e. Errors: ErrConflict when e.ID exists;
 	// ErrInvalid for a nil ID, an empty Action or a zero OccurredAt.
 	AppendIdentityEvent(ctx context.Context, e model.IdentityEvent) error
+	// EraseUser erases a console user's account atomically
+	// (docs/COMPLIANCE.md section 2): their memberships, sessions, tokens,
+	// recovery codes, passkeys, second factor, password and the invitations
+	// to their address are removed, and the address is replaced by
+	// placeholder, which frees it. The user row and the identity events stay
+	// under the opaque user ID. Errors: ErrNotFound; ErrConflict when the
+	// user is the last owner of an organization; ErrInvalid for an empty
+	// placeholder.
+	EraseUser(ctx context.Context, id model.UserID, placeholder string) error
 	// ListIdentityEvents returns the user's events, newest first.
 	ListIdentityEvents(ctx context.Context, userID model.UserID, page model.PageRequest) (model.Page[model.IdentityEvent], error)
 }

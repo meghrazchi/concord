@@ -69,6 +69,11 @@ func newOrgStack(t *testing.T) *orgStack {
 	orgSvc, err := organization.New(organization.Deps{Tx: store, Audit: rec, Clock: clk, Invalidator: creds})
 	require.NoError(t, err)
 
+	auditLog, err := audit.NewService(audit.Deps{
+		Tx: store, Idempotency: store.Stores().Idempotency, IDs: ids, Clock: clk, Events: store.Stores().Audit,
+	})
+	require.NoError(t, err)
+
 	console, err := rpc.NewServiceToken(rpc.ConsoleService, consoleToken)
 	require.NoError(t, err)
 	admin, err := rpc.NewServiceToken(rpc.AdminService, adminToken)
@@ -78,7 +83,7 @@ func newOrgStack(t *testing.T) *orgStack {
 		Authenticator: creds, ConsoleAuthenticator: console, AdminAuthenticator: admin,
 		Identity:     rpc.NewConsoleHandler(identities, nil),
 		Organization: rpc.NewOrganizationHandler(orgSvc, identities, nil),
-		Admin:        rpc.NewAdminHandler(orgSvc, nil),
+		Admin:        rpc.NewAdminHandler(orgSvc, nil).WithAudit(auditLog),
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -250,7 +255,7 @@ func TestAdminServiceSuspendsAndResumes(t *testing.T) {
 	_, err = stack.creds.Authenticate(ctx, secret)
 	require.NoError(t, err)
 
-	page, err := stack.store.Stores().Audit.ListAudit(ctx, model.OrgID(orgID), model.PageRequest{Size: 100})
+	page, err := stack.store.Stores().Audit.ListAudit(ctx, model.OrgID(orgID), model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	actions := map[string]string{}
 	for i := range page.Items {
@@ -264,4 +269,37 @@ func TestAdminAndOrganizationMountsNeedTheirAuthenticators(t *testing.T) {
 	t.Parallel()
 	require.Error(t, rpc.Mount(http.NewServeMux(), rpc.Services{Authenticator: tenantAuth{}, Admin: rpc.NewAdminHandler(nil, nil)}))
 	require.Error(t, rpc.Mount(http.NewServeMux(), rpc.Services{Authenticator: tenantAuth{}, Organization: rpc.NewOrganizationHandler(nil, nil, nil)}))
+}
+
+func TestAdminListsTheAuditLogAndAnAccountIsErased(t *testing.T) {
+	t.Parallel()
+	stack := newOrgStack(t)
+	ctx := t.Context()
+	orgID, owner, developer, _ := stack.team(t)
+
+	_, err := stack.identity.EraseAccount(ctx, withToken(&corev1.EraseAccountRequest{
+		SessionToken: owner, ConfirmEmail: "owner@example.com", CurrentPassword: memberPassword,
+	}, consoleToken))
+	require.Error(t, err, "the only owner cannot be erased")
+	_, err = stack.identity.EraseAccount(ctx, withToken(&corev1.EraseAccountRequest{
+		SessionToken: developer, ConfirmEmail: "dev@example.com", CurrentPassword: memberPassword,
+	}, consoleToken))
+	require.NoError(t, err)
+
+	request := &corev1.ListAuditEventsRequest{
+		StaffId: "staff_1", OrganizationId: orgID, Filter: &corev1.AuditFilter{Action: "identity.account_erase"},
+	}
+	res, err := stack.admin.ListAuditEvents(ctx, withToken(request, adminToken))
+	require.NoError(t, err)
+	require.Len(t, res.Msg.GetEvents(), 1)
+	assert.Equal(t, orgID, res.Msg.GetEvents()[0].GetOrganizationId())
+
+	all, err := stack.admin.ListAuditEvents(ctx, withToken(&corev1.ListAuditEventsRequest{StaffId: "staff_1"}, adminToken))
+	require.NoError(t, err)
+	assert.NotEmpty(t, all.Msg.GetEvents())
+
+	_, err = stack.admin.ListAuditEvents(ctx, withToken(request, consoleToken))
+	require.Error(t, err, "only the staff identity reads every organization")
+	_, err = stack.admin.ListAuditEvents(ctx, withToken(&corev1.ListAuditEventsRequest{OrganizationId: "nope"}, adminToken))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 }

@@ -38,6 +38,11 @@ pre-commit:
     shellcheck:
       glob: "*.sh"
       run: scripts/hooks/tool.sh shellcheck --severity=warning {staged_files}
+    sqlc-vet:
+      # A query that breaks a rule of sqlc.yaml (no LIMIT, SELECT *) otherwise
+      # fails only in preflight, at push time.
+      glob: "{sqlc.yaml,internal/core/store/postgres/**/*.sql}"
+      run: go tool sqlc vet
     markdownlint:
       glob: "*.md"
       run: scripts/hooks/tool.sh markdownlint {staged_files}

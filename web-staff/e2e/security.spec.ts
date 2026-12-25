@@ -24,18 +24,30 @@ test('the page is served with the strict CSP, Trusted Types and no unsafe direct
   expect(response?.headers()['referrer-policy']).toBe('no-referrer')
 })
 
-test('every script and stylesheet tag carries a Subresource Integrity hash and nothing is third-party', async ({
-  page,
-}) => {
+// JavaScript is off so the DOM holds exactly the tags of the exported page, which
+// the build signs. With it on, the router prefetches linked pages and webpack
+// adds script tags without a hash that it removes again once they have loaded,
+// so what the test sees depends on timing.
+test.describe('the exported page', () => {
+  test.use({ javaScriptEnabled: false })
+
+  test('every script and stylesheet tag carries a Subresource Integrity hash', async ({ page }) => {
+    await page.goto('/tenants/')
+    const tags = page.locator('script[src], link[rel=stylesheet]')
+    expect(await tags.count()).toBeGreaterThan(0)
+    const missing = await tags.evaluateAll((elements) =>
+      elements
+        .filter((el) => !el.hasAttribute('integrity'))
+        .map((el) => `${el.tagName} ${el.getAttribute('src') ?? el.getAttribute('href') ?? ''}`),
+    )
+    expect(missing).toEqual([])
+  })
+})
+
+test('the console loads nothing third-party', async ({ page }) => {
   const origins = new Set<string>()
   page.on('request', (request) => origins.add(new URL(request.url()).origin))
   await signIn(page, 'admin', '/tenants/')
-  const missing = await page.evaluate(() =>
-    [...document.querySelectorAll('script[src], link[rel=stylesheet]')]
-      .filter((el) => !el.hasAttribute('integrity'))
-      .map((el) => `${el.tagName} ${el.getAttribute('src') ?? el.getAttribute('href') ?? ''}`),
-  )
-  expect(missing).toEqual([])
   expect([...origins]).toEqual(['http://localhost:4273'])
 })
 

@@ -383,6 +383,10 @@ The web consoles are static exports ([ADR-007 addendum](./adr/ADR-007-web-ui-rea
 - **Probes and metrics.** `/livez` and `/readyz` on the admin port, `/metrics` there too (`http_server_request_duration_seconds` is what the canary analysis of `concord-console` reads). The pod fails to start, with the reason in its log, when its image has no complete export: a `CrashLoopBackOff` on `concord-console` right after a release means the release build skipped the web step (`scripts/stage-console-kodata.sh --check` guards it); roll back to the previous digest.
 - **Rolling back** is the previous digest in the values file, as for any service; the page hashes and headers go back with it.
 
+### Data exports
+
+Every `concord-core` replica with a blob store runs the export runner: it leases pending exports, writes the ZIP under the organization's `exports/` prefix and deletes it 24 hours later. `concord_privacy_export_jobs_total{outcome}` counts finished jobs; a failed job logs `privacy export failed` with the organization and export IDs only. A job is tried three times, ten minutes apart. An export holds personal data: do not copy one out of the blob store for support work.
+
 ## 4. Upgrades & maintenance (all through pull requests)
 
 | Component | Cadence | Method |

@@ -44,7 +44,7 @@ func RunAuditStoreSuite(t *testing.T, newStores Factory) {
 		require.NoError(t, stores.Audit.AppendAudit(ctx, other.ID, newAudit(t, other.ID, 0)))
 
 		got := collect(t, 2, func(p model.PageRequest) (model.Page[model.AuditEvent], error) {
-			return stores.Audit.ListAudit(ctx, org.ID, p)
+			return stores.Audit.ListAudit(ctx, org.ID, model.AuditFilter{}, p)
 		})
 		require.Len(t, got, 5)
 		for i := range got {
@@ -61,7 +61,7 @@ func RunAuditStoreSuite(t *testing.T, newStores Factory) {
 			assert.Equal(t, want.RequestID, event.RequestID)
 			sameTime(t, want.OccurredAt, event.OccurredAt)
 		}
-		_, err := stores.Audit.ListAudit(ctx, org.ID, model.PageRequest{Cursor: "%%bad%%"})
+		_, err := stores.Audit.ListAudit(ctx, org.ID, model.AuditFilter{}, model.PageRequest{Cursor: "%%bad%%"})
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 
@@ -84,7 +84,7 @@ func RunAuditStoreSuite(t *testing.T, newStores Factory) {
 		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
 			return stores.Audit.AppendAudit(ctx, tenant, newAudit(t, org.ID, 1))
 		})
-		page, err := stores.Audit.ListAudit(ctx, other.ID, model.PageRequest{})
+		page, err := stores.Audit.ListAudit(ctx, other.ID, model.AuditFilter{}, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items, "nothing stored for the other organization")
 	})
@@ -94,7 +94,7 @@ func RunAuditStoreSuite(t *testing.T, newStores Factory) {
 		a, b := newOrg(t, s), newOrg(t, s)
 		ctx := t.Context()
 		require.NoError(t, s.Audit.AppendAudit(ctx, a.ID, newAudit(t, a.ID, 0)))
-		page, err := s.Audit.ListAudit(ctx, b.ID, model.PageRequest{})
+		page, err := s.Audit.ListAudit(ctx, b.ID, model.AuditFilter{}, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items)
 	})

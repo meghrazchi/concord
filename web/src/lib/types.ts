@@ -210,3 +210,23 @@ export interface Reputation {
   hour_volume: number
   volume_limit: number
 }
+
+export interface AuditEvent {
+  id: string
+  actor_type: string
+  actor_id: string
+  action: string
+  tool_name?: string
+  result_reason: string
+  occurred_at: string | null
+}
+
+export interface PrivacyExport {
+  id: string
+  subject: 'organization' | 'user'
+  status: 'pending' | 'completed' | 'failed' | 'expired'
+  size_bytes: number
+  failure_code: string | null
+  created_at: string | null
+  expires_at: string | null
+}

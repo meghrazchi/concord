@@ -480,7 +480,7 @@ func TestUpsertAuditsWithoutContent(t *testing.T) {
 	in.Source.Subject = "secret subject {{ order_id }}"
 	env.upsert(env.devA, in)
 
-	page, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.PageRequest{})
+	page, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, audit.ResultOK, page.Items[0].ResultReason)

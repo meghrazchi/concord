@@ -2,7 +2,9 @@ syntax = "proto3";
 
 package concord.core.v1;
 
+import "concord/core/v1/audit.proto";
 import "concord/core/v1/billing.proto";
+import "concord/core/v1/common.proto";
 import "concord/core/v1/credit.proto";
 import "concord/core/v1/domain.proto";
 import "concord/core/v1/organization.proto";
@@ -112,6 +114,32 @@ service AdminService {
   // It is idempotent. Errors: NOT_FOUND when this deployment has no hosted
   // billing; UNAVAILABLE when the provider fails.
   rpc SyncBillingPaymentMethods(SyncBillingPaymentMethodsRequest) returns (SyncBillingPaymentMethodsResponse) {}
+  // ListAuditEvents reads the audit log across organizations, or of one,
+  // newest first, for the staff Audit menu (ADR-026). The events hold
+  // metadata only. Errors: INVALID_ARGUMENT.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// ListAuditEventsRequest pages through the audit log for staff.
+message ListAuditEventsRequest {
+  // The staff member's identifier, for the audit trail.
+  string staff_id = 1;
+  // Limits the result to one organization; empty lists every organization.
+  string organization_id = 2;
+  // Filters.
+  AuditFilter filter = 3;
+  // Page size and token.
+  PageRequest page = 4;
+}
+
+// ListAuditEventsResponse is one page of events.
+message ListAuditEventsResponse {
+  // Events, newest first.
+  repeated AuditEvent events = 1;
+  // Token of the next page.
+  PageResponse page = 2;
 }
 
 // SyncBillingPaymentMethodsRequest asks for a sync or, with dry_run, only

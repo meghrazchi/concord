@@ -119,7 +119,7 @@ func (f *fixture) breaker(t *testing.T, s model.ReputationSubject) model.Breaker
 
 func (f *fixture) actions(t *testing.T) []string {
 	t.Helper()
-	page, err := f.db.ListAudit(t.Context(), orgID, model.PageRequest{Size: 100})
+	page, err := f.db.ListAudit(t.Context(), orgID, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	var out []string
 	for i := len(page.Items) - 1; i >= 0; i-- {

@@ -70,7 +70,7 @@ func TestRecordEvent(t *testing.T) {
 	_, err = model.ParseAuditEventID(string(id))
 	require.NoError(t, err)
 
-	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.org, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	ev := page.Items[0]
@@ -93,7 +93,7 @@ func TestRecordEvent(t *testing.T) {
 	in.IdempotencyKey += "-empty"
 	_, err = fixture.svc.RecordEvent(ctx, fixture.principal(model.CredentialLive), in)
 	require.NoError(t, err)
-	page, err = fixture.stores.Audit.ListAudit(ctx, fixture.org, model.PageRequest{})
+	page, err = fixture.stores.Audit.ListAudit(ctx, fixture.org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 3)
 	for _, e := range page.Items {
@@ -117,7 +117,7 @@ func TestRecordEventIdempotency(t *testing.T) {
 	again, err := fixture.svc.RecordEvent(ctx, principal, in)
 	require.NoError(t, err)
 	assert.Equal(t, first, again, "a retry returns the stored event")
-	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.org, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1, "a retry stores nothing")
 

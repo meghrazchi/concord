@@ -38,7 +38,7 @@ var menus = []menu{
 	{ID: "plans_pricing", Backing: backingPartial, roles: []staff.Role{staff.RoleAdmin}},
 	{ID: "platform_defaults", Backing: backingPartial, roles: []staff.Role{staff.RoleAdmin, staff.RoleSRE}},
 	{ID: "staff_access", Backing: backingNone, roles: []staff.Role{staff.RoleAdmin, staff.RoleSupport}},
-	{ID: "audit", Backing: backingNone, roles: []staff.Role{staff.RoleAdmin, staff.RoleSRE}},
+	{ID: "audit", Backing: backingFull, roles: []staff.Role{staff.RoleAdmin, staff.RoleSRE}},
 }
 
 // Rows of the Mail Core RPCs behind the routes.
@@ -47,7 +47,7 @@ const rpcPrefix = "concord.core.v1.AdminService/"
 func (h *Handler) buildRoutes() []Route {
 	var routes []Route
 	for _, group := range [][]Route{
-		h.sessionRoutes(), h.settingsRoutes(), h.organizationRoutes(), h.creditRoutes(), h.disputeRoutes(), h.billingRoutes(),
+		h.sessionRoutes(), h.settingsRoutes(), h.organizationRoutes(), h.creditRoutes(), h.disputeRoutes(), h.billingRoutes(), h.auditRoutes(),
 	} {
 		routes = append(routes, group...)
 	}

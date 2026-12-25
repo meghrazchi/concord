@@ -564,6 +564,7 @@ Every write needs `reason` (1 to 200 characters of letters, digits, spaces and `
 | `GET /admin/v1/domain-disputes`, `/{dispute}` | `admin:disputes.read` (abuse, admin) | `ListDomainDisputes`, `GetDomainDispute` |
 | `POST /admin/v1/domain-disputes/{dispute}/resolve` | `admin:disputes.resolve` (abuse, admin) | `ResolveDomainDispute`: `decision` |
 | `POST /admin/v1/billing/payment-methods/sync` | `admin:billing.sync` (admin) | `SyncBillingPaymentMethods`: `dry_run` |
+| `GET /admin/v1/audit` | `admin:audit.read` (sre, admin) | `ListAuditEvents` over every organization; `organization_id`, `actor_type`, `actor_id`, `action`, `from`, `to`, `page_size`, `page_token`. Also `concordctl admin audit list` |
 
 Metrics: `concord_staff_requests_total{operation,result}` and `concord_staff_request_duration_seconds{operation}`; no staff, organization or ticket labels. The access log line carries the staff ID, operation, result and request ID. Menus with no RPC behind them are reported in the session view with `backing: none` or `partial`.
 
@@ -597,7 +598,17 @@ Sandbox data is isolated from live data and purged after 7 days.
 
 ## 8. Privacy and account endpoints
 
-`DELETE /v1/privacy/erase`, `GET /v1/privacy/export`, `GET /v1/audit-logs`, and `DELETE /v1/orgs/{orgId}` are described in [COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights). They require the `owner` or `admin` role. `GET /v1/usage` (§6) needs the `usage:read` scope, which API keys can carry and every console role except `mailbox_user` grants.
+The audit log and the data exports. Errors are `problem+json` like everywhere else. Command line: `concordctl audit list` and `concordctl privacy export create|list|get|download`. Go SDK: `ListAuditEvents`, `CreatePrivacyExport`, `GetPrivacyExport`, `ListPrivacyExports`, `DownloadPrivacyExport`. MCP tool: `audit.list`; no tool exports data.
+
+| Endpoint | Scope | Result |
+| :--- | :--- | :--- |
+| `GET /v1/audit` | `audit:read` (owner and admin roles) | The organization's audit log, newest first, `{"data":[…],"next_cursor":…}`. Filters: `actor_type` (`credential`, `mcp_token`, `user`, `system`, `staff`), `actor_id`, `action` (exact, or a prefix ending in a dot such as `privacy.`), `from` (inclusive) and `to` (exclusive), both RFC 3339; `limit` (default 50, maximum 100) and `cursor`. Events hold no addresses, message content or tool arguments (only their SHA-256) |
+| `POST /v1/privacy/exports` | `privacy:export` for `{"subject":"organization"}`; a signed-in member for `{"subject":"user"}` | `202` with the export (`id`, `subject`, `status`, `size_bytes`, `failure_code`, `created_at`, `completed_at`, `expires_at`). A pending export of the same subject is returned instead of a second one |
+| `GET /v1/privacy/exports`, `/{id}` | as above | `status` is `pending`, `completed`, `failed` or `expired` |
+| `GET /v1/privacy/exports/{id}/download` | as above | The ZIP archive (`application/zip`, `no-store`); `409` while pending or failed, `404` once expired |
+| `POST /console/v1/account/erase` | the console session | `{"confirm_email","current_password"}`, `204`, and the browser is signed out. `409` while the user is the only owner of an organization |
+
+What an archive holds and what erasure removes: [COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights). An organization is deleted by its owner with `DELETE /console/v1/orgs/{org}?confirm=<slug>` ([§9](#9-console-endpoints)); no API key can delete it.
 
 ## 9. Console endpoints
 

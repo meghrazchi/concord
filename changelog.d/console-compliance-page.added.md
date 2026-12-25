@@ -1,0 +1,1 @@
+- The organization console's Compliance and privacy page shows the audit log with filters, requests and downloads the organization export, and lets the owner delete the organization. Its Security page exports the signed-in person's data and erases their account.

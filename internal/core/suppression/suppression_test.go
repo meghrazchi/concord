@@ -106,7 +106,7 @@ func TestAddCheckRemove(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(t, err)
 	actions := make([]string, 0, len(page.Items))
 	for i := range page.Items {

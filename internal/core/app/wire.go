@@ -37,6 +37,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/plan"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/privacy"
 	"github.com/meghrazchi/concord/internal/core/ratelimit"
 	"github.com/meghrazchi/concord/internal/core/reputation"
 	"github.com/meghrazchi/concord/internal/core/retention"
@@ -140,6 +141,11 @@ type Core struct {
 	// OAuth is the OAuth authorization server; nil when OAuth is off.
 	// Start runs its purge job.
 	OAuth *oauth.Service
+	// PrivacyExports builds the data exports and deletes expired ones; nil
+	// without a blob store.
+	PrivacyExports *privacy.Runner
+	// audit serves the staff audit view as well as AuditService.
+	audit *audit.Service
 	// Contacts is the contact book use case; nil without a blob store.
 	Contacts *contact.Service
 	// ContactImports runs queued contact imports; Start runs it.
@@ -163,7 +169,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	webhooksOn := fanout != nil
 	stores := drivers.Stores
 
-	auditSvc, err := audit.NewService(audit.Deps{Tx: drivers.Tx, Idempotency: stores.Idempotency, IDs: ids, Clock: clk})
+	auditSvc, err := audit.NewService(audit.Deps{Tx: drivers.Tx, Idempotency: stores.Idempotency, IDs: ids, Clock: clk, Events: stores.Audit})
 	if err != nil {
 		return nil, fmt.Errorf("app: audit: %w", err)
 	}
@@ -176,7 +182,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	core := &Core{Credentials: creds}
+	core := &Core{Credentials: creds, audit: auditSvc}
 	sups, tokens, certs, err := core.buildDomainServices(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
 	if err != nil {
 		return nil, err
@@ -261,17 +267,20 @@ type accountDeps struct {
 }
 
 // addAccountServices mounts the inbound, console and organization services.
-func (c *Core) addAccountServices(cfg Config, d Drivers, services *rpc.Services, deps accountDeps) error {
-	if err := c.addInbound(cfg, d, services, deps.msgs, deps.tokens, deps.hosts, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+func (c *Core) addAccountServices(cfg Config, drivers Drivers, services *rpc.Services, deps accountDeps) error {
+	if err := c.addInbound(cfg, drivers, services, deps.msgs, deps.tokens, deps.hosts, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
 		return err
 	}
-	if err := c.addConsoleServices(cfg, d, services, deps.msgs, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+	if err := c.addConsoleServices(cfg, drivers, services, deps.msgs, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
 		return err
 	}
-	if err := addSchedules(cfg, d, services, deps.msgs, deps.templates, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+	if err := addSchedules(cfg, drivers, services, deps.msgs, deps.templates, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
 		return err
 	}
-	return c.addOrganization(cfg, d, services, deps.creds, deps.clk, deps.rec, deps.log)
+	if err := c.addPrivacy(drivers, services, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+		return err
+	}
+	return c.addOrganization(cfg, drivers, services, deps.creds, deps.clk, deps.rec, deps.log)
 }
 
 // addConsoleServices serves the console-only IdentityService and, when
@@ -697,6 +706,9 @@ func (c *Core) loops() []loop {
 		wired = append(wired, loop{"dns reconciler", c.Reconciler.Run})
 	}
 	wired = append(wired, c.meteringLoops()...)
+	if c.PrivacyExports != nil {
+		wired = append(wired, loop{"privacy exports", c.PrivacyExports.Run})
+	}
 	if c.Rotator != nil {
 		wired = append(wired, loop{"dkim rotator", c.Rotator.Run})
 	}

@@ -364,6 +364,14 @@ func (c *Client) once(ctx context.Context, method, target string, payload []byte
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes)) //nolint:errcheck,gosec // draining only to reuse the connection
 			return resp.StatusCode, resp.Header, nil
 		}
+		if file, ok := out.(*fileResponse); ok {
+			content, rerr := io.ReadAll(io.LimitReader(resp.Body, maxDownloadBytes))
+			if rerr != nil {
+				return resp.StatusCode, resp.Header, &netError{fmt.Errorf("concord: read download: %w", rerr)}
+			}
+			file.content = content
+			return resp.StatusCode, resp.Header, nil
+		}
 		dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes))
 		if derr := dec.Decode(out); derr != nil {
 			return resp.StatusCode, resp.Header, fmt.Errorf("concord: decode response: %w", derr)

@@ -97,7 +97,7 @@ func (fix *fixture) setPlan(t *testing.T, org *model.Organization, name string) 
 // actors returns the audit actor types and actions of org, newest first.
 func (fix *fixture) audit(t *testing.T, org model.Organization) []model.AuditEvent {
 	t.Helper()
-	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org.ID, model.PageRequest{Size: 100})
+	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org.ID, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	return page.Items
 }

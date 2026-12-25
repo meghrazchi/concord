@@ -51,6 +51,8 @@ type fakeCore struct {
 	corev1connect.UnimplementedSettingsServiceHandler
 	corev1connect.UnimplementedContactServiceHandler
 	corev1connect.UnimplementedTemplateServiceHandler
+	corev1connect.UnimplementedAuditServiceHandler
+	corev1connect.UnimplementedPrivacyServiceHandler
 
 	mu    sync.Mutex
 	calls []recorded
@@ -352,6 +354,8 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewBillingServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewCreditServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewAuditServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewPrivacyServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(core) },

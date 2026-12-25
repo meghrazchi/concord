@@ -152,6 +152,16 @@ func (f *fakeIdentity) ChangePassword(_ context.Context, r *connect.Request[core
 	return connect.NewResponse(&corev1.ChangePasswordResponse{Session: f.issue()}), nil
 }
 
+func (f *fakeIdentity) EraseAccount(_ context.Context, r *connect.Request[corev1.EraseAccountRequest]) (*connect.Response[corev1.EraseAccountResponse], error) {
+	if err := f.check(r.Msg.GetSessionToken()); err != nil {
+		return nil, err
+	}
+	if r.Msg.GetConfirmEmail() == "" || r.Msg.GetCurrentPassword() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, nil)
+	}
+	return connect.NewResponse(&corev1.EraseAccountResponse{}), nil
+}
+
 func (f *fakeIdentity) RequestPasswordReset(_ context.Context, r *connect.Request[corev1.RequestPasswordResetRequest]) (*connect.Response[corev1.RequestPasswordResetResponse], error) {
 	f.record(r.Header(), r.Msg.GetClient())
 	return connect.NewResponse(&corev1.RequestPasswordResetResponse{}), nil
@@ -525,4 +535,18 @@ func TestConsoleEndpoints(t *testing.T) {
 	rec = m.do("POST", "/console/v1/logout", "")
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	assert.Negative(t, sessionCookie(t, rec).MaxAge)
+}
+
+func TestConsoleEraseAccountSignsTheBrowserOut(t *testing.T) {
+	t.Parallel()
+	api, _ := newConsoleAPI(t)
+	client := &browser{t: t, api: api}
+	require.Equal(t, http.StatusOK, client.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`).Code)
+
+	require.Equal(t, http.StatusBadRequest, client.do("POST", "/console/v1/account/erase", `{}`).Code)
+	require.NotEmpty(t, client.cookie, "a refused erasure keeps the session")
+
+	rec := client.do("POST", "/console/v1/account/erase", `{"confirm_email":"a@example.com","current_password":"x"}`)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Empty(t, client.cookie)
 }

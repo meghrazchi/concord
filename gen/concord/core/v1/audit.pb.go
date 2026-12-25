@@ -10,6 +10,7 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -170,11 +171,341 @@ func (x *RecordEventResponse) GetEventId() string {
 	return ""
 }
 
+// AuditFilter narrows an audit query. An empty field matches everything.
+type AuditFilter struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Kind of actor: "credential", "mcp_token", "user", "system" or "staff".
+	ActorType string `protobuf:"bytes,1,opt,name=actor_type,json=actorType,proto3" json:"actor_type,omitempty"`
+	// Actor ID, matched exactly.
+	ActorId string `protobuf:"bytes,2,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
+	// Action name, matched exactly, or as a prefix when it ends with "."
+	// (for example "privacy.").
+	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	// Earliest occurrence, inclusive.
+	FromTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=from_time,json=fromTime,proto3" json:"from_time,omitempty"`
+	// First occurrence no longer included.
+	ToTime        *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=to_time,json=toTime,proto3" json:"to_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuditFilter) Reset() {
+	*x = AuditFilter{}
+	mi := &file_concord_core_v1_audit_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditFilter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditFilter) ProtoMessage() {}
+
+func (x *AuditFilter) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_audit_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditFilter.ProtoReflect.Descriptor instead.
+func (*AuditFilter) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_audit_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AuditFilter) GetActorType() string {
+	if x != nil {
+		return x.ActorType
+	}
+	return ""
+}
+
+func (x *AuditFilter) GetActorId() string {
+	if x != nil {
+		return x.ActorId
+	}
+	return ""
+}
+
+func (x *AuditFilter) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *AuditFilter) GetFromTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FromTime
+	}
+	return nil
+}
+
+func (x *AuditFilter) GetToTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ToTime
+	}
+	return nil
+}
+
+// AuditEvent is one entry of the append-only audit log. It never holds tool
+// arguments, message content, addresses or secrets.
+type AuditEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Audit event ID ("aud_...").
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Organization the action concerned.
+	OrganizationId string `protobuf:"bytes,2,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
+	// Kind of actor.
+	ActorType string `protobuf:"bytes,3,opt,name=actor_type,json=actorType,proto3" json:"actor_type,omitempty"`
+	// Actor ID.
+	ActorId string `protobuf:"bytes,4,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
+	// Action name.
+	Action string `protobuf:"bytes,5,opt,name=action,proto3" json:"action,omitempty"`
+	// Tool name for tool calls.
+	ToolName string `protobuf:"bytes,6,opt,name=tool_name,json=toolName,proto3" json:"tool_name,omitempty"`
+	// SHA-256 of the canonical tool arguments.
+	ArgsSha256 string `protobuf:"bytes,7,opt,name=args_sha256,json=argsSha256,proto3" json:"args_sha256,omitempty"`
+	// Reason code, "OK" or "PENDING".
+	ResultReason string `protobuf:"bytes,8,opt,name=result_reason,json=resultReason,proto3" json:"result_reason,omitempty"`
+	// Wall-clock duration.
+	Duration *durationpb.Duration `protobuf:"bytes,9,opt,name=duration,proto3" json:"duration,omitempty"`
+	// Adapter request ID.
+	RequestId string `protobuf:"bytes,10,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// When it happened.
+	OccurTime     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=occur_time,json=occurTime,proto3" json:"occur_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuditEvent) Reset() {
+	*x = AuditEvent{}
+	mi := &file_concord_core_v1_audit_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuditEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuditEvent) ProtoMessage() {}
+
+func (x *AuditEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_audit_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuditEvent.ProtoReflect.Descriptor instead.
+func (*AuditEvent) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_audit_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *AuditEvent) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetOrganizationId() string {
+	if x != nil {
+		return x.OrganizationId
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetActorType() string {
+	if x != nil {
+		return x.ActorType
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetActorId() string {
+	if x != nil {
+		return x.ActorId
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetToolName() string {
+	if x != nil {
+		return x.ToolName
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetArgsSha256() string {
+	if x != nil {
+		return x.ArgsSha256
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetResultReason() string {
+	if x != nil {
+		return x.ResultReason
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetDuration() *durationpb.Duration {
+	if x != nil {
+		return x.Duration
+	}
+	return nil
+}
+
+func (x *AuditEvent) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *AuditEvent) GetOccurTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OccurTime
+	}
+	return nil
+}
+
+// ListEventsRequest pages through the organization's audit log.
+type ListEventsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Page size and token.
+	Page *PageRequest `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
+	// Filters.
+	Filter        *AuditFilter `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEventsRequest) Reset() {
+	*x = ListEventsRequest{}
+	mi := &file_concord_core_v1_audit_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEventsRequest) ProtoMessage() {}
+
+func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_audit_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
+func (*ListEventsRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_audit_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ListEventsRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+func (x *ListEventsRequest) GetFilter() *AuditFilter {
+	if x != nil {
+		return x.Filter
+	}
+	return nil
+}
+
+// ListEventsResponse is one page of events.
+type ListEventsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Events, newest first.
+	Events []*AuditEvent `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	// Token of the next page.
+	Page          *PageResponse `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEventsResponse) Reset() {
+	*x = ListEventsResponse{}
+	mi := &file_concord_core_v1_audit_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEventsResponse) ProtoMessage() {}
+
+func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_audit_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEventsResponse.ProtoReflect.Descriptor instead.
+func (*ListEventsResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_audit_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ListEventsResponse) GetEvents() []*AuditEvent {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *ListEventsResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
 var File_concord_core_v1_audit_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_audit_proto_rawDesc = "" +
 	"\n" +
-	"\x1bconcord/core/v1/audit.proto\x12\x0fconcord.core.v1\x1a\x1egoogle/protobuf/duration.proto\"\x8e\x02\n" +
+	"\x1bconcord/core/v1/audit.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8e\x02\n" +
 	"\x12RecordEventRequest\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12\x1b\n" +
 	"\ttool_name\x18\x02 \x01(\tR\btoolName\x12\x1f\n" +
@@ -186,8 +517,41 @@ const file_concord_core_v1_audit_proto_rawDesc = "" +
 	"request_id\x18\x06 \x01(\tR\trequestId\x12'\n" +
 	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\"0\n" +
 	"\x13RecordEventResponse\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId2j\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\"\xcd\x01\n" +
+	"\vAuditFilter\x12\x1d\n" +
+	"\n" +
+	"actor_type\x18\x01 \x01(\tR\tactorType\x12\x19\n" +
+	"\bactor_id\x18\x02 \x01(\tR\aactorId\x12\x16\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x127\n" +
+	"\tfrom_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bfromTime\x123\n" +
+	"\ato_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x06toTime\"\x8b\x03\n" +
+	"\n" +
+	"AuditEvent\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
+	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x12\x1d\n" +
+	"\n" +
+	"actor_type\x18\x03 \x01(\tR\tactorType\x12\x19\n" +
+	"\bactor_id\x18\x04 \x01(\tR\aactorId\x12\x16\n" +
+	"\x06action\x18\x05 \x01(\tR\x06action\x12\x1b\n" +
+	"\ttool_name\x18\x06 \x01(\tR\btoolName\x12\x1f\n" +
+	"\vargs_sha256\x18\a \x01(\tR\n" +
+	"argsSha256\x12#\n" +
+	"\rresult_reason\x18\b \x01(\tR\fresultReason\x125\n" +
+	"\bduration\x18\t \x01(\v2\x19.google.protobuf.DurationR\bduration\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\n" +
+	" \x01(\tR\trequestId\x129\n" +
+	"\n" +
+	"occur_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\toccurTime\"{\n" +
+	"\x11ListEventsRequest\x120\n" +
+	"\x04page\x18\x01 \x01(\v2\x1c.concord.core.v1.PageRequestR\x04page\x124\n" +
+	"\x06filter\x18\x02 \x01(\v2\x1c.concord.core.v1.AuditFilterR\x06filter\"|\n" +
+	"\x12ListEventsResponse\x123\n" +
+	"\x06events\x18\x01 \x03(\v2\x1b.concord.core.v1.AuditEventR\x06events\x121\n" +
+	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page2\xc6\x01\n" +
 	"\fAuditService\x12Z\n" +
+	"\n" +
+	"ListEvents\x12\".concord.core.v1.ListEventsRequest\x1a#.concord.core.v1.ListEventsResponse\"\x03\x90\x02\x01\x12Z\n" +
 	"\vRecordEvent\x12#.concord.core.v1.RecordEventRequest\x1a$.concord.core.v1.RecordEventResponse\"\x00B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"AuditProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
@@ -204,21 +568,38 @@ func file_concord_core_v1_audit_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_audit_proto_rawDescData
 }
 
-var file_concord_core_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_concord_core_v1_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_concord_core_v1_audit_proto_goTypes = []any{
-	(*RecordEventRequest)(nil),  // 0: concord.core.v1.RecordEventRequest
-	(*RecordEventResponse)(nil), // 1: concord.core.v1.RecordEventResponse
-	(*durationpb.Duration)(nil), // 2: google.protobuf.Duration
+	(*RecordEventRequest)(nil),    // 0: concord.core.v1.RecordEventRequest
+	(*RecordEventResponse)(nil),   // 1: concord.core.v1.RecordEventResponse
+	(*AuditFilter)(nil),           // 2: concord.core.v1.AuditFilter
+	(*AuditEvent)(nil),            // 3: concord.core.v1.AuditEvent
+	(*ListEventsRequest)(nil),     // 4: concord.core.v1.ListEventsRequest
+	(*ListEventsResponse)(nil),    // 5: concord.core.v1.ListEventsResponse
+	(*durationpb.Duration)(nil),   // 6: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
+	(*PageRequest)(nil),           // 8: concord.core.v1.PageRequest
+	(*PageResponse)(nil),          // 9: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_audit_proto_depIdxs = []int32{
-	2, // 0: concord.core.v1.RecordEventRequest.duration:type_name -> google.protobuf.Duration
-	0, // 1: concord.core.v1.AuditService.RecordEvent:input_type -> concord.core.v1.RecordEventRequest
-	1, // 2: concord.core.v1.AuditService.RecordEvent:output_type -> concord.core.v1.RecordEventResponse
-	2, // [2:3] is the sub-list for method output_type
-	1, // [1:2] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	6,  // 0: concord.core.v1.RecordEventRequest.duration:type_name -> google.protobuf.Duration
+	7,  // 1: concord.core.v1.AuditFilter.from_time:type_name -> google.protobuf.Timestamp
+	7,  // 2: concord.core.v1.AuditFilter.to_time:type_name -> google.protobuf.Timestamp
+	6,  // 3: concord.core.v1.AuditEvent.duration:type_name -> google.protobuf.Duration
+	7,  // 4: concord.core.v1.AuditEvent.occur_time:type_name -> google.protobuf.Timestamp
+	8,  // 5: concord.core.v1.ListEventsRequest.page:type_name -> concord.core.v1.PageRequest
+	2,  // 6: concord.core.v1.ListEventsRequest.filter:type_name -> concord.core.v1.AuditFilter
+	3,  // 7: concord.core.v1.ListEventsResponse.events:type_name -> concord.core.v1.AuditEvent
+	9,  // 8: concord.core.v1.ListEventsResponse.page:type_name -> concord.core.v1.PageResponse
+	4,  // 9: concord.core.v1.AuditService.ListEvents:input_type -> concord.core.v1.ListEventsRequest
+	0,  // 10: concord.core.v1.AuditService.RecordEvent:input_type -> concord.core.v1.RecordEventRequest
+	5,  // 11: concord.core.v1.AuditService.ListEvents:output_type -> concord.core.v1.ListEventsResponse
+	1,  // 12: concord.core.v1.AuditService.RecordEvent:output_type -> concord.core.v1.RecordEventResponse
+	11, // [11:13] is the sub-list for method output_type
+	9,  // [9:11] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_audit_proto_init() }
@@ -226,13 +607,14 @@ func file_concord_core_v1_audit_proto_init() {
 	if File_concord_core_v1_audit_proto != nil {
 		return
 	}
+	file_concord_core_v1_common_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_audit_proto_rawDesc), len(file_concord_core_v1_audit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

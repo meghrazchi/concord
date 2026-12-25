@@ -86,6 +86,12 @@ const (
 	// organization (ADR-027 addendum 2026-12-16, credits and gift credits).
 	// There is no write scope: an organization never writes credits.
 	ScopeCreditsRead Scope = "credits:read"
+	// ScopeAuditRead allows reading the organization's audit log.
+	ScopeAuditRead Scope = "audit:read"
+	// ScopePrivacyExport allows requesting and downloading an export of the
+	// organization's data. It is not an OAuth scope: an export of everything
+	// is a decision of a person or of a key the organization made for it.
+	ScopePrivacyExport Scope = "privacy:export"
 )
 
 var allScopes = []Scope{
@@ -95,7 +101,7 @@ var allScopes = []Scope{
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
 	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential, ScopeContactRead, ScopeContactWrite,
 	ScopeCampaignRead, ScopeCampaignWrite, ScopeSettingsRead, ScopeSettingsWrite, ScopeBillingWrite,
-	ScopeCreditsRead,
+	ScopeCreditsRead, ScopeAuditRead, ScopePrivacyExport,
 }
 
 // AllScopes returns every known scope (a copy).

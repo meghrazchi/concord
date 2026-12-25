@@ -80,7 +80,7 @@ func (f *fixture) domain(id model.DomainID) model.Domain {
 
 func (f *fixture) systemAudits(org model.OrgID) []string {
 	f.t.Helper()
-	page, err := f.stores.Audit.ListAudit(f.t.Context(), org, model.PageRequest{})
+	page, err := f.stores.Audit.ListAudit(f.t.Context(), org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(f.t, err)
 	var out []string
 	for i := range page.Items {

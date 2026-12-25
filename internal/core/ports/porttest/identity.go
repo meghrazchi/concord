@@ -65,6 +65,42 @@ func RunIdentityStoreSuite(t *testing.T, newStore IdentityFactory) {
 	t.Run("member actors", func(t *testing.T) { runIdentityMemberActors(t, newStore) })
 	t.Run("invitations", func(t *testing.T) { runIdentityInvitations(t, newStore) })
 	t.Run("events", func(t *testing.T) { runIdentityEvents(t, newStore) })
+	t.Run("erase user", func(t *testing.T) { runIdentityEraseUser(t, newStore) })
+}
+
+func runIdentityEraseUser(t *testing.T, newStore IdentityFactory) {
+	t.Helper()
+	ctx := t.Context()
+	store, tenants := newStore(t)
+	org := newOrg(t, tenants).ID
+	owner, leaving := newUser(t, store), newUser(t, store)
+	require.NoError(t, store.AddMembership(ctx, model.Membership{OrgID: org, UserID: owner.ID, Role: model.RoleOwner, CreatedAt: at(0)}))
+	require.NoError(t, store.AddMembership(ctx, model.Membership{OrgID: org, UserID: leaving.ID, Role: model.RoleAdmin, CreatedAt: at(1)}))
+	require.NoError(t, store.CreateSession(ctx, newSession(t, leaving, 0)))
+	require.NoError(t, store.CreateInvitation(ctx, newInvitation(t, org, owner.ID, leaving.Email, 2)))
+	placeholder := func(u model.User) string { return "erased-" + string(u.ID) + "@erased.invalid" }
+
+	require.ErrorIs(t, store.EraseUser(ctx, owner.ID, placeholder(owner)), model.ErrConflict, "the last owner stays")
+	_, err := store.GetMembership(ctx, org, owner.ID)
+	require.NoError(t, err, "a refused erasure changes nothing")
+	require.ErrorIs(t, store.EraseUser(ctx, leaving.ID, ""), model.ErrInvalid)
+	require.ErrorIs(t, store.EraseUser(ctx, model.NewUserID(newUUID(t)), "gone@erased.invalid"), model.ErrNotFound)
+
+	require.NoError(t, store.EraseUser(ctx, leaving.ID, placeholder(leaving)))
+	erased, err := store.GetUser(ctx, leaving.ID)
+	require.NoError(t, err)
+	assert.Equal(t, placeholder(leaving), erased.Email)
+	assert.Empty(t, erased.PasswordHash)
+	_, err = store.GetUserByEmail(ctx, leaving.Email)
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = store.GetMembership(ctx, org, leaving.ID)
+	require.ErrorIs(t, err, model.ErrNotFound)
+	sessions, err := store.ListSessions(ctx, leaving.ID, at(5))
+	require.NoError(t, err)
+	assert.Empty(t, sessions)
+	invitations, err := store.ListInvitations(ctx, org, at(5))
+	require.NoError(t, err)
+	assert.Empty(t, invitations, "invitations to the address go with the account")
 }
 
 func runIdentityUsers(t *testing.T, newStore IdentityFactory) {

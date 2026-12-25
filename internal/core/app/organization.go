@@ -78,7 +78,7 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 			return fmt.Errorf("CONCORD_ADMIN_TOKEN: %w", err)
 		}
 		services.AdminAuthenticator = auth
-		admin := rpc.NewAdminHandler(svc, log).WithTrackingCertificates(c.Domains).WithSettings(c.Settings).WithDomainDisputes(c.Domains)
+		admin := rpc.NewAdminHandler(svc, log).WithTrackingCertificates(c.Domains).WithSettings(c.Settings).WithDomainDisputes(c.Domains).WithAudit(c.audit)
 		if c.BillingAccount != nil {
 			admin.WithBilling(c.BillingAccount)
 		}

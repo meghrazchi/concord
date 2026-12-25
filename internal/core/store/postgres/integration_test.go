@@ -70,7 +70,7 @@ func TestContract(t *testing.T) {
 // policy.
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
-	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
+	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs", "privacy_exports",
 	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations", "usage_daily",
 	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
@@ -213,6 +213,11 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
 	seedContacts(t, stores, org.ID, org.CreatedAt)
 	seedCampaign(t, stores, dom, org.CreatedAt)
+	_, err = stores.Privacy.CreatePrivacyExport(ctx, org.ID, model.PrivacyExport{
+		ID: model.NewPrivacyExportID(uuid7(t)), OrgID: org.ID, Subject: model.ExportOrganization, RequestedBy: "key_seed",
+		Status: model.ExportPending, CreatedAt: org.CreatedAt, LeaseUntil: org.CreatedAt,
+	})
+	require.NoError(t, err)
 	seedTemplate := model.Template{
 		ID: model.NewTemplateID(uuid7(t)), OrgID: org.ID, Slug: "tpl-" + tag, Name: "Receipt",
 		Stream: model.StreamTransactional, CreatedAt: org.CreatedAt,

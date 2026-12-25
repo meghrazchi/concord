@@ -249,3 +249,34 @@ VALUES (@token_hash, @user_id, @purpose, @session_data, @created_at, @expires_at
 DELETE FROM webauthn_challenges
 WHERE token_hash = @token_hash AND purpose = @purpose AND expires_at > @now
 RETURNING token_hash, user_id, purpose, session_data, created_at, expires_at;
+
+-- name: LockUserEmail :one
+SELECT email FROM users WHERE id = @id FOR UPDATE;
+
+-- name: DeleteUserMemberships :exec
+DELETE FROM org_members WHERE user_id = @user_id;
+
+-- name: DeleteInvitationsByEmail :exec
+DELETE FROM org_invitations WHERE email = @email;
+
+-- name: DeleteAllUserSessions :exec
+DELETE FROM user_sessions WHERE user_id = @user_id;
+
+-- name: DeleteAllUserTokens :exec
+DELETE FROM user_tokens WHERE user_id = @user_id;
+
+-- name: DeleteUserPasskeys :exec
+DELETE FROM webauthn_credentials WHERE user_id = @user_id;
+
+-- name: DeleteUserPasskeyChallenges :exec
+DELETE FROM webauthn_challenges WHERE user_id = sqlc.arg('user_id')::uuid;
+
+-- name: AnonymizeUser :exec
+UPDATE users
+SET email = @email, password_hash = NULL, email_verified_at = NULL, totp_secret_enc = NULL,
+    totp_enabled_at = NULL, totp_last_step = 0, passkey_enabled = false, password_changed_at = NULL
+WHERE id = @id;
+
+-- Codes and tokens go with their grant (cascade).
+-- name: DeleteUserOAuthGrants :exec
+DELETE FROM oauth_grants WHERE user_id = @user_id;

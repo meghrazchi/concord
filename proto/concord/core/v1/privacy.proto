@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// PrivacyService exports the data of an organization or of a console user
+// (docs/COMPLIANCE.md section 2). An export is built asynchronously into a
+// ZIP archive of JSON files that can be downloaded for 24 hours.
+//
+// An organization export needs the privacy:export scope. A user export is for
+// console sessions only: a member exports their own account, and nobody
+// else can see or download it. Erasure is not here: an organization is erased
+// by deleting it (OrganizationService) and an account with
+// IdentityService.EraseAccount, both confirmed by a person.
+service PrivacyService {
+  // CreateExport queues an export. While one of the same subject is pending
+  // it is returned instead. Errors: PERMISSION_DENIED; INVALID_ARGUMENT.
+  rpc CreateExport(CreateExportRequest) returns (CreateExportResponse) {}
+  // GetExport returns one export. Errors: NOT_FOUND; PERMISSION_DENIED.
+  rpc GetExport(GetExportRequest) returns (GetExportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListExports lists the exports the caller may see, newest first.
+  rpc ListExports(ListExportsRequest) returns (ListExportsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // DownloadExport returns the archive of a completed export. The download is
+  // audited. Errors: NOT_FOUND (also once expired); PERMISSION_DENIED;
+  // ALREADY_EXISTS (CONFLICT) while the export is not completed.
+  rpc DownloadExport(DownloadExportRequest) returns (DownloadExportResponse) {}
+}
+
+// PrivacyExport describes one export job.
+message PrivacyExport {
+  // Export ID ("pex_...").
+  string id = 1;
+  // "organization" or "user".
+  string subject = 2;
+  // "pending", "completed", "failed" or "expired".
+  string status = 3;
+  // Archive size in bytes once completed.
+  int64 size_bytes = 4;
+  // "too_large" or "internal" for a failed export.
+  string failure_code = 5;
+  // When it was requested.
+  google.protobuf.Timestamp create_time = 6;
+  // When it finished.
+  google.protobuf.Timestamp complete_time = 7;
+  // When the archive is deleted.
+  google.protobuf.Timestamp expire_time = 8;
+}
+
+// CreateExportRequest names whose data to export.
+message CreateExportRequest {
+  // "organization" or "user" (the caller).
+  string subject = 1;
+}
+
+// CreateExportResponse holds the queued export.
+message CreateExportResponse {
+  // Export.
+  PrivacyExport export = 1;
+}
+
+// GetExportRequest names an export.
+message GetExportRequest {
+  // Export ID.
+  string export_id = 1;
+}
+
+// GetExportResponse holds the export.
+message GetExportResponse {
+  // Export.
+  PrivacyExport export = 1;
+}
+
+// ListExportsRequest pages through the exports.
+message ListExportsRequest {
+  // Page size and token.
+  PageRequest page = 1;
+}
+
+// ListExportsResponse is one page of exports.
+message ListExportsResponse {
+  // Exports, newest first.
+  repeated PrivacyExport exports = 1;
+  // Token of the next page.
+  PageResponse page = 2;
+}
+
+// DownloadExportRequest names a completed export.
+message DownloadExportRequest {
+  // Export ID.
+  string export_id = 1;
+}
+
+// DownloadExportResponse holds the ZIP archive.
+message DownloadExportResponse {
+  // Archive bytes.
+  bytes content = 1;
+  // Suggested file name.
+  string file_name = 2;
+}

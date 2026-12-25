@@ -85,7 +85,7 @@ export const menu: readonly MenuItem[] = [
     id: 'audit',
     label: 'Audit',
     href: '/audit/',
-    purpose: 'The staff audit trail.',
+    purpose: 'The audit log, staff actions first.',
     roles: ['admin', 'sre'],
   },
 ]

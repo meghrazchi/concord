@@ -130,6 +130,7 @@ The three `settings.*` tools and `credits.get` are in the registry ([ADR-032](./
 | `settings.get` | `settings:read` | read | `key` | one setting, as above |
 | `settings.update` | `settings:write` | write | `key`, `value` (text: a number, `true` or `false`, or a name or duration) or `reset` (`true` returns to the plan or default value), `confirm?` | the setting after the change. Every call needs the user's confirmation, because the sensitive settings loosen a limit |
 | `credits.get` | `credits:read` | read | none | `balance`, `currency`, the soonest expiry and the latest ledger entries (amounts in the smallest currency unit) |
+| `audit.list` | `audit:read` | read | `actor_type?`, `actor_id?`, `action?` (exact, or a prefix ending in a dot), `from?`, `to?` (RFC 3339), `limit?`, `cursor?` | the organization's audit events, newest first, and `next_cursor`. No tool exports or erases data: an agent is never given a way to take a whole organization's data out |
 
 A refusal is `SETTING_OUT_OF_RANGE` or `SETTING_NOT_EDITABLE` ([API.md §6f](./API.md#6f-settings)). No tool on this server writes credits. A registry test will keep it so, like `TestNoToolCanSendACampaign`; `TestNoStaffSettingIsATool` already keeps overrides and platform values out of the registry.
 

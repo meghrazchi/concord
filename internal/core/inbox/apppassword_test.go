@@ -222,7 +222,7 @@ func TestAppPasswordAuditTrail(t *testing.T) {
 	_, err = env.revoke(created.AppPassword.ID)
 	require.NoError(t, err)
 
-	events, err := env.mem.Stores().Audit.ListAudit(t.Context(), env.orgA, model.PageRequest{Size: 100})
+	events, err := env.mem.Stores().Audit.ListAudit(t.Context(), env.orgA, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	counts := map[string]int{}
 	for _, e := range events.Items {

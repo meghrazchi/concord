@@ -22,6 +22,60 @@
     }
   },
   {
+    "name": "audit_list",
+    "description": "Returns your organization's append-only audit log, newest first: who (actor type and ID) did which action, with what result, and when. It includes staff access and staff overrides. Filter by actor, action (exact, or a prefix ending in a dot) and time range. Events hold no addresses, message content or tool arguments. Read-only.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actor_type": {
+          "type": "string",
+          "enum": [
+            "credential",
+            "mcp_token",
+            "user",
+            "system",
+            "staff"
+          ],
+          "description": "Only events of this kind of actor."
+        },
+        "actor_id": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Only events of this actor ID."
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_.]+$",
+          "description": "Exact action name, or a prefix ending in a dot, for example privacy."
+        },
+        "from": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Earliest time, inclusive (RFC 3339)."
+        },
+        "to": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "First time no longer included (RFC 3339)."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Events per page (default 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "next_cursor of the previous page."
+        }
+      }
+    }
+  },
+  {
     "name": "campaigns_create_draft",
     "description": "Creates a draft marketing campaign for your organization: a name, a verified sending domain, an audience (aun_...), a published marketing template (template_slug) and a from address on the domain. variables are shared by every recipient; a contact's own attributes win. A draft sends nothing and no tool can send it: a person schedules it in the console or with the REST API, and every message then passes the full policy pipeline, honoring each contact's consent and unsubscribe status. Reuse the same idempotency_key when retrying. Fails with NOT_FOUND for a template, audience or domain that is not yours.",
     "input_schema": {

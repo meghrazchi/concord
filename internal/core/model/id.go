@@ -141,6 +141,7 @@ const (
 	PrefixRoute       = "rte"
 	PrefixAppPassword = "apw"
 	PrefixDataRequest = "mdr"
+	PrefixExport      = "pex"
 	PrefixContact     = "ctc"
 	PrefixAudience    = "aun"
 	PrefixImportJob   = "cij"
@@ -537,3 +538,21 @@ func ParseImportJobID(s string) (ImportJobID, error) {
 
 // UUID returns the underlying UUID.
 func (id ImportJobID) UUID() (UUID, error) { return parseID(PrefixImportJob, "import_id", string(id)) }
+
+// PrivacyExportID identifies an export of an organization's or a user's data.
+type PrivacyExportID string
+
+// NewPrivacyExportID formats u as a PrivacyExportID.
+func NewPrivacyExportID(u UUID) PrivacyExportID {
+	return PrivacyExportID(formatID(PrefixExport, u))
+}
+
+// ParsePrivacyExportID validates s and returns it as a PrivacyExportID.
+func ParsePrivacyExportID(s string) (PrivacyExportID, error) {
+	return parseTyped[PrivacyExportID](PrefixExport, "export_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id PrivacyExportID) UUID() (UUID, error) {
+	return parseID(PrefixExport, "export_id", string(id))
+}

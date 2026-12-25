@@ -190,6 +190,14 @@ func (f *FakeAdmin) ListOrganizationCreditLedger(_ context.Context, r *connect.R
 	return connect.NewResponse(&corev1.ListOrganizationCreditLedgerResponse{Balance: 500, Currency: "usd"}), nil
 }
 
+// ListAuditEvents implements the client.
+func (f *FakeAdmin) ListAuditEvents(_ context.Context, r *connect.Request[corev1.ListAuditEventsRequest]) (*connect.Response[corev1.ListAuditEventsResponse], error) {
+	if err := f.record("ListAuditEvents", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.ListAuditEventsResponse{Events: []*corev1.AuditEvent{{Id: "aud_1", Action: "org.suspend"}}}), nil
+}
+
 // SyncBillingPaymentMethods implements the client.
 func (f *FakeAdmin) SyncBillingPaymentMethods(_ context.Context, r *connect.Request[corev1.SyncBillingPaymentMethodsRequest]) (*connect.Response[corev1.SyncBillingPaymentMethodsResponse], error) {
 	if err := f.record("SyncBillingPaymentMethods", r.Header(), r.Msg); err != nil {

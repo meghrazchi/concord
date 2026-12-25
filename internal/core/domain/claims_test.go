@@ -24,7 +24,7 @@ func (fix *fixture) activate(p model.Principal, d model.Domain, plan []model.DNS
 
 func (fix *fixture) actorsByAction(org model.OrgID) map[string]model.ActorType {
 	fix.t.Helper()
-	page, err := fix.stores.Audit.ListAudit(fix.t.Context(), org, model.PageRequest{})
+	page, err := fix.stores.Audit.ListAudit(fix.t.Context(), org, model.AuditFilter{}, model.PageRequest{})
 	require.NoError(fix.t, err)
 	out := map[string]model.ActorType{}
 	for i := range page.Items {

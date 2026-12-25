@@ -146,7 +146,7 @@ func runRotation(t *testing.T, r *Rotator) int {
 
 func auditActions(t *testing.T, f *fixture, orgID model.OrgID) map[string]model.ActorType {
 	t.Helper()
-	page, err := f.stores.Audit.ListAudit(t.Context(), orgID, model.PageRequest{Size: model.MaxPageSize})
+	page, err := f.stores.Audit.ListAudit(t.Context(), orgID, model.AuditFilter{}, model.PageRequest{Size: model.MaxPageSize})
 	require.NoError(t, err)
 	out := map[string]model.ActorType{}
 	for i := range page.Items {
@@ -467,7 +467,7 @@ func TestRotatorReplicasRace(t *testing.T) {
 
 	fixture.clock.Advance(7 * 24 * time.Hour)
 	both()
-	page, err := fixture.stores.Audit.ListAudit(t.Context(), fixture.orgA, model.PageRequest{Size: model.MaxPageSize})
+	page, err := fixture.stores.Audit.ListAudit(t.Context(), fixture.orgA, model.AuditFilter{}, model.PageRequest{Size: model.MaxPageSize})
 	require.NoError(t, err)
 	count := map[string]int{}
 	for _, e := range page.Items {

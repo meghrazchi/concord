@@ -37,10 +37,11 @@ const allPermissions = [
   'admin:disputes.resolve',
   'admin:credits.write',
   'admin:billing.sync',
+  'admin:audit.read',
 ]
 const rolePermissions = {
   support: ['admin:read'],
-  sre: ['admin:read'],
+  sre: ['admin:read', 'admin:audit.read'],
   abuse: ['admin:read', 'admin:org.suspend', 'admin:disputes.read', 'admin:disputes.resolve'],
   admin: allPermissions,
 }
@@ -54,7 +55,7 @@ const menus = [
   ['plans_pricing', 'partial', ['admin']],
   ['platform_defaults', 'partial', ['admin', 'sre']],
   ['staff_access', 'none', ['admin', 'support']],
-  ['audit', 'none', ['admin', 'sre']],
+  ['audit', 'full', ['admin', 'sre']],
 ]
 
 const reasonPattern = /^[\p{L}\p{N} .,;:!?()/_#+'-]{1,200}$/u
@@ -206,7 +207,43 @@ function justificationProblem(body) {
   return undefined
 }
 
+// The audit log of internal/staffapi: newest first, one page per token.
+const auditEvents = [
+  auditEvent('aud_3', 'staff', 'stf-ada', 'org.suspend', '2026-12-17T10:00:00Z'),
+  auditEvent('aud_2', 'staff', 'stf-ada', 'settings.override', '2026-12-16T10:00:00Z'),
+  auditEvent('aud_1', 'user', 'usr_1', 'privacy.export_request', '2026-12-15T10:00:00Z'),
+]
+
+function auditEvent(id, actorType, actorId, action, occurTime) {
+  return {
+    id,
+    organization_id: 'org_1',
+    actor_type: actorType,
+    actor_id: actorId,
+    action,
+    result_reason: 'OK',
+    request_id: `req_${id}`,
+    occur_time: occurTime,
+  }
+}
+
+function auditPage(params) {
+  const actorType = params.get('actor_type')
+  const action = params.get('action')
+  const matching = auditEvents.filter(
+    (event) =>
+      (!actorType || event.actor_type === actorType) &&
+      (!action ||
+        event.action === action ||
+        (action.endsWith('.') && event.action.startsWith(action))),
+  )
+  const start = Number(params.get('page_token') ?? 0)
+  const next = start + 1 < matching.length ? String(start + 1) : ''
+  return { events: matching.slice(start, start + 1), page: { next_page_token: next } }
+}
+
 const routes = [
+  ['GET', /^\/audit$/, 'admin:audit.read', false, (m, body, url) => auditPage(url.searchParams)],
   [
     'GET',
     /^\/organizations\/(org_[\w-]+)\/settings$/,

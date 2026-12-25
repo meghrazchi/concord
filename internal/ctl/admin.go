@@ -29,6 +29,7 @@ const adminUsage = `Usage: concordctl admin org <suspend|resume|restore> [flags]
        concordctl admin domains dispute <list|show|resolve> [flags] (concordctl admin domains help)
        concordctl admin billing sync --staff <id> [--dry-run] (concordctl admin billing help)
        concordctl admin credits <grant|reverse|ledger> [flags] (concordctl admin credits help)
+       concordctl admin audit list --staff <id> [flags] (concordctl admin audit help)
 
 Platform staff actions on an organization (ADR-026, docs/OPERATIONS.md).
 Every action is recorded in the organization's audit log and takes effect on
@@ -92,6 +93,9 @@ func adminSubcommand(ctx context.Context, args []string, sio IO) (code int, hand
 }
 
 func runAdmin(ctx context.Context, args []string, sio IO) int {
+	if len(args) > 0 && args[0] == "audit" {
+		return runAdminAudit(ctx, args[1:], sio)
+	}
 	if code, handled := adminSubcommand(ctx, args, sio); handled {
 		return code
 	}

@@ -28,7 +28,7 @@ import (
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
 	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write", "template:write",
-	"campaign:draft", "campaign:read", "settings:read", "settings:write", "credits:read",
+	"campaign:draft", "campaign:read", "settings:read", "settings:write", "credits:read", "audit:read",
 }
 
 // NewKey returns a new random full key of kind.
@@ -111,6 +111,10 @@ type Core struct {
 	// query; SearchQueries records the queries.
 	MailHits      []*corev1.MailHit
 	SearchQueries []string
+	// AuditEvents backs ListEvents: every event is returned, whatever the
+	// filter; AuditQueries records the requests.
+	AuditEvents  []*corev1.AuditEvent
+	AuditQueries []*corev1.ListEventsRequest
 	// Schedules back the ScheduleService, newest first.
 	Schedules []*corev1.Schedule
 

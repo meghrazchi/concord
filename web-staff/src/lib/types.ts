@@ -148,3 +148,20 @@ export interface PlatformSettingResult {
   value: unknown
   platform_value_set?: boolean
 }
+
+/** One entry of the audit log: opaque IDs and action names, never content. */
+export interface AuditEvent {
+  id: string
+  organization_id?: string
+  actor_type?: string
+  actor_id?: string
+  action?: string
+  result_reason?: string
+  request_id?: string
+  occur_time?: string
+}
+
+export interface AuditEventList {
+  events?: AuditEvent[]
+  page?: { next_page_token?: string }
+}

@@ -117,6 +117,8 @@ type API struct {
 	usage        corev1connect.UsageServiceClient
 	billing      corev1connect.BillingServiceClient
 	credits      corev1connect.CreditServiceClient
+	audit        corev1connect.AuditServiceClient
+	privacy      corev1connect.PrivacyServiceClient
 	reputation   corev1connect.ReputationServiceClient
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
@@ -158,6 +160,8 @@ func New(opts Options) (*API, error) {
 		usage:        corev1connect.NewUsageServiceClient(httpClient, base),
 		billing:      corev1connect.NewBillingServiceClient(httpClient, base),
 		credits:      corev1connect.NewCreditServiceClient(httpClient, base),
+		audit:        corev1connect.NewAuditServiceClient(httpClient, base),
+		privacy:      corev1connect.NewPrivacyServiceClient(httpClient, base),
 		reputation:   corev1connect.NewReputationServiceClient(httpClient, base),
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
@@ -334,6 +338,11 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/credits", a.getCredits},
 		{"GET", "/v1/credits/ledger", a.listCreditLedger},
 		{"GET", "/v1/reputation", a.getReputation},
+		{"GET", "/v1/audit", a.listAuditEvents},
+		{"POST", "/v1/privacy/exports", a.createPrivacyExport},
+		{"GET", "/v1/privacy/exports", a.listPrivacyExports},
+		{"GET", "/v1/privacy/exports/{id}", a.getPrivacyExport},
+		{"GET", "/v1/privacy/exports/{id}/download", a.downloadPrivacyExport},
 	}
 }
 

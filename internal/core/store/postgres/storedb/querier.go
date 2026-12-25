@@ -29,6 +29,7 @@ type Querier interface {
 	// first), then a platform-wide entry.
 	AddSuppression(ctx context.Context, arg AddSuppressionParams) error
 	AdvanceTOTPStep(ctx context.Context, arg AdvanceTOTPStepParams) (int64, error)
+	AnonymizeUser(ctx context.Context, arg AnonymizeUserParams) error
 	AppendAudit(ctx context.Context, arg AppendAuditParams) error
 	// Stores the event unless its ID exists and, for a stored event that moves a
 	// recipient, applies it when it is not older than the recipient's last event
@@ -49,6 +50,8 @@ type Querier interface {
 	ClaimInboxAddress(ctx context.Context, arg ClaimInboxAddressParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
+	// Cross-tenant through the SECURITY DEFINER function (the runner).
+	ClaimPrivacyExports(ctx context.Context, arg ClaimPrivacyExportsParams) ([]PrivacyExport, error)
 	// Cross-tenant through the SECURITY DEFINER function (the dispatcher).
 	ClaimWebhookDeliveries(ctx context.Context, arg ClaimWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (int64, error)
@@ -113,6 +116,7 @@ type Querier interface {
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error
 	CreatePasskey(ctx context.Context, arg CreatePasskeyParams) error
 	CreatePasskeyChallenge(ctx context.Context, arg CreatePasskeyChallengeParams) error
+	CreatePrivacyExport(ctx context.Context, arg CreatePrivacyExportParams) (int64, error)
 	CreateSchedule(ctx context.Context, arg CreateScheduleParams) error
 	CreateScheduleSlots(ctx context.Context, arg CreateScheduleSlotsParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
@@ -127,6 +131,8 @@ type Querier interface {
 	CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEndpointParams) error
 	DecideEgressWarmup(ctx context.Context, arg DecideEgressWarmupParams) (bool, error)
 	DeleteAlias(ctx context.Context, arg DeleteAliasParams) (string, error)
+	DeleteAllUserSessions(ctx context.Context, userID uuid.UUID) error
+	DeleteAllUserTokens(ctx context.Context, userID uuid.UUID) error
 	DeleteAudience(ctx context.Context, arg DeleteAudienceParams) (int64, error)
 	DeleteBillingPaymentState(ctx context.Context, orgID uuid.UUID) error
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
@@ -140,6 +146,7 @@ type Querier interface {
 	DeleteDomainClaim(ctx context.Context, arg DeleteDomainClaimParams) (int64, error)
 	DeleteExpiredPasskeyChallenges(ctx context.Context, before time.Time) error
 	DeleteInboundRoute(ctx context.Context, arg DeleteInboundRouteParams) (int64, error)
+	DeleteInvitationsByEmail(ctx context.Context, email string) error
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) (string, error)
 	DeleteMailboxShare(ctx context.Context, arg DeleteMailboxShareParams) (int64, error)
 	DeleteOrganizationSetting(ctx context.Context, arg DeleteOrganizationSettingParams) (int64, error)
@@ -148,6 +155,11 @@ type Querier interface {
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DeleteSettingOverride(ctx context.Context, arg DeleteSettingOverrideParams) (int64, error)
 	DeleteTemplate(ctx context.Context, arg DeleteTemplateParams) (int64, error)
+	DeleteUserMemberships(ctx context.Context, userID uuid.UUID) error
+	// Codes and tokens go with their grant (cascade).
+	DeleteUserOAuthGrants(ctx context.Context, userID uuid.UUID) error
+	DeleteUserPasskeyChallenges(ctx context.Context, userID uuid.UUID) error
+	DeleteUserPasskeys(ctx context.Context, userID uuid.UUID) error
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
 	DomainExists(ctx context.Context, arg DomainExistsParams) (bool, error)
@@ -167,6 +179,7 @@ type Querier interface {
 	FindContactByEmail(ctx context.Context, arg FindContactByEmailParams) (FindContactByEmailRow, error)
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
+	FinishPrivacyExport(ctx context.Context, arg FinishPrivacyExportParams) (int64, error)
 	FlagPasskeyClone(ctx context.Context, arg FlagPasskeyCloneParams) (int64, error)
 	GetAliasByLocalPart(ctx context.Context, arg GetAliasByLocalPartParams) (Alias, error)
 	GetAppPassword(ctx context.Context, arg GetAppPasswordParams) (AppPassword, error)
@@ -214,6 +227,8 @@ type Querier interface {
 	GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error)
 	GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (WebauthnCredential, error)
 	GetPendingMailboxDataRequest(ctx context.Context, arg GetPendingMailboxDataRequestParams) (MailboxDataRequest, error)
+	GetPendingPrivacyExport(ctx context.Context, arg GetPendingPrivacyExportParams) (PrivacyExport, error)
+	GetPrivacyExport(ctx context.Context, arg GetPrivacyExportParams) (PrivacyExport, error)
 	GetSchedule(ctx context.Context, arg GetScheduleParams) (Schedule, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetTemplate(ctx context.Context, arg GetTemplateParams) (GetTemplateRow, error)
@@ -302,9 +317,12 @@ type Querier interface {
 	ListOrganizationBodies(ctx context.Context, arg ListOrganizationBodiesParams) ([]ListOrganizationBodiesRow, error)
 	ListOrganizationSettings(ctx context.Context, arg ListOrganizationSettingsParams) ([]OrganizationSetting, error)
 	ListPasskeys(ctx context.Context, arg ListPasskeysParams) ([]WebauthnCredential, error)
+	// Cross-tenant through the SECURITY DEFINER function (the staff audit view).
+	ListPlatformAudit(ctx context.Context, arg ListPlatformAuditParams) ([]AuditLog, error)
 	// The platform values through the SECURITY DEFINER function
 	// (concord_app holds no grant on platform_settings).
 	ListPlatformSettings(ctx context.Context, rowLimit int64) ([]ListPlatformSettingsRow, error)
+	ListPrivacyExports(ctx context.Context, arg ListPrivacyExportsParams) ([]PrivacyExport, error)
 	// Cross-tenant through the SECURITY DEFINER function (the body purge job).
 	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the purge job).
@@ -376,6 +394,7 @@ type Querier interface {
 	LockTemplate(ctx context.Context, arg LockTemplateParams) (uuid.UUID, error)
 	// Passkeys (WebAuthn credentials and ceremony challenges), migration 00029.
 	LockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	LockUserEmail(ctx context.Context, id uuid.UUID) (string, error)
 	// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
 	LookupDomainByName(ctx context.Context, name string) (LookupDomainByNameRow, error)
 	MailboxExists(ctx context.Context, arg MailboxExistsParams) (bool, error)

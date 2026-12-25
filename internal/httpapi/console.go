@@ -94,6 +94,7 @@ func (c *console) routes() []route {
 		{"GET", prefix + "/sessions", c.guard(true, c.listSessions)},
 		{"DELETE", prefix + "/sessions/{id}", c.guard(true, c.revokeSession)},
 		{"POST", prefix + "/password", c.guard(true, c.changePassword)},
+		{"POST", prefix + "/account/erase", c.guard(true, c.eraseAccount)},
 		{"POST", prefix + "/totp/enroll", c.guard(true, c.enrollTOTP)},
 		{"POST", prefix + "/totp/confirm", c.guard(true, c.confirmTOTP)},
 		{"POST", prefix + "/totp/disable", c.guard(true, c.disableTOTP)},
@@ -503,6 +504,25 @@ func (c *console) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.rotated(w, r, res.GetSession(), nil)
+}
+
+// eraseAccount erases the signed-in user's account after they repeat their
+// address and password, and clears the session cookie.
+func (c *console) eraseAccount(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ConfirmEmail    string `json:"confirm_email"`
+		CurrentPassword string `json:"current_password"`
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	if _, ok := consoleCall(c, w, r, &corev1.EraseAccountRequest{
+		Client: clientInfo(r), SessionToken: sessionFrom(r.Context()), ConfirmEmail: b.ConfirmEmail, CurrentPassword: b.CurrentPassword,
+	}, c.client.EraseAccount); !ok {
+		return
+	}
+	clearSession(w)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *console) enrollTOTP(w http.ResponseWriter, r *http.Request) {

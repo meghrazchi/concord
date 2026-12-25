@@ -92,7 +92,7 @@ func newIdentStack(t *testing.T) *identStack {
 	log := slog.New(slog.DiscardHandler)
 	keyManager, err := keysmemory.New(nil)
 	require.NoError(t, err)
-	auditSvc, err := audit.NewService(audit.Deps{Tx: store, Idempotency: stores.Idempotency, IDs: ids, Clock: clk})
+	auditSvc, err := audit.NewService(audit.Deps{Events: stores.Audit, Tx: store, Idempotency: stores.Idempotency, IDs: ids, Clock: clk})
 	require.NoError(t, err)
 	rec := auditSvc.Recorder()
 	creds, err := credential.New(credential.Deps{

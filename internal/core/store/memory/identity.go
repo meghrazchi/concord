@@ -664,6 +664,43 @@ func (s *Identity) RemoveMember(ctx context.Context, orgID model.OrgID, actor, u
 	return nil
 }
 
+// EraseUser implements ports.IdentityStore.
+func (s *Identity) EraseUser(ctx context.Context, id model.UserID, placeholder string) error {
+	if placeholder == "" {
+		return model.Invalid("placeholder", "is required")
+	}
+	if err := s.lock(ctx); err != nil {
+		return err
+	}
+	defer s.mu.Unlock()
+	user, ok := s.users[id]
+	if !ok {
+		return notFound("user")
+	}
+	for k, m := range s.members {
+		if k.user == id && m.Role == model.RoleOwner && s.ownersLocked(k.org) <= 1 {
+			return conflict("last owner")
+		}
+	}
+	deleteWhere(s.members, func(k memberKey, _ model.Membership) bool { return k.user == id })
+	deleteWhere(s.invites, func(_ model.InvitationID, inv model.Invitation) bool { return fold(inv.Email) == fold(user.Email) })
+	deleteWhere(s.ses, func(_ model.SessionID, session model.Session) bool {
+		if session.UserID != id {
+			return false
+		}
+		delete(s.sesHash, string(session.TokenHash))
+		return true
+	})
+	deleteWhere(s.tokens, func(_ string, token model.IdentityToken) bool { return token.UserID == id })
+	deleteWhere(s.passkeys, func(_ model.PasskeyID, passkey model.Passkey) bool { return passkey.UserID == id })
+	deleteWhere(s.challenges, func(_ string, challenge model.PasskeyChallenge) bool { return challenge.UserID == id })
+	delete(s.codes, id)
+	delete(s.emails, fold(user.Email))
+	s.users[id] = model.User{ID: id, Email: placeholder, CreatedAt: user.CreatedAt}
+	s.emails[fold(placeholder)] = id
+	return nil
+}
+
 // CreateInvitation implements ports.IdentityStore.
 func (s *Identity) CreateInvitation(ctx context.Context, inv model.Invitation) error {
 	if inv.ID == "" || inv.OrgID == "" || inv.Email == "" || !inv.Role.Valid() || !validHash(inv.TokenHash) {

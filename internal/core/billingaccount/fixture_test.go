@@ -200,7 +200,7 @@ func (fix *fixture) stateOf(t *testing.T, org model.Organization) (model.Billing
 
 func (fix *fixture) actions(t *testing.T, org model.Organization) []string {
 	t.Helper()
-	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org.ID, model.PageRequest{Size: 100})
+	page, err := fix.store.Stores().Audit.ListAudit(t.Context(), org.ID, model.AuditFilter{}, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	out := make([]string, 0, len(page.Items))
 	for i := range page.Items {

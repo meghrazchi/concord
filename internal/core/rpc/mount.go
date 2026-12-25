@@ -61,6 +61,8 @@ type Services struct {
 	Suppressions corev1connect.SuppressionServiceHandler
 	// Audit serves AuditService.
 	Audit corev1connect.AuditServiceHandler
+	// Privacy serves PrivacyService (data exports).
+	Privacy corev1connect.PrivacyServiceHandler
 	// Messages serves MessageService.
 	Messages corev1connect.MessageServiceHandler
 	// Contacts serves ContactService (ContactReadMaxBytes per request: an
@@ -249,6 +251,9 @@ func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption)
 	}
 	all := withLimit(IdentityReadMaxBytes)
 	mountTenantReads(mux, services, all)
+	if services.Privacy != nil {
+		mux.Handle(corev1connect.NewPrivacyServiceHandler(services.Privacy, all...))
+	}
 	if services.DNSProviders != nil {
 		path, h := corev1connect.NewDNSProviderServiceHandler(services.DNSProviders, all...)
 		mux.Handle(path, withWriteDeadline(h, DNSProviderWriteTimeout))
