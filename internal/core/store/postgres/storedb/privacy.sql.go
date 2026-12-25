@@ -15,6 +15,7 @@ import (
 const claimPrivacyExports = `-- name: ClaimPrivacyExports :many
 SELECT id, org_id, subject, subject_user_id, requested_by, status, blob_key, size_bytes, attempts, lease_until, failure_code, created_at, completed_at, expires_at FROM concord_claim_privacy_exports($1::timestamptz, $2::timestamptz, $3::bigint)
 ORDER BY created_at, id
+LIMIT $3::bigint
 `
 
 type ClaimPrivacyExportsParams struct {

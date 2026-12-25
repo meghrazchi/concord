@@ -25,7 +25,8 @@ LIMIT @row_limit;
 -- name: ClaimPrivacyExports :many
 -- Cross-tenant through the SECURITY DEFINER function (the runner).
 SELECT * FROM concord_claim_privacy_exports(@claimed_at::timestamptz, @lease_until::timestamptz, @row_limit::bigint)
-ORDER BY created_at, id;
+ORDER BY created_at, id
+LIMIT @row_limit::bigint;
 
 -- name: FinishPrivacyExport :execrows
 UPDATE privacy_exports
